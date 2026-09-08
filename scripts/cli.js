@@ -44,6 +44,9 @@ const MSGS = {
     addySetup:     '⚙️  Planning, Review & Dev Skills (อั่งเปา + ใต้ฝุ่น + พายุ)...',
     addyDone:      '✅ Planning, Code Review, Security & Dev Skills ติดตั้งแล้ว',
     addyFail:      '⚠️  Planning, Review & Dev Skills ไม่สำเร็จ (ข้ามไป)',
+    mirrorSetup:   '🪞 มิเรอร์ skills ไปที่ .agents/skills/ (ให้ Codex เห็นชุดเดียวกัน)...',
+    mirrorDone:    n => `✅ มิเรอร์ skills แล้ว ${n} ชุด — Claude Code และ Codex ใช้ skills ชุดเดียวกัน`,
+    mirrorFail:    '⚠️  มิเรอร์ skills ไป .agents/skills/ ไม่สำเร็จ (ข้ามไป — Codex อาจไม่เห็น skills ที่เพิ่งติดตั้ง)',
     creatingFiles: '📝 สร้าง project files...',
     wsFile:        '🗂️  สร้าง VS Code Workspace file...',
     wsFileDone:    '✅ Workspace file สร้างแล้ว',
@@ -66,6 +69,10 @@ const MSGS = {
     upgradeCommit:      '🔗 Commit การเปลี่ยนแปลง...',
     upgradeUpdated:     '\n✅ สิ่งที่อัปเดต:',
     upgradeKept:        '🔒 สิ่งที่ไม่แตะ (user data):',
+    bridgeReady:   v => `🐍 Cross-CLI bridge พร้อมใช้งาน (${v})`,
+    bridgeMissing:      '⚠️  ไม่พบ Python 3.9+ — cross-CLI bridge (scripts/agent_bridge.py) จะใช้ไม่ได้ ส่วนอื่นทำงานปกติ',
+    bridgeTooOld:  v => `⚠️  พบ ${v} แต่ cross-CLI bridge (scripts/agent_bridge.py) ต้องใช้ Python 3.9+ ส่วนอื่นทำงานปกติ`,
+    coworkNote:         '🤝 workspace นี้ให้ Claude Code และ Codex ทำงานร่วมกันบนกฎชุดเดียว (WORKFLOW.md)',
     projectMd: (n, now) => `# ${n}\n\n## Project Info\n- Name: ${n}\n- Created: ${now}\n- Workspace: workspace-${n}/\n- Template: agents-workflow\n\n## Tech Stack\n<!-- TODO: ระบุ tech stack ของ project นี้ -->\n\n## Team\n- Orchestrator: อั่งเปา\n- Dev Lead: พายุ\n- QA Lead: ใต้ฝุ่น\n- UX/UI: ติ่มซำ\n`,
     memoryMd: n => `# Memory Index — ${n}\n\n_ยังไม่มี memories บันทึกไว้ — อั่งเปาจะบันทึกระหว่าง session_\n`,
   },
@@ -92,6 +99,9 @@ const MSGS = {
     addySetup:     '⚙️  Planning, Review & Dev Skills (Angpao + Taifoon + Phayu)...',
     addyDone:      '✅ Planning, Code Review, Security & Dev Skills installed',
     addyFail:      '⚠️  Planning, Review & Dev Skills failed (skipped)',
+    mirrorSetup:   '🪞 Mirroring skills into .agents/skills/ (so Codex sees the same set)...',
+    mirrorDone:    n => `✅ Mirrored ${n} skill(s) — Claude Code and Codex share one skill set`,
+    mirrorFail:    '⚠️  Mirroring skills into .agents/skills/ failed (skipped — Codex may not see the newly installed skills)',
     creatingFiles: '📝 Creating project files...',
     wsFile:        '🗂️  Creating VS Code Workspace file...',
     wsFileDone:    '✅ Workspace file created',
@@ -114,6 +124,10 @@ const MSGS = {
     upgradeCommit:      '🔗 Committing changes...',
     upgradeUpdated:     '\n✅ What was updated:',
     upgradeKept:        '🔒 What was preserved (user data):',
+    bridgeReady:   v => `🐍 Cross-CLI bridge ready (${v})`,
+    bridgeMissing:      '⚠️  Python 3.9+ not found — the cross-CLI bridge (scripts/agent_bridge.py) will not run; everything else still works',
+    bridgeTooOld:  v => `⚠️  Found ${v}, but the cross-CLI bridge (scripts/agent_bridge.py) needs Python 3.9+; everything else still works`,
+    coworkNote:         '🤝 This workspace runs Claude Code and Codex against one shared rule set (WORKFLOW.md)',
     projectMd: (n, now) => `# ${n}\n\n## Project Info\n- Name: ${n}\n- Created: ${now}\n- Workspace: workspace-${n}/\n- Template: agents-workflow\n\n## Tech Stack\n<!-- TODO: specify tech stack for this project -->\n\n## Team\n- Orchestrator: Angpao (อั่งเปา)\n- Dev Lead: Phayu (พายุ)\n- QA Lead: Taifoon (ใต้ฝุ่น)\n- UX/UI: Timsum (ติ่มซำ)\n`,
     memoryMd: n => `# Memory Index — ${n}\n\n_No memories yet — Angpao will record during sessions_\n`,
   },
@@ -149,9 +163,9 @@ function quoteCliDisplayArg(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`
 }
 
-// User-created data that upgrade must never overwrite
-const USER_DATA_PREFIXES = ['memories', 'projects', '.upgrade-backup']
-const USER_DATA_FILES    = ['PROJECT.md', 'context/session-state.json']
+// User-created data and bridge runtime state that upgrade must never overwrite
+const USER_DATA_PREFIXES = ['memories', 'projects', '.upgrade-backup', 'context/agent-bridge-runs', 'tasks', 'research']
+const USER_DATA_FILES    = ['PROJECT.md', 'context/session-state.json', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge.lock']
 
 function isUserData(relPath) {
   const norm = relPath.replace(/\\/g, '/')
@@ -181,11 +195,37 @@ function applyLanguageDirective(dir, lang) {
     '> **Response Language: English** — Always respond to the user in English, ' +
     'regardless of the language used in these instruction files.\n\n'
 
-  for (const file of ['CLAUDE.md', 'AGENTS.md', 'persona/orchestrator.md', 'persona/dev-lead.md', 'persona/qa-lead.md', 'persona/uxui-designer.md', 'persona/researcher.md', 'interconnect/coordination.md', '.claude/skills/session-start/SKILL.md', '.claude/skills/session-end/SKILL.md', '.claude/skills/initproject/SKILL.md']) {
+  for (const file of ['CLAUDE.md', 'AGENTS.md', 'WORKFLOW.md', 'interconnect/worker-contract.md', 'interconnect/runtime-adapters.md', 'interconnect/model-budget-policy.md', 'persona/orchestrator.md', 'persona/dev-lead.md', 'persona/qa-lead.md', 'persona/uxui-designer.md', 'persona/researcher.md', 'interconnect/coordination.md', '.claude/skills/session-start/SKILL.md', '.claude/skills/session-end/SKILL.md', '.claude/skills/initproject/SKILL.md', '.agents/skills/session-start/SKILL.md', '.agents/skills/session-end/SKILL.md']) {
     const p = join(dir, file)
     if (!existsSync(p)) continue
     writeFileSync(p, directive + readFileSync(p, 'utf8'), 'utf8')
   }
+}
+
+// The cross-CLI bridge (template/scripts/agent_bridge.py) needs Python 3.9+; never fatal.
+// Returns { version, ok } for the best interpreter found, or null when none parses.
+function detectPython() {
+  let older = null
+  for (const bin of ['python', 'python3']) {
+    try {
+      const out = execSync(`${bin} --version`, { stdio: 'pipe', timeout: 5000 }).toString().trim()
+      const match = out && out.match(/(\d+)\.(\d+)/)
+      if (!match) continue // unexpected output — treat as not found
+      const major = Number(match[1])
+      const minor = Number(match[2])
+      if (major > 3 || (major === 3 && minor >= 9)) return { version: out, ok: true }
+      if (!older) older = { version: out, ok: false }
+    } catch { /* not installed on this PATH — try the next name */ }
+  }
+  return older
+}
+
+function reportPython(m) {
+  let py = null
+  try { py = detectPython() } catch { py = null }
+  if (!py) console.log(m.bridgeMissing)
+  else if (py.ok) console.log(m.bridgeReady(py.version))
+  else console.log(m.bridgeTooOld(py.version))
 }
 
 function installSkills(workflowDir, m) {
@@ -218,6 +258,48 @@ function installSkills(workflowDir, m) {
     } catch { console.log(m.addyFail) }
   } else { console.log(m.addyFail) }
 
+  mirrorSkillsToAgents(workflowDir, m)
+}
+
+// Codex loads skills from .agents/skills/, Claude Code from .claude/skills/.
+// session-start / session-end ship in both trees already; initproject is Claude-only.
+const MIRROR_SKIP = ['session-start', 'session-end', 'initproject']
+
+function mirrorSkillsToAgents(workflowDir, m) {
+  console.log(m.mirrorSetup)
+  try {
+    const srcDir = join(workflowDir, '.claude', 'skills')
+    const dstDir = join(workflowDir, '.agents', 'skills')
+    if (!existsSync(srcDir)) { console.log(m.mirrorFail); return }
+    mkdirSync(dstDir, { recursive: true })
+    const skills = readdirSync(srcDir, { withFileTypes: true })
+      .filter(e => e.isDirectory() && !MIRROR_SKIP.includes(e.name))
+      .map(e => e.name)
+    for (const skill of skills) {
+      const dst = join(dstDir, skill)
+      // replace, never merge — repeated upgrades must not accumulate stale files
+      if (existsSync(dst)) rmSync(dst, { recursive: true, force: true })
+      cpSync(join(srcDir, skill), dst, { recursive: true })
+    }
+    console.log(m.mirrorDone(skills.length))
+  } catch { console.log(m.mirrorFail) }
+}
+
+// Fresh workspaces need a live context/session-state.json — WORKFLOW.md and the
+// session-start skill both read it. Init only; an existing file is user data.
+function seedSessionState(workflowDir, projectName, now) {
+  try {
+    const tplPath   = join(workflowDir, 'context', 'session-state.template.json')
+    const statePath = join(workflowDir, 'context', 'session-state.json')
+    if (!existsSync(tplPath)) return
+    const state = JSON.parse(readFileSync(tplPath, 'utf8'))
+    state.session   = `SESS-${now.slice(0, 10).replace(/-/g, '')}-INIT`
+    state.started   = now
+    state.updatedAt = now
+    state.project   = projectName
+    if (state.paths) state.paths.workflowRoot = workflowDir
+    writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
+  } catch { /* template missing or unreadable — not worth failing init over */ }
 }
 
 // ─── init ─────────────────────────────────────────────────────────────────────
@@ -261,10 +343,13 @@ async function initProject(projectName, parentDir = '.') {
   applyLanguageDirective(workflowDir, lang)
 
   // 5. Handle AI instruction files
+  // Only the entrypoints are tool-specific. WORKFLOW.md and both skill trees
+  // (.claude/skills/, .agents/skills/) stay in place for every tool choice.
   console.log(m.aiSetup(label))
   if (tool === 'claude' && existsSync(join(workflowDir, 'AGENTS.md'))) rmSync(join(workflowDir, 'AGENTS.md'))
   if (tool === 'codex'  && existsSync(join(workflowDir, 'CLAUDE.md'))) rmSync(join(workflowDir, 'CLAUDE.md'))
   console.log(m.aiReady(label))
+  reportPython(m)
 
   // 6. Init git
   console.log(m.gitInit)
@@ -283,6 +368,7 @@ async function initProject(projectName, parentDir = '.') {
   writeFileSync(join(workflowDir, 'PROJECT.md'), m.projectMd(projectName, now))
   writeFileSync(join(workflowDir, 'memories', 'MEMORY.md'), m.memoryMd(projectName))
   writeFileSync(join(workflowDir, 'projects', 'task-log.jsonl'), '')
+  seedSessionState(workflowDir, projectName, now)
   run('git add .', workflowDir, true)
   run(`git commit -m "setup: ${projectName} project initialized"`, workflowDir, true)
 
@@ -304,6 +390,7 @@ async function initProject(projectName, parentDir = '.') {
   console.log(`└── agents-workflow/`)
   console.log('\n' + m.teamReady)
   console.log(`🤖 AI: ${label}`)
+  console.log(m.coworkNote)
   console.log('\n' + m.howToUse)
   console.log(m.step1(`${projectName}.code-workspace`))
   console.log(m.step2[tool])
@@ -412,10 +499,13 @@ async function upgradeWorkflow(targetPath = '.') {
   applyLanguageDirective(workflowDir, lang)
 
   // 8. Handle AI instruction files
+  // Only the entrypoints are tool-specific. WORKFLOW.md and both skill trees
+  // (.claude/skills/, .agents/skills/) stay in place for every tool choice.
   console.log(m.aiSetup(label))
   if (tool === 'claude' && existsSync(join(workflowDir, 'AGENTS.md'))) rmSync(join(workflowDir, 'AGENTS.md'))
   if (tool === 'codex'  && existsSync(join(workflowDir, 'CLAUDE.md'))) rmSync(join(workflowDir, 'CLAUDE.md'))
   console.log(m.aiReady(label))
+  reportPython(m)
 
   // 9. Update all skills
   console.log(m.upgradeSkills)
@@ -432,6 +522,7 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log('╚════════════════════════════════════════════════╝')
   console.log(`\n📁 ${workflowDir}`)
   console.log(`🤖 AI: ${label}`)
+  console.log(m.coworkNote)
   if (toUpdate.length === 0) {
     console.log('\n   ✅ Template already up to date — skills refreshed only')
   } else {
@@ -445,6 +536,8 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log('   🔒 projects/')
   console.log('   🔒 PROJECT.md')
   console.log('   🔒 context/session-state.json')
+  console.log('   🔒 context/agent-bridge-ledger.jsonl, context/agent-bridge.lock, context/agent-bridge-runs/')
+  console.log('   🔒 tasks/, research/')
   if (backupDir) console.log(`\n💾 Backup: ${backupDir}`)
 }
 
@@ -457,6 +550,7 @@ function showHelp() {
   console.log('')
   console.log('  agents-workflow CLI 🐱')
   console.log('  Multi-agent workflow for Claude Code & OpenAI Codex')
+  console.log('  Both CLIs co-work on one shared rule set: WORKFLOW.md')
   console.log('')
   console.log(line)
   console.log('  COMMANDS')
@@ -467,6 +561,8 @@ function showHelp() {
   console.log('    Prompts for language and AI tool, then:')
   console.log(`      • Copies this package's bundled template${versionLabel} (no internet needed)`)
   console.log('      • Installs CLAUDE.md and/or AGENTS.md based on tool choice')
+  console.log('      • Always keeps the shared WORKFLOW.md rule file and both skill trees')
+  console.log('      • Checks for Python so the cross-CLI bridge can run')
   console.log('      • Applies language directive to all instruction files')
   console.log('      • Installs all agent skills from GitHub')
   console.log('      • Creates a VS Code .code-workspace file')
@@ -481,7 +577,8 @@ function showHelp() {
   console.log('      • Adds new bundled template files when missing')
   console.log('      • Re-installs all skills to their latest versions')
   console.log('      • Commits the upgrade with a descriptive message')
-  console.log('    Preserves user data: memories/, projects/, PROJECT.md, context/session-state.json')
+  console.log('    Preserves: memories/, projects/, PROJECT.md, tasks/, research/,')
+  console.log('               context/session-state.json and all agent-bridge runtime state')
   console.log('    Path defaults to ./agents-workflow if not specified.')
   console.log('')
   console.log('  aw help')
@@ -498,7 +595,22 @@ function showHelp() {
   console.log('  AI Tool:')
   console.log('    [1] Claude Code       — installs CLAUDE.md, uses claude -p to spawn')
   console.log('    [2] Codex             — installs AGENTS.md, uses codex --approval-mode')
-  console.log('    [3] Both              — installs both files')
+  console.log('    [3] Both              — installs both files; the two CLIs co-work')
+  console.log('')
+  console.log(line)
+  console.log('  CO-WORK BRIDGE')
+  console.log(line)
+  console.log('')
+  console.log('  WORKFLOW.md is the shared rule set both CLIs read, so Claude Code and')
+  console.log('  Codex run the same workflow. With tool option [3] (Both), either CLI can')
+  console.log('  hand one task packet to the other through the Python bridge:')
+  console.log('')
+  console.log('    python scripts/agent_bridge.py --provider codex --profile economy \\')
+  console.log('      --packet context/agent-task.json          # dry-run; add --execute to run')
+  console.log('')
+  console.log('  The bridge validates the packet, enforces one run at a time, and records')
+  console.log('  every dispatch in context/agent-bridge-ledger.jsonl. It reports process')
+  console.log('  status only — a finished run is never QA approval.')
   console.log('')
   console.log(line)
   console.log('  INSTALLED SKILLS')
@@ -531,6 +643,7 @@ function showHelp() {
   console.log('  • Git (for skill installation and repo init)')
   console.log('  • claude CLI  — Claude Code mode')
   console.log('  • codex CLI   — Codex mode')
+  console.log('  • Python ≥ 3.9 — cross-CLI bridge (scripts/agent_bridge.py); optional')
   console.log('')
 }
 
@@ -555,9 +668,13 @@ switch (command) {
   default:
     console.log('')
     console.log('  agents-workflow CLI 🐱')
+    console.log('  Claude Code + Codex on one shared rule set (WORKFLOW.md)')
     console.log('')
     console.log('  aw init <project-name> [parent-dir]    Create a new workspace')
     console.log('  aw upgrade [agents-workflow-path]      Upgrade an existing workspace')
     console.log('  aw help                                Show full help')
+    console.log('')
+    console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')
+    console.log('  python scripts/agent_bridge.py --provider codex --profile economy --packet <file>')
     console.log('')
 }

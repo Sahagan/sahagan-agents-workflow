@@ -1,20 +1,25 @@
 {
   "name": "sahagan-agents-workflow",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "license": "MIT",
-  "description": "Multi-agent workflow template — อั่งเปา (Orchestrator), พายุ (Dev Lead), ใต้ฝุ่น (QA Lead), ติ่มซำ (UX/UI Designer)",
+  "description": "Multi-agent workflow for Claude Code and Codex — one shared rule set, five specialist roles, budget-bounded delegation, and a cross-CLI bridge",
   "keywords": [
     "claude",
     "agents",
     "workflow",
     "template",
-    "multi-agent"
+    "multi-agent",
+    "codex",
+    "openai",
+    "claude-code",
+    "orchestration",
+    "ai-agents"
   ],
   "files": [
     "scripts/cli.js",
     "template/**",
-    "README.md",
-    "LICENSE"
+    "!template/**/__pycache__/**",
+    "!template/**/*.pyc"
   ],
   "bin": {
     "agents-workflow": "scripts/cli.js",

@@ -1,0 +1,15 @@
+{
+  "taskId": "PROJ-000",
+  "projectRoot": "/absolute/path/to/authorized-project",
+  "role": "dev-lead",
+  "roleBrief": "Implement only the owned files; report evidence and blockers.",
+  "workMode": "write",
+  "accessMode": "write",
+  "goal": "State the bounded task.",
+  "ownedFiles": ["relative/path/owned-by-worker"],
+  "sources": [{ "path": "/absolute/path/to/source", "version": "commit-or-date" }],
+  "constraints": ["Do not modify files outside ownedFiles."],
+  "acceptanceCriteria": ["State observable completion evidence."],
+  "premiumReason": "Required only with --profile premium.",
+  "billingBasis": "unknown"
+}

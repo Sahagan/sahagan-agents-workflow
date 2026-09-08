@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-09-09
+
+### Added
+- **Full Claude Code + Codex co-working** — `WORKFLOW.md` is now the single shared rule set that both runtimes read; `CLAUDE.md` and `AGENTS.md` became thin entrypoints that carry no rules of their own, so a rule is changed once and never drifts between copies
+- **Cross-CLI bridge** (`template/scripts/agent_bridge.py`) — dispatch a bounded task from Claude Code to Codex or from Codex to Claude Code through the CLIs you already have installed. Dry-run by default, `--execute` to run, `--lock-status` to inspect. Not an API proxy and moves no quota
+- **Task packet contract** (`context/agent-task.template.json`) — `workMode` (write/revise/expand/deterministic/review) is separate from `accessMode` (readonly/write), and `accessMode` alone selects the runtime sandbox and tool list. Packets are validated before anything runs
+- **Worker contract** (`interconnect/worker-contract.md`) — a compact contract for leaf workers instead of injecting the full rule set and persona into every spawn
+- **Runtime adapters** (`interconnect/runtime-adapters.md`) — how to invoke each tool, and an explicit account of what each sandbox does and does not guarantee
+- **Model and budget policy** (`interconnect/model-budget-policy.md` + `.json`) — role and model are separate; four dispatches and one premium call per work package, enforced by a ledger. Optional `allowedModelPrefixes` lets a team pin a model floor; omitted by default so the template stays neutral
+- **Handoff template** (`context/handoff.template.md`) for crossing runtimes, machines or days
+- **`templates/project-runtime/`** — model and effort config to copy into any project root, with merge-not-overwrite guidance. No project path is hardcoded anywhere in the shared core
+- **Codex skill mirror** (`.agents/skills/`) — `session-start` and `session-end` are byte-identical to the Claude copies so both runtimes run the same protocol
+- **Bridge unit tests** (`template/tests/`) — 49 tests covering packet validation, budget accounting, lock recovery, process cleanup and model policy
+- `.codex/config.toml` with Codex model defaults for the workflow root
+
+### Changed
+- `interconnect/coordination.md` rewritten around the shared task packet, ownership, parallel and review rules; routing rules preserved
+- `context/session-state.template.json` extended with runtime, validation and budget sections
+- `.claude/settings.json` allows `python`, `python3` and `codex` so the bridge can run
+- Claude subagent definitions now state the leaf rule and point at the budget policy
+- `aw upgrade` preserves bridge runtime state (`context/agent-bridge-ledger.jsonl`, `context/agent-bridge.lock`, `context/agent-bridge-runs/`) plus `tasks/` and `research/`
+- `aw init` and `aw upgrade` probe for Python and only report the bridge as ready at 3.9 or newer; an older interpreter is named explicitly. The probe can never fail the command
+- `installSkills()` mirrors every downloaded skill into `.agents/skills/` so a Codex-only workspace finds them where the rules say to look; the shipped session skills and the Claude-only `initproject` are left alone, and re-running an upgrade replaces rather than accumulates
+- `aw init` seeds `context/session-state.json` from the template so the first `/session-start` in a new workspace does not look for a missing file; `independentQa` stays `pending` and every budget counter stays at zero
+- Added `.gitignore` (the repo had none) and excluded `__pycache__`/`*.pyc` from the published package, so running the bridge test suite can never leak compiled bytecode — or the absolute path baked into it — into a release
+- The English-response directive is applied to the new shared rule files as well
+- README rewritten in full: what the workflow enforces, how the bridge works, what it guarantees and what is cooperative only
+
+### Fixed
+- `pid_alive()` treated a live process as dead on Windows whenever the OS denied access, so a lock held by a running worker could be released. Only `ERROR_INVALID_PARAMETER` now means dead; every other error reports alive. `OpenProcess`/`CloseHandle` are bound with `restype`/`argtypes` so high handle values round-trip and close
+- A dispatch that never managed to start a process consumed one of the four budgeted slots; it is now recorded as `voided` and refunded. Timeouts, interrupts, failed cleanups and non-zero exits still consume budget
+- Worker output was discarded when the run directory could not be written; the report now carries `stdoutInline` and `stderrInline`
+- A malformed ledger line now fails with the file, line number and repair instruction instead of an opaque error
+
+[1.5.0]: https://github.com/Sahagan/sahagan-agents-workflow/compare/v1.4.1...v1.5.0
+
 ## [1.4.1] - 2026-07-04
 
 ### Fixed

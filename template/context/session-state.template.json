@@ -1,17 +1,61 @@
 {
   "session": "SESS-XXX",
-  "started": "ISO-8601",
+  "started": null,
+  "updatedAt": null,
   "project": "PROJECT_NAME",
-  "goal": "describe overall goal",
+  "taskId": null,
+  "goal": null,
+  "paths": {
+    "workflowRoot": null,
+    "projectRoot": null
+  },
+  "runtime": {
+    "surface": null,
+    "provider": null,
+    "modelRequested": null,
+    "modelActual": null,
+    "reasoning": null,
+    "delegation": null,
+    "capabilities": {
+      "readFiles": false,
+      "writeFiles": false,
+      "shell": false,
+      "nativeAgents": false
+    }
+  },
   "agents": {
-    "phayu": { "task": null, "status": "idle", "files": [], "output": null },
-    "taifoon": { "task": null, "status": "idle", "files": [], "output": null },
-    "timsum": { "task": null, "status": "idle", "files": [], "output": null },
-    "bonus": { "task": null, "status": "idle", "findings": null, "sources": [] }
+    "angpao": { "task": null, "status": "idle", "files": [], "output": null, "runtime": null, "model": null },
+    "phayu": { "task": null, "status": "idle", "files": [], "output": null, "runtime": null, "model": null },
+    "taifoon": { "task": null, "status": "idle", "files": [], "output": null, "runtime": null, "model": null },
+    "timsum": { "task": null, "status": "idle", "files": [], "output": null, "runtime": null, "model": null },
+    "bonus": { "task": null, "status": "idle", "files": [], "output": null, "runtime": null, "model": null }
   },
   "shared_context": {
     "constraints": [],
     "decisions": [],
-    "blockers": []
+    "blockers": [],
+    "sourceVersions": [],
+    "authorization": []
+  },
+  "validation": {
+    "checks": [],
+    "independentQa": "pending",
+    "report": null
+  },
+  "nextAction": null,
+  "budget": {
+    "policy": "interconnect/model-budget-policy.json",
+    "workPackage": null,
+    "maxConcurrentWorkers": 1,
+    "maxDispatches": 4,
+    "dispatchesUsed": 0,
+    "maxPremiumDispatches": 1,
+    "premiumDispatchesUsed": 0,
+    "billingBasis": "unknown",
+    "premiumReason": null,
+    "nativeDispatches": [],
+    "bridgeLedger": null,
+    "exceptions": [],
+    "usageActual": null
   }
 }

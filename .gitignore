@@ -1,0 +1,14 @@
+# Python bytecode from running the bridge test suite
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Local editor / OS noise
+.DS_Store
+Thumbs.db
+
+# Workspace state created by running the template locally
+.upgrade-backup-*/

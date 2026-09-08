@@ -2,6 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(claude:*)",
+      "Bash(codex:*)",
+      "Bash(python3:*)",
+      "Bash(python:*)",
       "Bash(git:*)",
       "Bash(npm:*)",
       "Bash(npx:*)",
