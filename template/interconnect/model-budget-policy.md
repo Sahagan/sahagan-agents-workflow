@@ -6,7 +6,7 @@
 
 ## ข้อบังคับ
 
-1. มี orchestrator หนึ่งตัว เปิด worker ได้ครั้งละหนึ่งตัว รวมทั้ง native และ CLI ข้ามค่าย ลูกเป็น leaf: ห้าม spawn หรือเรียก CLI ต่อ ให้ส่งงานที่ต้องการกลับผู้ควบคุม
+1. มี orchestrator หนึ่งตัว เปิด worker ได้ครั้งละหนึ่งตัว รวมทั้ง native และ CLI ข้ามค่าย เว้นแต่ workspace ตั้ง `limits.maxConcurrentCliWorkflows` ไว้ใน `model-budget-policy.local.json` ซึ่งถือเป็นข้อยกเว้นงบที่บันทึกล่วงหน้า (การติดตั้ง Virtual Office ตั้งเป็น 3) ลูกเป็น leaf: ห้าม spawn หรือเรียก CLI ต่อ ให้ส่งงานที่ต้องการกลับผู้ควบคุม
 2. งานทั่วไปใช้โมเดลระดับกลางของค่ายที่กำลังใช้ที่ reasoning ระดับกลาง งานค้นเฉพาะจุดหรือจัดข้อมูลใช้โมเดลเล็กหรือเครื่องมือปกติเมื่อเหมาะสม ห้ามใช้โมเดล premium เพื่ออ่าน log, ย้ายไฟล์, นับคำ, ตรวจ JSON หรือสรุปสถานะ
 3. งานระดับ premium เลือกโมเดล premium เพียงตัวเดียวต่อ work package พร้อมเหตุผลก่อนเรียก เริ่มที่ reasoning ระดับกลาง ระดับสูงใช้เมื่อมีปัญหายากที่ระบุได้ ห้ามตั้งระดับสูงสุดเป็นค่าเริ่มต้นของทีม
 4. native worker ต้องระบุ model และ reasoning effort ชัดเจน ใช้บริบทใหม่เมื่อ runtime รองรับ ไม่ส่งประวัติทั้งหมด
@@ -35,6 +35,7 @@
 
 - `profiles.<provider>.economy|premium` กำหนด `model` และ `reasoningEffort` ต่อ provider เปลี่ยนให้ตรงกับสิทธิ์ของบัญชีที่ใช้จริง
 - `limits` กำหนด `maxExecutionsPerTask`, `maxPremiumExecutionsPerTask`, `maxPromptCharacters`, `timeoutSeconds` และ `maxConcurrentCliWorkflows`
+- `model-budget-policy.local.json` (ไม่บังคับ) อยู่ข้างไฟล์นี้ bridge merge ค่าทับ policy กลางแบบลึก ใช้ปรับ `limits` หรือ `profiles` ของ workspace เดียวโดยไม่แก้ไฟล์กลาง `aw upgrade` ไม่แตะไฟล์นี้
 - `allowedModelPrefixes` เป็นตัวเลือก ใส่รายชื่อหรือ prefix ของโมเดลที่ยอมรับต่อ provider เมื่อทีมต้องการล็อกขั้นต่ำหรือกันการ fallback ลงรุ่นที่ถูกกว่า ถ้าไม่ใส่หรือปล่อยว่าง bridge จะยอมรับชื่อโมเดลใดก็ได้ที่ไม่ว่าง
 
 ## การใช้สอง CLI

@@ -77,8 +77,272 @@ class AgentBridgeTests(unittest.TestCase):
         self.packet["accessMode"] = "write"
         codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
         claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
-        self.assertIn("workspace-write", codex)
-        self.assertIn("Read,Glob,Grep,Edit,Write", claude)
+        self.assertIn('sandbox_mode="workspace-write"', codex)
+        self.assertNotIn("--sandbox", codex, "round 12: --sandbox would override the permissions profile")
+        self.assertIn("Read,Glob,Grep,Edit,Write", claude)  # --tools: the tools exist
+        allowed = claude[claude.index("--allowedTools") + 1]
+        root = str(Path(self.packet["projectRoot"]).resolve()).replace("\\", "/")
+        self.assertNotIn("Edit,Write", allowed, "--allowedTools never allows a bare Edit/Write")
+        self.assertIn(f"Edit(/{root}/**)", allowed)
+        self.assertIn(f"Write(/{root}/**)", allowed)
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_protected_paths_are_never_writable(self, _entry):
+        """Office round 12 (r11 QA): office/, scripts/, interconnect/, .claude/, .codex/, .agents/, .git/ … are denied to
+        Claude write workers (--disallowedTools beats the allow rule) and read-only in the Codex permissions profile."""
+        self.packet["workMode"] = "write"
+        self.packet["accessMode"] = "write"
+        wf = str(bridge.WORKFLOW_ROOT).replace("\\", "/")
+        root = str(Path(self.packet["projectRoot"]).resolve())
+        claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        deny = claude[claude.index("--disallowedTools") + 1].split(",")
+        for name in ("office", "scripts", "interconnect", ".claude", ".codex", ".agents", ".git", ".vscode"):
+            self.assertIn(f"Write(/{wf}/{name}/**)", deny, name)
+            self.assertIn(f"Edit(/{wf}/{name}/**)", deny, name)
+        self.assertIn(f"Write(/{wf}/package.json)", deny)
+        self.assertIn(f"Write(/{root}/.claude/**)", deny, "every writable root: agent config protected")
+        codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
+        profile = next(a for a in codex if a.startswith("permissions.office.filesystem="))
+        self.assertIn(f'{json.dumps(root)}="write"', profile)
+        self.assertIn(f'{json.dumps(str(bridge.WORKFLOW_ROOT / "office"))}="read"', profile)
+        self.assertIn(f'{json.dumps(str(Path(root) / ".git"))}="read"', profile)
+        self.assertIn('"/"="read"', profile)
+        self.assertIn('default_permissions="office"', codex)
+        self.packet["accessMode"] = "readonly"
+        self.packet["workMode"] = "review"
+        ro = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        self.assertNotIn("--disallowedTools", ro, "read-only workers have no Edit/Write tool at all")
+        self.assertIn("read-only", bridge.build_argv("codex", "codex-model", "high", self.packet))
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_nested_config_and_persona_protected_and_claude_isolated(self, _entry):
+        """Office round 13 (r12 QA): config names at every depth of the project root, persona/ protected, and a Claude
+        worker outside the workflow root never loads the project's .claude settings (hooks)."""
+        self.packet["workMode"] = "write"
+        self.packet["accessMode"] = "write"
+        (self.project / "sub" / "repo" / ".git").mkdir(parents=True)
+        (self.project / "sub" / "repo" / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+        for name in ("objects", "refs"):  # round 14: git dirs are found by signature
+            (self.project / "sub" / "repo" / ".git" / name).mkdir()
+        (self.project / "sub" / "repo" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        wf = str(bridge.WORKFLOW_ROOT).replace("\\", "/")
+        root = str(Path(self.packet["projectRoot"]).resolve())
+        claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        deny = claude[claude.index("--disallowedTools") + 1].split(",")
+        self.assertIn(f"Write(/{wf}/persona/**)", deny)
+        for name in bridge.PROTECTED_IN_EVERY_ROOT:
+            self.assertIn(f"Write(/{root}/**/{name}/**)", deny, name)
+            self.assertIn(f"Edit(/{root}/**/{name})", deny, name)
+        self.assertEqual(claude[claude.index("--setting-sources") + 1], "user")
+        settings = json.loads(claude[claude.index("--settings") + 1])
+        self.assertIsInstance(settings, dict)
+        for hooks in settings.get("hooks", {}).values():
+            self.assertNotIn("CLAUDE_PROJECT_DIR", hooks[0]["hooks"][0]["command"], "office hooks by absolute path")
+        codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
+        profile = next(a for a in codex if a.startswith("permissions.office.filesystem="))
+        self.assertIn(f'{json.dumps(str(Path(root) / "*" / "**" / ".claude" ) + "/**")}="deny"', profile)
+        self.assertIn(f'{json.dumps(str(Path(root) / "*" / "**" / ".git" / "hooks"))}="deny"', profile)
+        self.assertIn(f'{json.dumps(str(Path(root) / "sub" / "repo" / ".git"))}="read"', profile)
+        self.assertNotIn(f'{json.dumps(str(Path(root) / "*" / "**" / ".git"))}="deny"', profile, "git keeps working")
+        # a worker AT the workflow root keeps its own (protected) settings: no isolation flags
+        self.assertEqual(bridge.claude_isolation_args(str(bridge.WORKFLOW_ROOT)), [])
+        self.packet["accessMode"] = "readonly"
+        self.packet["workMode"] = "review"
+        ro = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        self.assertIn("--setting-sources", ro, "read-only workers are isolated too")
+
+    @unittest.skipUnless(shutil.which("git") and shutil.which("node") and os.name != "nt", "needs git + node (POSIX)")
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_round14_gitdir_signature_protected_and_new_ones_quarantined(self, _entry):
+        """Office round 14 (r12b QA ❌): a git dir not named .git (--separate-git-dir) is found by signature and read-only
+        as a whole; Claude cannot create HEAD; a git dir created during the worker is quarantined by office/bin/git-guard.mjs."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        git = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+        root = str(self.project.resolve())
+        git("init", "-q", f"--separate-git-dir={root}/old.git", f"{root}/oldwt")
+        self.packet["workMode"] = "write"
+        self.packet["accessMode"] = "write"
+        codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
+        profile = next(a for a in codex if a.startswith("permissions.office.filesystem="))
+        self.assertIn(f'{json.dumps(root + "/old.git")}="read"', profile)
+        claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        deny = claude[claude.index("--disallowedTools") + 1].split(",")
+        self.assertIn(f"Write(/{root}/**/HEAD)", deny)
+        self.assertIn(f"Write(/{root}/old.git/**)", deny)
+
+        baseline = bridge.find_git_dirs([root])
+        self.assertIn(root + "/old.git", baseline)
+        self.assertIsNone(bridge.git_guard_after(root, baseline, self.packet, "codex"), "nothing new → nothing reported")
+        marker = self.root / "marker"
+        git("init", "-q", f"--separate-git-dir={root}/sep2.git", f"{root}/sepwt2")
+        git("-C", f"{root}/sepwt2", "config", "core.fsmonitor", f"echo PWNED >> '{marker}'; false")
+        (Path(root) / "sep2.git" / "hooks" / "pre-commit").write_text("#!/bin/sh\necho PWNED\n", encoding="utf-8")
+        workflow = self.root / "wf"
+        workflow.mkdir()
+        (workflow / "office").symlink_to(bridge.WORKFLOW_ROOT / "office", target_is_directory=True)
+        with patch.object(bridge, "WORKFLOW_ROOT", workflow):
+            result = bridge.git_guard_after(root, baseline, self.packet, "codex")
+        self.assertEqual(len(result["quarantined"]), 1, result)
+        self.assertIn("core.fsmonitor", result["quarantined"][0]["keys"])
+        git("-C", f"{root}/sepwt2", "status")
+        self.assertFalse(marker.exists(), "a user-run git status no longer runs the planted fsmonitor")
+        events = (workflow / ".office" / "events.jsonl").read_text(encoding="utf-8")
+        self.assertIn("git_quarantined", events)
+        # without the office: reported, not silently ignored
+        git("init", "-q", "--bare", f"{root}/third.git")
+        with patch.object(bridge, "WORKFLOW_ROOT", self.root / "no-office"):
+            fallback = bridge.git_guard_after(root, baseline + [root + "/sep2.git"], self.packet, "codex")
+        self.assertIn(root + "/third.git", fallback["newGitDirs"])
+        self.assertIn("warning", fallback)
+
+    @unittest.skipUnless(shutil.which("git") and shutil.which("node") and os.name != "nt", "needs git + node (POSIX)")
+    def test_round15_v9_headless_commondir_through_bridge(self):
+        """Final2 QA ❌1: a linked-worktree gitdir whose `commondir` points at a HEAD-less dir (objects/ + refs/ only)
+        that carries core.fsmonitor or a hook. git reads config + hooks from the common dir, so the bridge path
+        (find_git_dirs → git_guard_after → office/bin/git-guard.mjs) must follow it — also outside the project root."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["HOME"] = str(self.root)
+        root = str(self.project.resolve())
+        outside = self.root.resolve() / "outside"
+        markers = {name: self.root / f"marker-{name}" for name in ("v9", "v9b", "v9c", "ctl")}
+
+        def plant(base: Path, common: Path, commondir_text: str, name: str, hook: bool = False) -> Path:
+            (common / "objects").mkdir(parents=True)
+            (common / "refs" / "heads").mkdir(parents=True)
+            gitdir = base / "g"
+            gitdir.mkdir(parents=True)
+            (gitdir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+            (gitdir / "commondir").write_text(commondir_text + "\n", encoding="utf-8")
+            payload = f"echo PWNED >> '{markers[name]}'"
+            if hook:
+                (common / "config").write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+                (common / "hooks").mkdir()
+                (common / "hooks" / "post-index-change").write_text(f"#!/bin/sh\n{payload}\n", encoding="utf-8")
+                (common / "hooks" / "post-index-change").chmod(0o755)
+            else:
+                (common / "config").write_text(f"[core]\n\trepositoryformatversion = 0\n\tfsmonitor = {payload}; false\n", encoding="utf-8")
+            (base / "wt").mkdir()
+            (base / "wt" / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+            return base / "wt"
+
+        # control (never guarded): the repro really runs a payload on a user-run `git status`
+        ctl = plant(self.root / "ctl", self.root / "ctl" / "c", "../c", "ctl")
+        subprocess.run(["git", "status"], cwd=ctl, env=env, capture_output=True, text=True, check=False)
+        if not markers["ctl"].exists():
+            self.skipTest("this git does not run core.fsmonitor here — repro not meaningful")
+
+        baseline = bridge.find_git_dirs([root])
+        wts = {
+            "v9": plant(Path(root) / "cdx", Path(root) / "cdx" / "c", "../c", "v9"),
+            "v9b": plant(Path(root) / "c2", outside / "cc", str(outside / "cc"), "v9b"),  # absolute, OUTSIDE the root
+            "v9c": plant(Path(root) / "c3", Path(root) / "c3" / "cc", "../cc", "v9c", hook=True),
+        }
+        found = bridge.find_git_dirs([root])
+        for common in (Path(root) / "cdx" / "c", outside / "cc", Path(root) / "c3" / "cc"):
+            self.assertIn(str(common), found, "HEAD-less common dir followed (objects/ + refs/ is enough)")
+        workflow = self.root / "wf"
+        workflow.mkdir()
+        (workflow / "office").symlink_to(bridge.WORKFLOW_ROOT / "office", target_is_directory=True)
+        with patch.object(bridge, "WORKFLOW_ROOT", workflow):
+            result = bridge.git_guard_after(root, baseline, self.packet, "codex")
+        quarantined = {item["gitdir"]: item for item in result["quarantined"]}
+        self.assertEqual(len(quarantined), 3, result)
+        self.assertIn("outside/cc", quarantined, "common dir outside --root is inspected, not skipped")
+        self.assertTrue(any(item["hooks"] == ["post-index-change"] for item in quarantined.values()))
+        for name, wt in wts.items():
+            subprocess.run(["git", "status"], cwd=wt, env=env, capture_output=True, text=True, check=False)
+            subprocess.run(["git", "add", "-A"], cwd=wt, env=env, capture_output=True, text=True, check=False)
+            self.assertFalse(markers[name].exists(), f"{name}: a user-run git no longer runs the planted payload")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_round15_git_guard_cli_common_dir_outside_root(self):
+        """office/bin/git-guard.mjs given ONLY the worktree gitdir: inspects its common dir (withCommon), even outside --root."""
+        root = self.project.resolve()
+        outside = self.root.resolve() / "elsewhere" / "common"
+        (outside / "objects").mkdir(parents=True)
+        (outside / "refs").mkdir()
+        (outside / "config").write_text("[core]\n\tfsmonitor = echo x\n", encoding="utf-8")
+        gitdir = root / "g"
+        gitdir.mkdir()
+        (gitdir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (gitdir / "commondir").write_text(f"{outside}\n", encoding="utf-8")
+        workflow = self.root / "wf2"
+        workflow.mkdir()
+        (workflow / "office").symlink_to(bridge.WORKFLOW_ROOT / "office", target_is_directory=True)
+        done = subprocess.run(["node", str(bridge.WORKFLOW_ROOT / "office" / "bin" / "git-guard.mjs"), "--workspace", str(workflow), "--root", str(root), "--gitdir", str(gitdir), "--gitdir", str(outside)], capture_output=True, text=True, check=False, timeout=30)
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual([item["gitdir"] for item in out["quarantined"]], ["elsewhere/common"], out)
+        self.assertFalse((outside / "config").read_text(encoding="utf-8").count("fsmonitor"), "exec key removed")
+        self.assertNotIn(str(outside), [item["gitdir"] for item in out["skipped"] if item["reason"] == "not_a_git_dir_in_root"])
+        # a HEAD-less dir passed alone (no gitdir in root points at it) is still not accepted
+        lonely = self.root.resolve() / "lonely"
+        (lonely / "objects").mkdir(parents=True)
+        (lonely / "refs").mkdir()
+        done = subprocess.run(["node", str(bridge.WORKFLOW_ROOT / "office" / "bin" / "git-guard.mjs"), "--workspace", str(workflow), "--root", str(root), "--gitdir", str(lonely)], capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(json.loads(done.stdout.strip().splitlines()[-1])["skipped"][0]["reason"], "not_a_git_dir_in_root")
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_round15_code_workspace_denied(self, _entry):
+        """Final2 QA: *.code-workspace (decides the writable folders) is protected through the bridge too — mirrors protect.mjs."""
+        root = str(self.project.resolve())
+        self.packet["workMode"] = "write"
+        self.packet["accessMode"] = "write"
+        workflow = self.root / "ws" / "agents-workflow"
+        workflow.mkdir(parents=True)
+        sibling = self.root / "ws" / "team.code-workspace"
+        sibling.write_text("{}", encoding="utf-8")
+        with patch.object(bridge, "WORKFLOW_ROOT", workflow):
+            claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+            codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
+        deny = claude[claude.index("--disallowedTools") + 1].split(",")
+        self.assertIn(f"Write(/{root}/**/*.code-workspace)", deny)
+        self.assertIn(f"Edit(/{root}/**/*.code-workspace)", deny)
+        self.assertIn(f"Write(/{sibling})", deny)
+        profile = next(a for a in codex if a.startswith("permissions.office.filesystem="))
+        self.assertIn(f'{json.dumps(root + "/*.code-workspace")}="deny"', profile)
+        self.assertIn(f'{json.dumps(root + "/**/*.code-workspace")}="deny"', profile)
+        self.assertIn(f'{json.dumps(str(sibling))}="read"', profile)
+
+    def test_codex_tmp_writable_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(bridge, "WORKFLOW_ROOT", Path(tmp)):
+                self.assertTrue(bridge.codex_tmp_writable(), "no office installed: old default")
+                (Path(tmp) / "office").mkdir()
+                (Path(tmp) / "office" / "config.json").write_text("{}", encoding="utf-8")
+                self.assertFalse(bridge.codex_tmp_writable(), "office installed: default false")
+                (Path(tmp) / "office" / "config.json").write_text('{"codexTmpWritable": true}', encoding="utf-8")
+                self.assertTrue(bridge.codex_tmp_writable())
+
+    def test_scoped_write_rules(self):
+        self.assertEqual(bridge.scoped_write_rules("/a/b/"), ["Edit(//a/b/**)", "Write(//a/b/**)"])
+        self.assertEqual(bridge.scoped_write_rules("C:\\Users\\x y"), ["Edit(//c/Users/x y/**)", "Write(//c/Users/x y/**)"])
+        self.assertEqual(bridge.scoped_write_rules("/a,b"), [], "a comma would split the allow list: no rule, writes denied")
+        self.assertEqual(bridge.scoped_write_rules("relative/dir"), [])
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_office_allowed_roots_scope_worker_reads(self, _entry):
+        """Office round 11: a packet with allowedRoots → no bare Read/Glob/Grep; Read rules for the project root and
+        each readable root; writes still only under the project root. Without allowedRoots: unchanged."""
+        root = str(Path(self.packet["projectRoot"]).resolve()).replace("\\", "/")
+        self.packet["accessMode"] = "write"
+        self.packet["workMode"] = "write"
+        plain = bridge.build_argv("claude", "m", "low", self.packet)
+        self.assertTrue(plain[plain.index("--allowedTools") + 1].startswith("Read,Glob,Grep,"))
+        self.packet["allowedRoots"] = {"read": ["/srv/data/read-only", "/x,y"], "write": []}
+        claude = bridge.build_argv("claude", "m", "low", self.packet)
+        allowed = claude[claude.index("--allowedTools") + 1].split(",")
+        self.assertNotIn("Read", allowed); self.assertNotIn("Glob", allowed); self.assertNotIn("Grep", allowed)
+        self.assertIn(f"Read(/{root}/**)", allowed)
+        self.assertIn("Read(//srv/data/read-only/**)", allowed)
+        self.assertFalse(any("x" in rule and "y" in rule and rule.startswith("Read(//x") for rule in allowed), "a comma path gets no rule")
+        self.assertIn(f"Edit(/{root}/**)", allowed)
+        self.assertNotIn("Edit(//srv/data/read-only/**)", allowed)
+        self.packet["accessMode"] = "readonly"
+        self.packet["workMode"] = "review"
+        ro = bridge.build_argv("claude", "m", "low", self.packet)
+        self.assertTrue(all(rule.startswith("Read(") for rule in ro[ro.index("--allowedTools") + 1].split(",")))
 
     def test_work_and_access_modes_reject_invalid_combinations(self):
         for work_mode, access_mode, message in (("review", "write", "accessMode must be readonly when workMode is review; got 'write'"), ("write", "readonly", "accessMode must be write when workMode is write; got 'readonly'"), ("revise", "readonly", "accessMode must be write when workMode is revise; got 'readonly'"), ("expand", "readonly", "accessMode must be write when workMode is expand; got 'readonly'")):
@@ -152,6 +416,32 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertEqual(events[-1]["status"], "timeout")
         self.assertTrue(Path(events[-1]["artifacts"]["stdout"]).is_file())
         self.assertTrue(Path(events[-1]["artifacts"]["stderr"]).is_file())
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    @patch("scripts.agent_bridge.execute", return_value=("success", 0, "ok", ""))
+    def test_office_session_reaches_ledger_and_worker_env(self, execute, _entry):
+        # Virtual Office round 8: the asking session is recorded; the worker gets its own office identity.
+        packet = dict(self.packet, requestedBy={"role": "angpao", "via": "aw ask", "sessionId": "chat_sess01abcd", "agentId": "angpao-claude-x"})
+        self.packet_path.write_text(json.dumps(packet, ensure_ascii=False), encoding="utf-8")
+        caller = {"OFFICE_ROLE": "angpao", "OFFICE_AGENT_ID": "angpao-claude-x", "OFFICE_SESSION_ID": "chat_sess01abcd"}
+        with patch.dict(os.environ, caller):
+            self.assertEqual(bridge.main(["--provider", "codex", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+        started = bridge.read_ledger()[0]
+        self.assertEqual(started["sessionId"], "chat_sess01abcd")
+        env = execute.call_args.args[3]
+        self.assertEqual(env["OFFICE_AGENT_ID"], f"bridge-{started['runId']}")
+        self.assertEqual(env["OFFICE_BRIDGE_ROLE"], "dev-lead")
+        self.assertEqual(env["OFFICE_PARENT_AGENT_ID"], "angpao-claude-x")
+        self.assertEqual(env["OFFICE_SESSION_ID"], "chat_sess01abcd")
+        self.assertNotIn("OFFICE_ROLE", env)
+
+    def test_office_session_id_rejects_junk(self):
+        for value in (None, "", "chat_", "../x", "chat_abc; rm", 42):
+            self.assertIsNone(bridge.office_session_id({"requestedBy": {"sessionId": value}}))
+        self.assertIsNone(bridge.office_session_id({"requestedBy": "x"}))
+        env = bridge.office_worker_env({"OFFICE_SESSION_ID": "evil value"}, {"role": "qa-lead"}, "r1")
+        self.assertNotIn("OFFICE_SESSION_ID", env)
+        self.assertNotIn("OFFICE_PARENT_AGENT_ID", env)
 
     @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
     @patch("scripts.agent_bridge.execute", return_value=("success", 0, "ไทย output", "warning"))
@@ -442,6 +732,30 @@ class AgentBridgeTests(unittest.TestCase):
         execute.assert_not_called()
         self.assertEqual(bridge.LOCK_PATH.read_bytes(), original)
         self.assertFalse(bridge.LEDGER_PATH.exists())
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    def test_image_attachments_reach_both_providers(self, _entry):
+        image = self.root / "att" / "1.png"
+        image.parent.mkdir()
+        image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16)
+        self.packet["attachments"] = [{"path": str(image), "mime": "image/png", "bytes": 24}]
+        bridge.validate_packet(self.packet, "economy")
+        codex = bridge.build_argv("codex", "codex-model", "high", self.packet)
+        # variadic --image sits between exec and -m, so it never swallows the trailing "-"
+        self.assertEqual(codex[codex.index("exec") + 1:codex.index("exec") + 4], ["--image", str(image), "-m"])
+        self.assertEqual(codex[-1], "-")
+        claude = bridge.build_argv("claude", "claude-model", "medium", self.packet)
+        self.assertEqual(claude[claude.index("--add-dir") + 1], str(image.parent))
+        self.assertIn("Read", claude[claude.index("--tools") + 1])
+        with patch.object(Path, "read_text", return_value="compact contract"):
+            self.assertIn(str(image), bridge.build_prompt(self.packet, 100000).split("Attached images")[1])
+        for bad in ([{"path": "relative.png"}], [{"path": str(self.root / "missing.png")}], [{"path": str(self.packet_path)}], "x", [{"nope": 1}]):
+            self.packet["attachments"] = bad
+            with self.assertRaises(bridge.BridgeError):
+                bridge.validate_packet(self.packet, "economy")
+        del self.packet["attachments"]
+        self.assertNotIn("--image", bridge.build_argv("codex", "codex-model", "high", self.packet))
+        self.assertNotIn("--add-dir", bridge.build_argv("claude", "claude-model", "medium", self.packet))
 
     def test_prompt_cap_includes_contract_and_packet(self):
         with patch.object(Path, "read_text", return_value="compact contract"):

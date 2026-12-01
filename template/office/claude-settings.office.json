@@ -1,0 +1,144 @@
+{
+  "_readme": "Merged into .claude/settings.json by `aw init --office` / `aw office --install` (existing permissions and hooks are kept; running it twice adds nothing). Remove with `aw office --uninstall-hooks`. Commands are guarded with a `node -e` file-existence check (works in sh, bash, cmd and PowerShell): a project without office/ runs nothing.",
+  "statusLine": {
+    "type": "command",
+    "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-statusline.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>process.stdout.write('🐱'));else process.stdout.write('🐱')\""
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('path'),f=p.join(process.env.CLAUDE_PROJECT_DIR||'.','office','hooks','claude-hook.mjs');if(require('fs').existsSync(f))import(require('url').pathToFileURL(f).href).catch(()=>{})\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

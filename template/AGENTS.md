@@ -6,7 +6,7 @@
 
 - ยึดคำสั่งระบบและนักพัฒนาของ runtime รวมถึงคำอนุญาตปัจจุบันของผู้ใช้ ก่อนค่าปริยายใน template
 - Orchestrator เริ่ม session ด้วย protocol ใน WORKFLOW.md; subagent ที่ได้รับ task packet ให้ทำงานที่มอบหมาย ไม่เปิด session ใหม่และไม่มอบหมายงานตัวเองซ้ำ
-- Role กับ model แยกกัน ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) ไม่ inherit โมเดลแพงจากตัวหลัก ลูกเป็น leaf และเปิดครั้งละหนึ่งตัว
+- Role กับ model แยกกัน ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) ไม่ inherit โมเดลแพงจากตัวหลัก ลูกเป็น leaf และเปิดพร้อมกันไม่เกินเพดานใน policy (ค่าเริ่มต้นครั้งละหนึ่งตัว)
 - Skill อยู่ใน catalog ของ runtime หรือ `.agents/skills/` ต้องอ่าน SKILL.md ก่อนใช้ และตรวจว่าไฟล์มีจริง
 - ถ้า root นี้ไม่ใช่ project cwd ให้รับ workflow และ project absolute paths จาก task packet ห้ามเดาว่า persona อยู่ใน repo ที่กำลังเปิดอยู่
 - ส่งงานข้ามไป Claude Code ด้วย `scripts/agent_bridge.py` ตาม runtime adapters ผู้รับเป็น leaf คืนผลแล้วจบ ไม่เรียกกลับ

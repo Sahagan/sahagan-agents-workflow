@@ -2,22 +2,55 @@
 /**
  * agents-workflow CLI
  * Usage:
- *   aw init <project-name> [workspace-parent-dir]
- *   aw upgrade [agents-workflow-path]
+ *   aw init <project-name> [workspace-parent-dir] [--office|--no-office] [--yes] [--lang th|en] [--tool claude|codex|both] [--no-skills]
+ *   aw upgrade [agents-workflow-path] [--office|--no-office] [--yes] [--lang th|en] [--tool …] [--no-skills] [--no-self-update]
+ *   aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]
+ *   aw office --clean-uploads [--older-than 7d]
+ *   aw office --folders | --allow <folder> [--read|--write] | --disallow <folder>
+ *   aw office --draw <persona-id> [--dry-run]
+ *   aw ask … | aw handoff … | aw doctor
+ * Node >= 18. The Virtual Office (template/office/) is ESM and is loaded with dynamic import().
  */
 
-const { execSync } = require('child_process')
-const { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, readdirSync } = require('fs')
-const { join, resolve, dirname } = require('path')
+const { execSync, spawn, spawnSync } = require('child_process')
+const { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, readdirSync, statSync, lstatSync, realpathSync } = require('fs')
+const { join, resolve, dirname, sep } = require('path')
+const { pathToFileURL } = require('url')
 const readline = require('readline')
 const os = require('os')
+const net = require('net')
 
 const TEMPLATE_SRC          = join(__dirname, '..', 'template')
 const UXUI_SKILL_REPO       = 'https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git'
 const ADDYOSMANI_SKILL_REPO = 'https://github.com/addyosmani/agent-skills.git'
 
-const args    = process.argv.slice(2)
-const command = args[0]
+// Flags may appear anywhere; positional arguments keep their old meaning.
+const BOOL_FLAGS  = ['office', 'no-office', 'yes', 'no-skills', 'no-self-update', 'no-open', 'install', 'uninstall-hooks', 'clean-uploads', 'dry-run', 'help', 'version', 'folders', 'read', 'write']
+const VALUE_FLAGS = ['lang', 'tool', 'workspace', 'port', 'font', 'older-than', 'draw', 'allow', 'disallow']
+
+function parseCli(argv) {
+  const out = { positional: [], flags: {}, passthrough: argv.slice(1) }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (!a.startsWith('--')) { out.positional.push(a); continue }
+    const [key, inline] = a.slice(2).split(/=(.*)/s, 2)
+    if (BOOL_FLAGS.includes(key)) out.flags[key] = true
+    // A value flag with no value (end of argv, or followed by another --flag) never swallows the next flag.
+    // Keep missing --font and --draw values so the office command can report the usage error.
+    else if (VALUE_FLAGS.includes(key)) {
+      const missing = inline === undefined && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))
+      out.flags[key] = inline !== undefined ? inline : missing ? (['font', 'draw', 'allow', 'disallow'].includes(key) ? true : undefined) : argv[++i]
+    }
+    else out.flags[key] = inline !== undefined ? inline : true
+  }
+  return out
+}
+
+const rawArgs = process.argv.slice(2)
+const cli     = parseCli(rawArgs)
+const args    = cli.positional
+const flags   = cli.flags
+const command = args[0] || (flags.version ? 'version' : flags.help ? 'help' : undefined)
 
 // ─── i18n messages ────────────────────────────────────────────────────────────
 
@@ -73,6 +106,54 @@ const MSGS = {
     bridgeMissing:      '⚠️  ไม่พบ Python 3.9+ — cross-CLI bridge (scripts/agent_bridge.py) จะใช้ไม่ได้ ส่วนอื่นทำงานปกติ',
     bridgeTooOld:  v => `⚠️  พบ ${v} แต่ cross-CLI bridge (scripts/agent_bridge.py) ต้องใช้ Python 3.9+ ส่วนอื่นทำงานปกติ`,
     coworkNote:         '🤝 workspace นี้ให้ Claude Code และ Codex ทำงานร่วมกันบนกฎชุดเดียว (WORKFLOW.md)',
+    officePrompt:       '\n🏢 ติดตั้ง Virtual Office ด้วยไหม? (Y/n)\n   ออฟฟิศแมวแบบ local: ดูทุก agent แบบ live, สั่งงานผ่าน bridge, ส่งต่อ Claude ⇄ Codex ปุ่มเดียว\n> ',
+    upgradeOfficePrompt: '\n🏢 ติดตั้ง Virtual Office ใน workspace นี้ด้วยไหม? (y/N)\n> ',
+    officeInstalling:   '🏢 ติดตั้ง Virtual Office...',
+    officeInstalled:    notes => `✅ Virtual Office พร้อมแล้ว (${notes})`,
+    officeSkipped:      '⏭️  ไม่ติดตั้ง Virtual Office (ติดตั้งทีหลังได้ด้วย aw office --install)',
+    officeConcurrency:  n => `⚙️  bridge รันพร้อมกันได้ ${n} งาน (interconnect/model-budget-policy.local.json — แก้ได้)`,
+    officeCodexTrust:   '💡 Codex: คำสั่ง codex ที่ office เปิดเองส่ง notify ให้แล้ว ส่วน codex ที่คุณเปิดเองใน terminal ต้อง trust โฟลเดอร์นี้ก่อน .codex/config.toml จึงจะมีผล (ดู office/README.md)',
+    officeNext:         d => `   4. เปิดออฟฟิศ: cd ${d} && aw office`,
+    officeNotInstalled: d => `❌ ยังไม่ได้ติดตั้ง Virtual Office ใน ${d}\n   ติดตั้ง: aw office --install`,
+    officeHooksRemoved: '✅ เอา hooks ของ office ออกจาก .claude/settings.json แล้ว',
+    officeStarting:     '🐱 กำลังเปิด Virtual Office...',
+    drawBadId:          '❌ ใช้ aw office --draw <persona-id> [--dry-run] โดย ID ต้องยาว 1–64 ตัว ใช้ a–z, 0–9, _ หรือ - และขึ้นต้นด้วยตัวอักษรหรือตัวเลข',
+    drawUnsafePath:     file => `❌ ตรวจสอบเส้นทางไฟล์สไปรต์ไม่ได้ว่าอยู่ใน workspace (${file})`,
+    drawRequest:        (id, file) => `🎨 งาน ${id} สำหรับ timsum@codex → ${file}`,
+    drawDryRun:         model => `✅ bridge ตรวจ packet แล้ว (${model}) ใช้คำสั่งเดิมโดยเอา --dry-run ออกเพื่อเริ่มวาด`,
+    drawReady:          file => `✅ ไฟล์สไปรต์อยู่ที่ ${file}`,
+    drawMissing:        file => `❌ bridge ทำงานเสร็จแล้ว แต่หาไฟล์สไปรต์ไม่พบที่ ${file}`,
+    drawFailed:         detail => `❌ aw office --draw ล้มเหลว (${detail})`,
+    fontInstalled:      (name, file) => `🔤 ใช้ฟอนต์ "${name}" แล้ว — คัดลอกไว้ที่ .office/fonts/${file} (เก็บในเครื่องเท่านั้น ไม่ถูก commit)`,
+    fontLicense:        '   ⚖️  ฟอนต์เชิงพาณิชย์มักห้ามแจกจ่ายต่อ — อย่า commit หรือแชร์ไฟล์นี้ (.office/ อยู่ใน .gitignore แล้ว)',
+    fontRemoved:        '🔤 เอาฟอนต์ที่กำหนดเองออกแล้ว — กลับไปใช้ฟอนต์ของระบบ',
+    fontNone:           '🔤 ไม่มีฟอนต์ที่กำหนดเองอยู่แล้ว',
+    fontMissingArg:     '❌ ระบุไฟล์ฟอนต์: aw office --font <ไฟล์ .ttf|.otf|.woff|.woff2>  (หรือ --font none เพื่อเอาออก)',
+    fontError:          (code, detail) => `❌ ใช้ฟอนต์นี้ไม่ได้: ${({ bad_ext: 'รองรับเฉพาะ .ttf .otf .woff .woff2', missing: 'ไม่พบไฟล์', not_file: 'ไม่ใช่ไฟล์ปกติ', too_big: 'ไฟล์ใหญ่เกิน 20 MB', too_small: 'ไฟล์เล็กเกินกว่าจะเป็นฟอนต์', bad_magic: 'header ของไฟล์ไม่ตรงกับนามสกุล (ไม่ใช่ฟอนต์จริง?)' })[code] || detail}\n   (${detail})`,
+    uploadsCleaned:     (n, age) => `🧹 ลบรูปที่แนบใน Office Console แล้ว ${n} ไฟล์${age ? ` (เก่ากว่า ${age})` : ' (ทั้งหมด)'} — .office/uploads/ และสำเนาของ bridge`,
+    badOlderThan:       '❌ --older-than ต้องเป็นระยะเวลา เช่น 7d, 12h, 30m (หรือ 0 = ทั้งหมด)',
+    foldersTitle:       '📁 โฟลเดอร์ที่ agent ของ office อ่าน/เขียนได้',
+    foldersWorkspace:   '   workspace (อ่าน+เขียน เสมอ):',
+    foldersExtra:       '   โฟลเดอร์เพิ่มเติม (office/config.json extraFolders):',
+    foldersNone:        '   (ยังไม่มี — เพิ่มด้วย aw office --allow <โฟลเดอร์> --read|--write)',
+    foldersMode:        mode => (mode === 'write' ? 'อ่าน+เขียน' : 'อ่านอย่างเดียว'),
+    foldersStale:       '⚠️ ใช้ไม่ได้',
+    foldersCodex:       '   ℹ️  Codex จำกัดได้เฉพาะการเขียน — การอ่านของ Codex ไม่ถูกจำกัด (อ่านไฟล์ใดก็ได้ในเครื่อง)',
+    foldersProtected:   '   🛡️  แก้ไม่ได้เสมอ แม้อยู่ใน workspace: office/, scripts/, interconnect/, package.json, node_modules/ และ .claude/ .codex/ .agents/ .git/ .vscode/ .mcp.json ของทุกโฟลเดอร์ที่เขียนได้',
+    foldersPdpa:        '   🔒 โฟลเดอร์เพิ่มเติมอาจมีข้อมูลส่วนบุคคล (PDPA) — อนุญาตเฉพาะที่จำเป็น และใช้ --read ถ้าไม่ต้องเขียน',
+    folderAllowed:      (d, mode) => `✅ อนุญาต ${d} (${mode === 'write' ? 'อ่าน+เขียน' : 'อ่านอย่างเดียว'}) แล้ว — มีผลกับเทิร์นถัดไปของ agent`,
+    folderRemoved:      d => `✅ เอา ${d} ออกจากโฟลเดอร์ที่อนุญาตแล้ว`,
+    folderBothModes:    '❌ เลือกอย่างเดียว: --read หรือ --write',
+    folderMissingArg:   '❌ ระบุโฟลเดอร์: aw office --allow <โฟลเดอร์> [--read|--write]  ·  aw office --disallow <โฟลเดอร์>',
+    // round 12 (r11 QA): the reason in Thai too (FolderError.code), the English text only for an unknown code
+    folderError:        (msg, code) => `❌ อนุญาตโฟลเดอร์นี้ไม่ได้: ${({
+      bad_path: 'ระบุ path ของโฟลเดอร์', bad_mode: 'mode ต้องเป็น read หรือ write', not_found: 'ไม่พบโฟลเดอร์นี้', not_dir: 'ไม่ใช่โฟลเดอร์',
+      forbidden_root: 'อนุญาต "/" ไม่ได้เด็ดขาด', forbidden_system: 'อนุญาตโฟลเดอร์ระบบไม่ได้เด็ดขาด',
+      forbidden_home: 'อนุญาตทั้งโฟลเดอร์ home (หรือโฟลเดอร์ที่อยู่เหนือ home) ไม่ได้ — เลือกโฟลเดอร์ย่อย เช่น ~/Downloads',
+      forbidden_hidden: 'โฟลเดอร์ซ่อนใน home (~/.ssh, ~/.aws, ~/.config…) เก็บรหัสผ่าน/กุญแจ จึงอนุญาตไม่ได้เด็ดขาด',
+      inside_workspace: 'โฟลเดอร์นี้อยู่ใน workspace อยู่แล้ว (อนุญาตเสมอ)', too_many: 'เพิ่มได้ไม่เกิน 20 โฟลเดอร์', not_listed: 'โฟลเดอร์นี้ไม่ได้อยู่ในรายการที่อนุญาต',
+    })[code] || msg}`,
+    notWorkflow:        d => `❌ ไม่พบ agents-workflow ที่ '${d}' — รันใน workspace หรือระบุ --workspace`,
     projectMd: (n, now) => `# ${n}\n\n## Project Info\n- Name: ${n}\n- Created: ${now}\n- Workspace: workspace-${n}/\n- Template: agents-workflow\n\n## Tech Stack\n<!-- TODO: ระบุ tech stack ของ project นี้ -->\n\n## Team\n- Orchestrator: อั่งเปา\n- Dev Lead: พายุ\n- QA Lead: ใต้ฝุ่น\n- UX/UI: ติ่มซำ\n`,
     memoryMd: n => `# Memory Index — ${n}\n\n_ยังไม่มี memories บันทึกไว้ — อั่งเปาจะบันทึกระหว่าง session_\n`,
   },
@@ -128,6 +209,47 @@ const MSGS = {
     bridgeMissing:      '⚠️  Python 3.9+ not found — the cross-CLI bridge (scripts/agent_bridge.py) will not run; everything else still works',
     bridgeTooOld:  v => `⚠️  Found ${v}, but the cross-CLI bridge (scripts/agent_bridge.py) needs Python 3.9+; everything else still works`,
     coworkNote:         '🤝 This workspace runs Claude Code and Codex against one shared rule set (WORKFLOW.md)',
+    officePrompt:       '\n🏢 Install the Virtual Office? (Y/n)\n   A local cat office: see every agent live, delegate through the bridge, hand off Claude ⇄ Codex in one click\n> ',
+    upgradeOfficePrompt: '\n🏢 Install the Virtual Office in this workspace? (y/N)\n> ',
+    officeInstalling:   '🏢 Installing the Virtual Office...',
+    officeInstalled:    notes => `✅ Virtual Office ready (${notes})`,
+    officeSkipped:      '⏭️  Virtual Office not installed (add it later with aw office --install)',
+    officeConcurrency:  n => `⚙️  The bridge may run ${n} workers at once (interconnect/model-budget-policy.local.json — editable)`,
+    officeCodexTrust:   '💡 Codex: codex commands the office launches get notify passed explicitly; for codex sessions you open yourself, trust this folder first so .codex/config.toml applies (see office/README.md)',
+    officeNext:         d => `   4. Open the office: cd ${d} && aw office`,
+    officeNotInstalled: d => `❌ The Virtual Office is not installed in ${d}\n   Install it: aw office --install`,
+    officeHooksRemoved: '✅ Removed the office hooks from .claude/settings.json',
+    officeStarting:     '🐱 Starting the Virtual Office...',
+    drawBadId:          '❌ Use aw office --draw <persona-id> [--dry-run] with a 1–64 character ID using a–z, 0–9, _ or -, starting with a letter or digit.',
+    drawUnsafePath:     file => `❌ Could not resolve the sprite output path inside the workspace (${file})`,
+    drawRequest:        (id, file) => `🎨 Task ${id} for timsum@codex → ${file}`,
+    drawDryRun:         model => `✅ Bridge validated the packet (${model}). Run again without --dry-run to draw the sprite.`,
+    drawReady:          file => `✅ Sprite available at ${file}`,
+    drawMissing:        file => `❌ The bridge finished, but the sprite file is missing at ${file}`,
+    drawFailed:         detail => `❌ aw office --draw failed (${detail})`,
+    fontInstalled:      (name, file) => `🔤 Using font "${name}" — copied to .office/fonts/${file} (local only, never committed)`,
+    fontLicense:        '   ⚖️  Commercial fonts often forbid redistribution — do not commit or share this file (.office/ is gitignored)',
+    fontRemoved:        '🔤 Custom font removed — back to the system font',
+    fontNone:           '🔤 No custom font was set',
+    fontMissingArg:     '❌ Give a font file: aw office --font <file .ttf|.otf|.woff|.woff2>  (or --font none to remove it)',
+    fontError:          (code, detail) => `❌ Cannot use this font: ${detail}`,
+    uploadsCleaned:     (n, age) => `🧹 Removed ${n} Office Console image upload(s)${age ? ` older than ${age}` : ' (all)'} — .office/uploads/ and bridge copies`,
+    badOlderThan:       '❌ --older-than takes a duration such as 7d, 12h, 30m (or 0 = everything)',
+    foldersTitle:       '📁 Folders the office agents may read / write',
+    foldersWorkspace:   '   workspace (read + write, always):',
+    foldersExtra:       '   extra folders (office/config.json extraFolders):',
+    foldersNone:        '   (none — add one with aw office --allow <folder> --read|--write)',
+    foldersMode:        mode => (mode === 'write' ? 'read + write' : 'read only'),
+    foldersStale:       '⚠️ not usable',
+    foldersCodex:       '   ℹ️  Codex can only be limited for writes — Codex reads are not limited (it can read any file on this machine)',
+    foldersProtected:   '   🛡️  Never writable, even inside the workspace: office/, scripts/, interconnect/, package.json, node_modules/ and .claude/ .codex/ .agents/ .git/ .vscode/ .mcp.json of every writable folder',
+    foldersPdpa:        '   🔒 Extra folders may hold personal data (PDPA) — allow only what is needed, and use --read when no writes are needed',
+    folderAllowed:      (d, mode) => `✅ Allowed ${d} (${mode === 'write' ? 'read + write' : 'read only'}) — applies to the agents' next turn`,
+    folderRemoved:      d => `✅ Removed ${d} from the allowed folders`,
+    folderBothModes:    '❌ Pick one: --read or --write',
+    folderMissingArg:   '❌ Give a folder: aw office --allow <folder> [--read|--write]  ·  aw office --disallow <folder>',
+    folderError:        (msg) => `❌ Cannot allow this folder: ${msg}`,
+    notWorkflow:        d => `❌ No agents-workflow found at '${d}' — run inside a workspace or pass --workspace`,
     projectMd: (n, now) => `# ${n}\n\n## Project Info\n- Name: ${n}\n- Created: ${now}\n- Workspace: workspace-${n}/\n- Template: agents-workflow\n\n## Tech Stack\n<!-- TODO: specify tech stack for this project -->\n\n## Team\n- Orchestrator: Angpao (อั่งเปา)\n- Dev Lead: Phayu (พายุ)\n- QA Lead: Taifoon (ใต้ฝุ่น)\n- UX/UI: Timsum (ติ่มซำ)\n`,
     memoryMd: n => `# Memory Index — ${n}\n\n_No memories yet — Angpao will record during sessions_\n`,
   },
@@ -139,6 +261,53 @@ function ask(question) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   return new Promise(res => rl.question(question, ans => { rl.close(); res(ans) }))
 }
+
+// --yes answers every prompt with its default; an explicit flag always wins over a prompt.
+async function chooseLang() {
+  if (flags.lang === 'th' || flags.lang === 'en') return flags.lang
+  if (flags.yes) return 'en'
+  const raw = await ask(MSGS.th.langPrompt)
+  return raw.trim() === '1' ? 'th' : 'en'
+}
+
+async function chooseTool(m) {
+  if (['claude', 'codex', 'both'].includes(flags.tool)) return flags.tool
+  if (flags.yes) return 'claude'
+  const n = (await ask(m.toolPrompt)).trim()
+  return n === '2' ? 'codex' : n === '3' ? 'both' : 'claude'
+}
+
+async function chooseOffice(question, defaultYes) {
+  if (flags.office) return true
+  if (flags['no-office']) return false
+  if (flags.yes) return defaultYes
+  const a = (await ask(question)).trim().toLowerCase()
+  if (!a) return defaultYes
+  return a === 'y' || a === 'yes' || a === 'ใช่'
+}
+
+// 1.6.0 > 1.5.0; non-numeric parts compare as 0. Used so self-update never downgrades.
+function isNewer(latest, current) {
+  const a = String(latest).split('.').map(n => parseInt(n, 10) || 0)
+  const b = String(current).split('.').map(n => parseInt(n, 10) || 0)
+  for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) }
+  return false
+}
+
+// Round 14: git on the workflow folder — an office agent may have planted config in a repo there, so fsmonitor, hooks,
+// pagers, editors, external diff and prompts are off, GIT_DIR-style overrides from the environment are dropped, and
+// no shell is involved (argv). (The user's global/system config still applies: it is not agent-writable.)
+const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.editor=false',
+  '-c', 'diff.external=', '-c', 'core.sshCommand=false', '-c', 'safe.bareRepository=explicit']
+function gitEnv() {
+  const env = { ...process.env }
+  for (const k of Object.keys(env)) if (/^GIT_/.test(k) && !/^GIT_(CONFIG_GLOBAL|AUTHOR_|COMMITTER_)/.test(k)) delete env[k]
+  return { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat' }
+}
+function gitRun(args, cwd, opts = {}) {
+  return spawnSync('git', [...GIT_SAFE, ...args], { cwd: resolve(cwd), env: gitEnv(), encoding: 'utf8', stdio: 'pipe', shell: false, windowsHide: true, ...opts })
+}
+const gitOk = (args, cwd) => gitRun(args, cwd).status === 0
 
 function run(cmd, cwd = '.', silent = false) {
   try {
@@ -164,13 +333,140 @@ function quoteCliDisplayArg(value) {
 }
 
 // User-created data and bridge runtime state that upgrade must never overwrite
-const USER_DATA_PREFIXES = ['memories', 'projects', '.upgrade-backup', 'context/agent-bridge-runs', 'tasks', 'research']
-const USER_DATA_FILES    = ['PROJECT.md', 'context/session-state.json', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge.lock']
+const USER_DATA_PREFIXES = ['memories', 'projects', '.upgrade-backup', 'context/agent-bridge-runs', 'context/agent-bridge-packets', 'tasks', 'research', '.office']
+const USER_DATA_FILES    = ['PROJECT.md', 'context/session-state.json', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge.lock', 'interconnect/model-budget-policy.local.json']
+// User-editable once installed: never overwritten when it already exists in the workspace
+const USER_EDITABLE_ONCE = ['office/config.json']
 
 function isUserData(relPath) {
   const norm = relPath.replace(/\\/g, '/')
   return USER_DATA_PREFIXES.some(p => norm === p || norm.startsWith(p + '/')) ||
-         USER_DATA_FILES.includes(norm)
+         USER_DATA_FILES.includes(norm) ||
+         /^context\/agent-bridge\.lock\.\d+$/.test(norm) || norm === 'context/agent-bridge-ledger.jsonl.mutex'
+}
+
+const isOfficePath = relPath => relPath.replace(/\\/g, '/').startsWith('office/')
+const isRuntimeJunk = relPath => /(^|\/)(__pycache__|node_modules)(\/|$)|\.pyc$|\.DS_Store$/.test(relPath.replace(/\\/g, '/'))
+// Package-development tools (sprite generator + preview.png): never copied into a workspace or published
+const isDevOnly = relPath => /^(office\/)?tools\/sprites(\/|$)/.test(relPath.replace(/\\/g, '/'))
+
+// ─── Virtual Office (template/office/) ────────────────────────────────────────
+
+const OFFICE_SRC = join(TEMPLATE_SRC, 'office')
+const OFFICE_CONCURRENCY = 3
+
+const importEsm = file => import(pathToFileURL(file).href)
+const officeInstalled = dir => existsSync(join(dir, 'office', 'server.mjs'))
+// The workspace's own office when installed; otherwise this package's bundled copy (for aw ask / aw handoff).
+const officeCode = dir => (officeInstalled(dir) ? join(dir, 'office') : OFFICE_SRC)
+
+function readJsonSafe(file, fallback) {
+  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return fallback }
+}
+
+// Keep local-only runtime data out of git for EVERY workspace (office or not): .office/, raw task packets,
+// raw worker output, the bridge ledger and its locks. Single source of truth: office/lib/paths.mjs.
+async function ensureWorkspaceGitignore(dir) {
+  const { ensureGitignore } = await importEsm(join(OFFICE_SRC, 'lib', 'paths.mjs'))
+  return ensureGitignore(dir)
+}
+
+// 1.5.0 workspaces may already have committed bridge runtime files; .gitignore does not untrack them.
+function warnTrackedRuntime(dir) {
+  const r = gitRun(['ls-files', '--', 'context/agent-bridge-packets', 'context/agent-bridge-runs', 'context/agent-bridge-ledger.jsonl', '.office'], dir)
+  const tracked = r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  if (!tracked.length) return
+  console.log(`\n⚠️  ${tracked.length} bridge/office runtime file(s) are already committed (raw task text / worker output).`)
+  console.log('   .gitignore does not untrack them. Review, then run:')
+  console.log('   git rm -r --cached context/agent-bridge-packets context/agent-bridge-runs context/agent-bridge-ledger.jsonl .office')
+}
+
+// Merge the template's .claude/settings.json over the user's file (user keys win; permission lists are
+// unioned; hook entries added once). Falls back to the template file only when the user's file is not JSON.
+async function mergeTemplateSettings(srcPath, dstPath) {
+  const { mergeClaudeSettings } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
+  let mine
+  try { mine = JSON.parse(readFileSync(dstPath, 'utf8')) } catch { mine = null }
+  if (!mine || typeof mine !== 'object' || Array.isArray(mine)) { cpSync(srcPath, dstPath); return 'replaced (yours was not valid JSON — see the backup)' }
+  const { settings, changed } = mergeClaudeSettings(mine, JSON.parse(readFileSync(srcPath, 'utf8')))
+  if (changed) writeFileSync(dstPath, JSON.stringify(settings, null, 2) + '\n')
+  return changed ? 'merged (your permissions, hooks and statusLine kept)' : 'already up to date'
+}
+
+// Merge the office hook block into .claude/settings.json (idempotent; keeps permissions and other hooks).
+async function wireClaudeHooks(dir) {
+  const { mergeClaudeSettings } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
+  const block = readJsonSafe(join(dir, 'office', 'claude-settings.office.json'), null) || readJsonSafe(join(OFFICE_SRC, 'claude-settings.office.json'), {})
+  const file = join(dir, '.claude', 'settings.json')
+  const existing = readJsonSafe(file, {})
+  const { settings, changed, notes } = mergeClaudeSettings(existing, block)
+  if (changed) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(settings, null, 2) + '\n')
+  }
+  return notes
+}
+
+// Bridge concurrency for office users lives in the bridge's own local override (never in the shared policy).
+function seedBridgeConcurrency(dir) {
+  const file = join(dir, 'interconnect', 'model-budget-policy.local.json')
+  const current = readJsonSafe(file, null)
+  if (current && current.limits && current.limits.maxConcurrentCliWorkflows !== undefined) return current.limits.maxConcurrentCliWorkflows
+  const next = current || { _readme: 'Local overrides merged over model-budget-policy.json by scripts/agent_bridge.py. `aw upgrade` never overwrites this file. Remove a key to fall back to the shared policy.' }
+  next.limits = { ...(next.limits || {}), maxConcurrentCliWorkflows: OFFICE_CONCURRENCY }
+  writeFileSync(file, JSON.stringify(next, null, 2) + '\n')
+  return OFFICE_CONCURRENCY
+}
+
+// The office UI/server language = the workspace language chosen at init/upgrade (office/config.json "lang").
+// Rewrites only that key; every other user setting in config.json is kept.
+function recordOfficeLang(dir, lang) {
+  if (lang !== 'th' && lang !== 'en') return
+  const file = join(dir, 'office', 'config.json')
+  const cfg = readJsonSafe(file, null)
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || cfg.lang === lang) return
+  writeFileSync(file, JSON.stringify({ ...cfg, lang }, null, 2) + '\n')
+}
+
+// Copy office/ (code only), wire hooks, gitignore .office/, opt the bridge into parallel slots.
+async function installOffice(dir, m, lang) {
+  console.log(m.officeInstalling)
+  const dst = join(dir, 'office')
+  for (const { relPath, fullPath } of collectTemplateFiles(OFFICE_SRC)) {
+    if (isRuntimeJunk(relPath) || isDevOnly(relPath)) continue
+    const target = join(dst, relPath)
+    if (relPath === 'config.json' && existsSync(target)) continue // user-editable
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(fullPath, target)
+  }
+  recordOfficeLang(dir, lang)
+  await ensureWorkspaceGitignore(dir)
+  const notes = await wireClaudeHooks(dir)
+  console.log(m.officeInstalled(notes.join(', ')))
+  console.log(m.officeConcurrency(seedBridgeConcurrency(dir)))
+  console.log(m.officeCodexTrust)
+}
+
+// The agents-workflow root for a path: the path itself, its agents-workflow/ child, or an ancestor.
+function findWorkflowDir(start) {
+  const isWf = d => existsSync(join(d, 'WORKFLOW.md')) && existsSync(join(d, 'persona'))
+  let dir = resolve(start || '.')
+  if (isWf(dir)) return dir
+  if (isWf(join(dir, 'agents-workflow'))) return join(dir, 'agents-workflow')
+  for (;;) {
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+    if (isWf(dir)) return dir
+  }
+}
+
+// Messages follow the language chosen at init (English adds a directive to WORKFLOW.md).
+function workspaceLang(dir) {
+  if (flags.lang === 'th' || flags.lang === 'en') return flags.lang
+  const cfgLang = readJsonSafe(join(dir, 'office', 'config.json'), {}).lang
+  if (cfgLang === 'th' || cfgLang === 'en') return cfgLang
+  try { return readFileSync(join(dir, 'WORKFLOW.md'), 'utf8').startsWith('> **Response Language: English**') ? 'en' : 'th' } catch { return 'en' }
 }
 
 function collectTemplateFiles(srcDir, relDir = '') {
@@ -238,7 +534,7 @@ function installSkills(workflowDir, m) {
   if (existsSync(uxuiDir)) rmSync(uxuiDir, { recursive: true, force: true })
   mkdirSync(uxuiDir, { recursive: true })
   const tmpUxui = join(os.tmpdir(), `uxui-${Date.now()}`)
-  if (run(`git clone ${UXUI_SKILL_REPO} "${tmpUxui}" --depth 1 --quiet`, '.', true)) {
+  if (gitOk(['clone', UXUI_SKILL_REPO, tmpUxui, '--depth', '1', '--quiet'], '.')) {
     try { cpSync(tmpUxui, uxuiDir, { recursive: true }); rmSync(tmpUxui, { recursive: true, force: true }); console.log(m.skillDone) }
     catch { console.log(m.skillFail) }
   } else { console.log(m.skillFail) }
@@ -246,7 +542,7 @@ function installSkills(workflowDir, m) {
   // addyosmani: planning + code-review + security (อั่งเปา + ใต้ฝุ่น)
   console.log(m.addySetup)
   const tmpAddy = join(os.tmpdir(), `addy-${Date.now()}`)
-  if (run(`git clone ${ADDYOSMANI_SKILL_REPO} "${tmpAddy}" --depth 1 --quiet`, '.', true)) {
+  if (gitOk(['clone', ADDYOSMANI_SKILL_REPO, tmpAddy, '--depth', '1', '--quiet'], '.')) {
     try {
       for (const skill of ['planning-and-task-breakdown', 'code-review-and-quality', 'security-and-hardening', 'api-and-interface-design', 'debugging-and-error-recovery']) {
         const dst = join(skillsDir, skill)
@@ -306,8 +602,7 @@ function seedSessionState(workflowDir, projectName, now) {
 
 async function initProject(projectName, parentDir = '.') {
   // 1. Language
-  const rawLang = await ask(MSGS.th.langPrompt)
-  const lang = rawLang.trim() === '1' ? 'th' : 'en'
+  const lang = await chooseLang()
   const m = MSGS[lang]
 
   if (!projectName) {
@@ -316,10 +611,11 @@ async function initProject(projectName, parentDir = '.') {
   }
 
   // 2. AI tool
-  const rawTool = await ask(m.toolPrompt)
-  const n = rawTool.trim()
-  const tool = n === '2' ? 'codex' : n === '3' ? 'both' : 'claude'
+  const tool = await chooseTool(m)
   const label = toolLabel(m, tool)
+
+  // 2b. Virtual Office (opt-in, default yes for new workspaces)
+  const withOffice = await chooseOffice(m.officePrompt, true)
 
   const workspaceDir  = resolve(parentDir, `workspace-${projectName}`)
   const workflowDir   = join(workspaceDir, 'agents-workflow')
@@ -336,7 +632,14 @@ async function initProject(projectName, parentDir = '.') {
   // 3. Copy bundled template
   console.log('\n' + m.copying)
   mkdirSync(workflowDir, { recursive: true })
-  cpSync(TEMPLATE_SRC, workflowDir, { recursive: true })
+  cpSync(TEMPLATE_SRC, workflowDir, {
+    recursive: true,
+    // office/ is copied by installOffice() only when chosen; never ship runtime junk
+    filter: src => {
+      const rel = src.slice(TEMPLATE_SRC.length + 1)
+      return !(rel === 'office' || rel.startsWith('office' + sep)) && !isRuntimeJunk(rel)
+    },
+  })
   console.log(m.copied)
 
   // 4. Apply language directive
@@ -351,16 +654,21 @@ async function initProject(projectName, parentDir = '.') {
   console.log(m.aiReady(label))
   reportPython(m)
 
-  // 6. Init git
+  // 5b. Virtual Office
+  if (withOffice) await installOffice(workflowDir, m, lang)
+  else console.log(m.officeSkipped)
+
+  // 6. Init git — runtime data (.office/, bridge packets/runs/ledger/locks) is gitignored first
+  await ensureWorkspaceGitignore(workflowDir)
   console.log(m.gitInit)
-  run('git init', workflowDir, true)
-  run('git add .', workflowDir, true)
-  run(`git commit -m "init: fresh template for ${projectName}"`, workflowDir, true)
+  gitOk(['init'], workflowDir)
+  gitOk(['add', '.'], workflowDir)
+  gitOk(['commit', '-m', `init: fresh template for ${projectName}`], workflowDir)
   console.log(m.gitDone)
 
   // 7. Install skills
   console.log('')
-  installSkills(workflowDir, m)
+  if (!flags['no-skills']) installSkills(workflowDir, m)
 
   // 8. Project files
   console.log('\n' + m.creatingFiles)
@@ -369,8 +677,8 @@ async function initProject(projectName, parentDir = '.') {
   writeFileSync(join(workflowDir, 'memories', 'MEMORY.md'), m.memoryMd(projectName))
   writeFileSync(join(workflowDir, 'projects', 'task-log.jsonl'), '')
   seedSessionState(workflowDir, projectName, now)
-  run('git add .', workflowDir, true)
-  run(`git commit -m "setup: ${projectName} project initialized"`, workflowDir, true)
+  gitOk(['add', '.'], workflowDir)
+  gitOk(['commit', '-m', `setup: ${projectName} project initialized`], workflowDir)
 
   // 9. VS Code workspace file
   console.log(m.wsFile)
@@ -395,6 +703,7 @@ async function initProject(projectName, parentDir = '.') {
   console.log(m.step1(`${projectName}.code-workspace`))
   console.log(m.step2[tool])
   console.log(m.step3)
+  if (withOffice) console.log(m.officeNext(workflowDir))
 }
 
 // ─── upgrade ──────────────────────────────────────────────────────────────────
@@ -402,8 +711,9 @@ async function initProject(projectName, parentDir = '.') {
 async function upgradeWorkflow(targetPath = '.') {
   // 0. Self-update check
   const currentVer = getSelfVersion()
-  const latestVer  = getLatestNpmVersion('sahagan-agents-workflow')
-  if (latestVer && currentVer && latestVer !== currentVer) {
+  const latestVer  = flags['no-self-update'] ? null : getLatestNpmVersion('sahagan-agents-workflow')
+  // Only ever move forward: a published version older than this one must not "update" it.
+  if (latestVer && currentVer && isNewer(latestVer, currentVer)) {
     console.log(`📦 New version available: v${currentVer} → v${latestVer}`)
     console.log('🔄 Updating sahagan-agents-workflow globally...')
     if (run('npm install -g sahagan-agents-workflow@latest', '.', false)) {
@@ -416,12 +726,11 @@ async function upgradeWorkflow(targetPath = '.') {
     }
     console.log(`⚠️  Self-update failed; continuing with the currently running v${currentVer} bundled template.`)
   } else if (latestVer) {
-    console.log(`✅ Already on latest version (${latestVer})`)
+    console.log(`✅ Already on latest version (${currentVer}${latestVer !== currentVer ? `; npm latest is ${latestVer}` : ''})`)
   }
 
   // 1. Language
-  const rawLang = await ask(MSGS.th.langPrompt)
-  const lang = rawLang.trim() === '1' ? 'th' : 'en'
+  const lang = await chooseLang()
   const m = MSGS[lang]
 
   // 2. Detect agents-workflow directory
@@ -438,10 +747,12 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log(m.upgradeDetected(workflowDir))
 
   // 3. AI tool
-  const rawTool = await ask(m.toolPrompt)
-  const n = rawTool.trim()
-  const tool = n === '2' ? 'codex' : n === '3' ? 'both' : 'claude'
+  const tool = await chooseTool(m)
   const label = toolLabel(m, tool)
+
+  // 3b. Virtual Office: upgraded when installed; offered (default no) when not — never forced
+  const hadOffice = officeInstalled(workflowDir)
+  const addOffice = !hadOffice && await chooseOffice(m.upgradeOfficePrompt, false)
 
   // 4. Diff template vs installed — detect every changed/new file automatically
   console.log(`\n📊 Scanning bundled template${currentVer ? ` from v${currentVer}` : ''} for changes...`)
@@ -449,8 +760,10 @@ async function upgradeWorkflow(targetPath = '.') {
   const toUpdate = []
 
   for (const { relPath, fullPath: srcPath } of templateFiles) {
-    if (isUserData(relPath)) continue
+    if (isUserData(relPath) || isRuntimeJunk(relPath) || isDevOnly(relPath)) continue
+    if (isOfficePath(relPath) && !hadOffice) continue // installOffice() handles a fresh install
     const dstPath = join(workflowDir, relPath)
+    if (USER_EDITABLE_ONCE.includes(relPath) && existsSync(dstPath)) continue
     if (!existsSync(dstPath)) {
       toUpdate.push({ relPath, srcPath, dstPath, isNew: true })
     } else {
@@ -488,12 +801,24 @@ async function upgradeWorkflow(targetPath = '.') {
   // 6. Apply all updates (changed + new)
   if (toUpdate.length > 0) {
     console.log('\n' + m.upgradeFiles)
-    for (const { srcPath, dstPath } of toUpdate) {
+    for (const { relPath, srcPath, dstPath, isNew } of toUpdate) {
       mkdirSync(dirname(dstPath), { recursive: true })
-      cpSync(srcPath, dstPath)
+      // .claude/settings.json is merged, never overwritten: user permissions/statusLine/hooks survive (backup kept)
+      if (relPath.replace(/\\/g, '/') === '.claude/settings.json' && !isNew) console.log(`   .claude/settings.json: ${await mergeTemplateSettings(srcPath, dstPath)}`)
+      else cpSync(srcPath, dstPath)
     }
     console.log(m.upgradeFilesDone)
   }
+
+  // 6a. Keep runtime data (raw packets, worker output, ledger, locks, .office/) out of git
+  await ensureWorkspaceGitignore(workflowDir)
+  warnTrackedRuntime(workflowDir)
+
+  // 6b. Office: re-wire hooks (a template settings.json update must not drop them) or install fresh
+  if (hadOffice) {
+    recordOfficeLang(workflowDir, lang)
+    console.log(m.officeInstalled((await wireClaudeHooks(workflowDir)).join(', ')))
+  } else if (addOffice) await installOffice(workflowDir, m, lang)
 
   // 7. Apply language directive
   applyLanguageDirective(workflowDir, lang)
@@ -508,13 +833,15 @@ async function upgradeWorkflow(targetPath = '.') {
   reportPython(m)
 
   // 9. Update all skills
-  console.log(m.upgradeSkills)
-  installSkills(workflowDir, m)
+  if (!flags['no-skills']) {
+    console.log(m.upgradeSkills)
+    installSkills(workflowDir, m)
+  }
 
   // 10. Git commit
   console.log('\n' + m.upgradeCommit)
-  run('git add .', workflowDir, true)
-  run(`git commit -m "upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}"`, workflowDir, true)
+  gitOk(['add', '.'], workflowDir)
+  gitOk(['commit', '-m', `upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}`], workflowDir)
 
   // 11. Done
   console.log('\n╔════════════════════════════════════════════════╗')
@@ -529,7 +856,7 @@ async function upgradeWorkflow(targetPath = '.') {
     console.log(m.upgradeUpdated)
     newFiles.forEach(({ relPath }) => console.log(`   + ${relPath}`))
     changedFiles.forEach(({ relPath }) => console.log(`   ~ ${relPath}`))
-    console.log('   ✅ skills (api-and-interface-design, debugging-and-error-recovery, ui-ux-pro-max, planning, code-review, security)')
+    if (!flags['no-skills']) console.log('   ✅ skills (api-and-interface-design, debugging-and-error-recovery, ui-ux-pro-max, planning, code-review, security)')
   }
   console.log(`\n${m.upgradeKept}`)
   console.log('   🔒 memories/')
@@ -538,7 +865,287 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log('   🔒 context/session-state.json')
   console.log('   🔒 context/agent-bridge-ledger.jsonl, context/agent-bridge.lock, context/agent-bridge-runs/')
   console.log('   🔒 tasks/, research/')
+  console.log('   🔒 interconnect/model-budget-policy.local.json, context/agent-bridge-packets/')
+  console.log('   🔒 .office/ (Virtual Office runtime data), office/config.json')
   if (backupDir) console.log(`\n💾 Backup: ${backupDir}`)
+}
+
+// ─── office / ask / handoff / doctor ──────────────────────────────────────────
+
+function requireWorkflowDir() {
+  const dir = findWorkflowDir(flags.workspace || '.')
+  if (!dir) {
+    console.error(MSGS[flags.lang === 'th' ? 'th' : 'en'].notWorkflow(resolve(flags.workspace || '.')))
+    process.exit(1)
+  }
+  return dir
+}
+
+function openBrowser(url) {
+  const opener = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
+  try { spawn(opener[0], opener[1], { stdio: 'ignore', detached: true }).unref() } catch { /* print the link instead */ }
+}
+
+async function officeCommand() {
+  const dir = requireWorkflowDir()
+  const lang = workspaceLang(dir)
+  const m = MSGS[lang]
+  if (flags.draw !== undefined) return drawOfficeSprite(dir, m)
+  if (flags['uninstall-hooks']) {
+    const { removeOfficeHooks } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
+    const file = join(dir, '.claude', 'settings.json')
+    if (existsSync(file)) writeFileSync(file, JSON.stringify(removeOfficeHooks(readJsonSafe(file, {})), null, 2) + '\n')
+    console.log(m.officeHooksRemoved)
+    return
+  }
+  if (flags['clean-uploads']) return cleanUploadsFlag(dir, m)
+  if (flags.folders || flags.allow !== undefined || flags.disallow !== undefined) return foldersFlag(dir, m)
+  if (flags.install) await installOffice(dir, m, lang)
+  if (!officeInstalled(dir)) {
+    console.error(m.officeNotInstalled(dir))
+    process.exit(1)
+  }
+  if (flags.font !== undefined) await applyFontFlag(dir, m)
+  console.log(m.officeStarting)
+  const serverArgs = [join(dir, 'office', 'server.mjs'), '--workspace', dir]
+  if (flags.port !== undefined) serverArgs.push('--port', String(flags.port))
+  const child = spawn(process.execPath, serverArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] })
+  child.on('message', msg => { if (msg && msg.ready && !flags['no-open']) openBrowser(msg.url) })
+  const forward = sig => () => { try { child.kill(sig) } catch { /* gone */ } }
+  process.on('SIGINT', forward('SIGINT'))
+  process.on('SIGTERM', forward('SIGTERM'))
+  child.on('close', code => process.exit(code ?? 0))
+}
+
+async function drawOfficeSprite(dir, m) {
+  const id = typeof flags.draw === 'string' ? flags.draw.toLowerCase() : ''
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) {
+    console.error(m.drawBadId)
+    process.exitCode = 2
+    return
+  }
+  if (!officeInstalled(dir)) {
+    console.error(m.officeNotInstalled(dir))
+    process.exitCode = 1
+    return
+  }
+
+  // round 12: office/ is protected for bridge workers → the worker draws into .office/sprites/<id>.png and this
+  // command (run by the user) checks the PNG and installs it under office/web/assets/sprites/custom/ (lib/draw.mjs)
+  const draw = await importEsm(join(officeCode(dir), 'lib', 'draw.mjs')).catch(() => importEsm(join(OFFICE_SRC, 'lib', 'draw.mjs')))
+  const output = draw.customSpriteRel(id)
+  const staged = draw.stagedSpriteRel(id)
+  try {
+    const { isInside } = await importEsm(join(OFFICE_SRC, 'lib', 'paths.mjs'))
+    const realRoot = realpathSync(dir)
+    for (const rel of [output, staged]) {
+      let parent = join(dir, rel)
+      while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent)
+      if (!isInside(realpathSync(parent), realRoot)) throw new Error()
+    }
+  } catch {
+    console.error(m.drawUnsafePath(output))
+    process.exitCode = 1
+    return
+  }
+
+  const dryRun = Boolean(flags['dry-run'])
+  let temp, file
+  try {
+    const { buildPacket, writePacket, writeTempPacket, dispatch } = await importEsm(join(officeCode(dir), 'lib', 'bridge.mjs'))
+    const t = draw.drawTask(id)
+    const packet = buildPacket(dir, { ...t, sources: [join(dir, draw.MANIFEST_REL)], from: { role: 'user', via: 'aw office --draw' } })
+    temp = dryRun ? writeTempPacket(packet) : null
+    file = temp ? temp.file : writePacket(dir, packet)
+    console.log(m.drawRequest(packet.taskId, output))
+    const result = await dispatch({ root: dir, packetFile: file, provider: 'codex', dryRun })
+    file = null // Keep dispatched packets for bridge history.
+    if (result.code !== 0) {
+      console.error(m.drawFailed(result.report?.error || result.stderr || result.report?.status || String(result.code)))
+      process.exitCode = result.code || 1
+    } else if (dryRun) {
+      console.log(m.drawDryRun(result.report.model))
+    } else {
+      try {
+        draw.installSprite(dir, id)
+        console.log(m.drawReady(output))
+      } catch (err) {
+        console.error(err.code === 'missing' ? m.drawMissing(staged) : m.drawFailed(err.message))
+        process.exitCode = 1
+      }
+    }
+  } catch (err) {
+    if (!temp && file) rmSync(file, { force: true })
+    console.error(m.drawFailed(err.message))
+    process.exitCode = 1
+  } finally {
+    temp?.cleanup()
+  }
+}
+
+// aw office --clean-uploads [--older-than 7d] — remove images attached in the Office Console
+// (.office/uploads/) and their bridge copies (context/agent-bridge-packets/attachments/). Without
+// --older-than everything goes. The server also removes uploads older than media.retentionDays (default 14) at start.
+async function cleanUploadsFlag(dir, m) {
+  const { cleanUploads, parseDuration } = await importEsm(join(OFFICE_SRC, 'lib', 'media.mjs'))
+  const age = flags['older-than']
+  const ms = age === undefined ? 0 : parseDuration(age)
+  if (ms === null || age === true) { console.error(m.badOlderThan); process.exit(1) }
+  console.log(m.uploadsCleaned(cleanUploads(dir, { olderThanMs: ms }), ms ? String(age) : null))
+}
+
+// aw office --folders | --allow <folder> [--read|--write] | --disallow <folder> — the extra folders office agents
+// may use besides the workspace (office/config.json "extraFolders", kept by aw upgrade). Default mode: read.
+async function foldersFlag(dir, m) {
+  if (!officeInstalled(dir)) { console.error(m.officeNotInstalled(dir)); process.exit(1) }
+  const lib = await importEsm(join(dir, 'office', 'lib', 'folders.mjs')).catch(() => importEsm(join(OFFICE_SRC, 'lib', 'folders.mjs')))
+  const { setFolder, foldersView, FolderError } = lib
+  try {
+    if (flags.allow !== undefined) {
+      if (flags.allow === true || flags.allow === '') { console.error(m.folderMissingArg); process.exit(1) }
+      if (flags.read && flags.write) { console.error(m.folderBothModes); process.exit(1) }
+      const mode = flags.write ? 'write' : 'read'
+      const list = setFolder(dir, String(flags.allow), mode)
+      const added = list.find(f => f.ok && f.mode === mode && f.path === realpathSync(lib.expandPath(String(flags.allow))))
+      console.log(m.folderAllowed(added ? added.display : String(flags.allow), mode))
+      console.log(m.foldersPdpa)
+      return
+    }
+    if (flags.disallow !== undefined) {
+      if (flags.disallow === true || flags.disallow === '') { console.error(m.folderMissingArg); process.exit(1) }
+      setFolder(dir, String(flags.disallow), null)
+      console.log(m.folderRemoved(String(flags.disallow)))
+      return
+    }
+  } catch (err) {
+    if (err instanceof FolderError) { console.error(m.folderError(err.message, err.code)); process.exit(1) }
+    throw err
+  }
+  const v = foldersView(dir)
+  console.log(m.foldersTitle)
+  console.log(m.foldersWorkspace)
+  for (const f of v.workspace) console.log(`     ${f.display}`)
+  console.log(m.foldersExtra)
+  if (!v.extra.length) console.log(m.foldersNone)
+  for (const f of v.extra) console.log(`     ${f.display}  [${m.foldersMode(f.mode)}]${f.ok ? '' : `  ${m.foldersStale} (${f.error})`}`)
+  console.log(m.foldersCodex)
+  console.log(m.foldersProtected)
+  console.log(m.foldersPdpa)
+}
+
+// aw office --font <file>|none — bring-your-own font. The package never ships one: the user's file is
+// validated (extension, ≤ 20 MB, magic bytes) and copied to .office/fonts/ (gitignored), then recorded
+// in office/config.json (the bundled fonts.mjs writes only workspace files).
+async function applyFontFlag(dir, m) {
+  const { installFont, removeFont, FontError } = await importEsm(join(OFFICE_SRC, 'lib', 'fonts.mjs'))
+  const value = flags.font
+  if (value === true || value === undefined || value === '') { console.error(m.fontMissingArg); process.exit(1) }
+  if (String(value).toLowerCase() === 'none') { console.log(removeFont(dir) ? m.fontRemoved : m.fontNone); return }
+  try {
+    const r = installFont(dir, resolve(String(value)))
+    console.log(m.fontInstalled(r.family, r.file))
+    console.log(m.fontLicense)
+  } catch (err) {
+    if (err instanceof FontError) { console.error(m.fontError(err.code, err.message)); process.exit(1) }
+    throw err
+  }
+}
+
+// aw ask / aw handoff: pass every argument through to the office script (the bundled copy works
+// without office/ installed, so the bridge front-end and the handoff exist for every workspace).
+// Round 12 (r11 QA ❌2): inside an office context (an office-launched agent) the workspace is pinned to
+// OFFICE_WORKSPACE — set by office/bin/spawn.mjs, not changeable by a Claude agent (Bash is limited to `aw ask …`).
+// Otherwise `aw ask --workspace <ws>/fake` ran <ws>/fake/office/bin/ask.mjs and its bridge: agent-written code.
+const realOr = p => { try { return realpathSync(p) } catch { return resolve(p) } }
+const nestedInWorkflow = root => {
+  for (let d = dirname(root); ; d = dirname(d)) {
+    if (existsSync(join(d, 'WORKFLOW.md')) && existsSync(join(d, 'persona'))) return true
+    if (dirname(d) === d) return false
+  }
+}
+function officePinnedDir() {
+  if (!process.env.OFFICE_SESSION_ID && !process.env.OFFICE_AGENT_ID) return null
+  const pinned = process.env.OFFICE_WORKSPACE ? findWorkflowDir(process.env.OFFICE_WORKSPACE) : null
+  const th = (pinned ? workspaceLang(pinned) : flags.lang) === 'th'
+  // findWorkflowDir walks up: a fake root inside the real one resolves to the real one → mismatch → refused;
+  // and a root nested in another agents-workflow root is never an office workspace
+  if (!pinned || realOr(pinned) !== realOr(process.env.OFFICE_WORKSPACE) || nestedInWorkflow(pinned)) {
+    console.error(th ? '❌ อยู่ใน session ของ office แต่ OFFICE_WORKSPACE ไม่ใช่ workspace ของ office (ไม่พบ หรืออยู่ซ้อนใน agents-workflow อื่น)' : '❌ inside an office session but OFFICE_WORKSPACE is not an office workspace (missing, or nested inside another agents-workflow)')
+    process.exit(2)
+  }
+  if (flags.workspace && realOr(flags.workspace) !== realOr(pinned)) {
+    console.error(th ? `❌ ภายใน session ของ office เปลี่ยน workspace ไม่ได้ (--workspace ${flags.workspace} ไม่ใช่ ${pinned})` : `❌ inside an office session the workspace cannot be changed (--workspace ${flags.workspace} is not ${pinned})`)
+    process.exit(2)
+  }
+  return pinned
+}
+
+function passthrough(script) {
+  const dir = officePinnedDir() || requireWorkflowDir()
+  const forwarded = cli.passthrough.filter((a, i, all) => !(a === '--workspace' || all[i - 1] === '--workspace' || a.startsWith('--workspace=')))
+  const r = spawnSync(process.execPath, [join(officeCode(dir), 'bin', script), '--workspace', dir, ...forwarded], { stdio: 'inherit' })
+  process.exit(r.status ?? 1)
+}
+
+const portFree = port => new Promise(res => {
+  const srv = net.createServer()
+  srv.once('error', () => res(false))
+  srv.once('listening', () => srv.close(() => res(true)))
+  srv.listen(port, '127.0.0.1')
+})
+
+async function doctor() {
+  const dir = findWorkflowDir(flags.workspace || '.')
+  const th = (dir ? workspaceLang(dir) : flags.lang) === 'th'
+  const T = (thai, eng) => (th ? thai : eng)
+  let problems = 0
+  const line = (ok, text, hint) => {
+    if (ok === false) problems += 1
+    console.log(`${ok === true ? '✅' : ok === false ? '❌' : '⚠️ '} ${text}${hint ? `\n     → ${hint}` : ''}`)
+  }
+  console.log(T('\n🩺 aw doctor — ตรวจความพร้อม\n', '\n🩺 aw doctor — readiness check\n'))
+  const major = Number(process.versions.node.split('.')[0])
+  line(major >= 18, `Node ${process.versions.node}`, major >= 18 ? null : T('ต้องใช้ Node 18 ขึ้นไป', 'Node 18 or newer is required'))
+  let py = null
+  try { py = detectPython() } catch { py = null }
+  line(py ? py.ok : false, py ? py.version : 'Python', py && py.ok ? null : T('bridge ต้องใช้ Python 3.9+', 'the bridge needs Python 3.9+'))
+
+  const { checkSubscriptionLogin, scrubApiEnv, resolveArgv } = await importEsm(join(OFFICE_SRC, 'lib', 'engines.mjs'))
+  const cacheRoot = dir || os.tmpdir()
+  for (const engine of ['claude', 'codex']) {
+    let v
+    try { const [file, args] = resolveArgv([engine, '--version']); v = spawnSync(file, args, { encoding: 'utf8', timeout: 10000, windowsHide: true }) } catch { v = { status: 1 } }
+    if (v.status !== 0) { line(null, T(`${engine} CLI ไม่ได้ติดตั้ง`, `${engine} CLI not installed`)); continue }
+    const login = checkSubscriptionLogin(engine, join(cacheRoot, dir ? '' : 'aw-doctor'), scrubApiEnv(process.env).env)
+    line(login.ok, `${engine} ${String(v.stdout).trim().split('\n')[0]} — ${login.ok ? T('login แบบ subscription', 'subscription login') : login.message}`)
+  }
+  const keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY'].filter(k => process.env[k])
+  line(keys.length ? null : true, keys.length
+    ? T(`ตั้ง ${keys.join(', ')} ไว้ — office/aw ask ตัดออกให้เสมอ (ใช้ subscription เท่านั้น)`, `${keys.join(', ')} set — office and aw ask always strip them (subscription only)`)
+    : T('ไม่มี API key ใน environment', 'no API keys in the environment'))
+
+  if (!dir) { line(null, T('ไม่ได้อยู่ใน agents-workflow workspace — ข้ามการตรวจ workspace', 'not inside an agents-workflow workspace — skipping workspace checks')); return }
+  console.log(`\n📁 ${dir}`)
+  const policy = Object.assign({}, (readJsonSafe(join(dir, 'interconnect', 'model-budget-policy.json'), {}).limits || {}), (readJsonSafe(join(dir, 'interconnect', 'model-budget-policy.local.json'), {}).limits || {}))
+  line(true, T(`bridge: รันพร้อมกัน ${policy.maxConcurrentCliWorkflows || 1} · ${policy.maxExecutionsPerTask || '?'} dispatch/งาน · premium ${policy.maxPremiumExecutionsPerTask ?? '?'}`,
+    `bridge: ${policy.maxConcurrentCliWorkflows || 1} concurrent · ${policy.maxExecutionsPerTask || '?'} dispatches/task · ${policy.maxPremiumExecutionsPerTask ?? '?'} premium`))
+  const { missingGitignore } = await importEsm(join(OFFICE_SRC, 'lib', 'paths.mjs'))
+  const missing = missingGitignore(existsSync(join(dir, '.gitignore')) ? readFileSync(join(dir, '.gitignore'), 'utf8') : '')
+  line(!missing.length, missing.length
+    ? T(`.gitignore ยังไม่มี: ${missing.join(', ')} (ข้อความงานดิบ/ผลลัพธ์ worker อาจถูก commit)`, `.gitignore is missing: ${missing.join(', ')} (raw task text / worker output could be committed)`)
+    : T('ข้อมูล runtime (.office/, packets, runs, ledger, locks) อยู่ใน .gitignore', 'runtime data (.office/, packets, runs, ledger, locks) is gitignored'),
+    missing.length ? 'aw upgrade  (or: aw ask / aw office adds them automatically)' : null)
+  if (!officeInstalled(dir)) { line(null, T('ยังไม่ได้ติดตั้ง Virtual Office (aw office --install)', 'Virtual Office not installed (aw office --install)')); }
+  else {
+    const { officeHooksWired } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
+    const wired = officeHooksWired(readJsonSafe(join(dir, '.claude', 'settings.json'), {}))
+    line(wired, T('Claude hooks ต่อกับ office แล้ว', 'Claude hooks wired to the office'), wired ? null : 'aw office --install')
+    const port = Number(flags.port) || readJsonSafe(join(dir, 'office', 'config.json'), {}).port || 4777
+    const free = await portFree(port)
+    line(free ? true : null, T(`port ${port} ${free ? 'ว่าง' : 'ถูกใช้อยู่ (office เปิดอยู่แล้ว? หรือใช้ --port 0)'}`, `port ${port} ${free ? 'free' : 'in use (office already running? or use --port 0)'}`))
+  }
+  console.log(problems ? T(`\n${problems} รายการต้องแก้`, `\n${problems} problem(s) to fix`) : T('\nพร้อมใช้งาน 🐱', '\nAll good 🐱'))
+  if (problems) process.exitCode = 1
 }
 
 // ─── help ─────────────────────────────────────────────────────────────────────
@@ -556,9 +1163,9 @@ function showHelp() {
   console.log('  COMMANDS')
   console.log(line)
   console.log('')
-  console.log('  aw init <project-name> [parent-dir]')
+  console.log('  aw init <project-name> [parent-dir] [--office|--no-office] [--yes]')
   console.log('    Create a new agents-workflow workspace.')
-  console.log('    Prompts for language and AI tool, then:')
+  console.log('    Prompts for language, AI tool and the Virtual Office, then:')
   console.log(`      • Copies this package's bundled template${versionLabel} (no internet needed)`)
   console.log('      • Installs CLAUDE.md and/or AGENTS.md based on tool choice')
   console.log('      • Always keeps the shared WORKFLOW.md rule file and both skill trees')
@@ -567,6 +1174,10 @@ function showHelp() {
   console.log('      • Installs all agent skills from GitHub')
   console.log('      • Creates a VS Code .code-workspace file')
   console.log('      • Initializes a local git repo')
+  console.log('      • With --office: adds office/, merges its hooks into .claude/settings.json,')
+  console.log('        and lets the bridge run 3 workers at once')
+  console.log('      • Always gitignores runtime data: .office/, bridge packets (raw task text), runs, ledger, locks')
+  console.log('    Non-interactive: --yes [--lang th|en] [--tool claude|codex|both] [--no-skills]')
   console.log('')
   console.log('  aw upgrade [agents-workflow-path]')
   console.log(`    Upgrade an existing workspace with this package's bundled template${versionLabel}.`)
@@ -578,8 +1189,40 @@ function showHelp() {
   console.log('      • Re-installs all skills to their latest versions')
   console.log('      • Commits the upgrade with a descriptive message')
   console.log('    Preserves: memories/, projects/, PROJECT.md, tasks/, research/,')
-  console.log('               context/session-state.json and all agent-bridge runtime state')
+  console.log('               context/session-state.json and all agent-bridge runtime state,')
+  console.log('               model-budget-policy.local.json, .office/ and office/config.json')
+  console.log('    Upgrades office/ when installed; offers to install it otherwise (default no).')
   console.log('    Path defaults to ./agents-workflow if not specified.')
+  console.log('')
+  console.log('  aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]')
+  console.log('  aw office --clean-uploads [--older-than 7d]')
+  console.log('  aw office --draw <persona-id> [--dry-run]')
+  console.log('    Start the Virtual Office (127.0.0.1 only) and open it in the browser.')
+  console.log('    --install adds it to an existing workspace.')
+  console.log('    --draw sends a custom sprite sheet task to timsum@codex. --dry-run validates the packet.')
+  console.log('    --font uses your own .ttf/.otf/.woff/.woff2 (≤ 20 MB), copied to .office/fonts/ (local only,')
+  console.log('    never committed or published); --font none removes it. UI language = the workspace language.')
+  console.log('')
+  console.log('  aw ask --to <role>[@claude|@codex] --task "…" [--own <file>] [--no-wait]')
+  console.log('  aw ask --check <taskId> | aw ask --list')
+  console.log('    Delegate through scripts/agent_bridge.py (same lock, budget and ledger).')
+  console.log('    Roles: angpao, phayu, taifoon, timsum, bonus.')
+  console.log('')
+  console.log('  aw persona add --id <id> --name "<name>" --role "<role>" [--room …] [--permissions dev|qa|ux|research]')
+  console.log('                 [--sprite pool-…] [--accessory …] [--fur "#rrggbb"] [--from-file draft.md] [--dry-run] [--yes]')
+  console.log('  aw persona list | show <id> | remove <id> [--yes]')
+  console.log('    Add a teammate: writes only persona/<id>.md + .claude/agents/<id>.md (strictly validated).')
+  console.log('  aw workspace add <folder> [--name "<name>"] [--read|--write] [--no-vscode]')
+  console.log('  aw workspace list | remove <folder|name>')
+  console.log('    Add a folder to <name>.code-workspace (comments kept, VS Code updates live) + team access.')
+  console.log('    Inside an office session it becomes an approval card; only the user applies it.')
+  console.log('    Inside an office session it never writes — the user approves a card in the office.')
+  console.log('')
+  console.log('  aw handoff [--print] | aw handoff --to codex|claude [--role <role>]')
+  console.log('    Regenerate .office/context/handoff.md, or continue the role on the other CLI.')
+  console.log('')
+  console.log('  aw doctor')
+  console.log('    Check Node, Python, CLI subscription logins, API-key env vars, office wiring.')
   console.log('')
   console.log('  aw help')
   console.log('    Show this help message.')
@@ -634,6 +1277,9 @@ function showHelp() {
   console.log('  aw init my-app D:\\working')
   console.log('  aw upgrade')
   console.log('  aw upgrade D:\\working\\workspace-my-app')
+  console.log('  aw init my-app --office --yes --lang th --tool both')
+  console.log('  aw office')
+  console.log('  aw ask --to taifoon --task "review src/auth.ts"')
   console.log('')
   console.log(line)
   console.log('  REQUIREMENTS')
@@ -644,6 +1290,8 @@ function showHelp() {
   console.log('  • claude CLI  — Claude Code mode')
   console.log('  • codex CLI   — Codex mode')
   console.log('  • Python ≥ 3.9 — cross-CLI bridge (scripts/agent_bridge.py); optional')
+  console.log('  • Virtual Office: no extra installs (zero npm dependencies); local only;')
+  console.log('    agents run only through the logged-in subscription CLIs, never a paid API')
   console.log('')
 }
 
@@ -662,6 +1310,29 @@ switch (command) {
       process.exit(1)
     })
     break
+  case 'office':
+    officeCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+    break
+  case 'ask':
+    passthrough('ask.mjs')
+    break
+  case 'persona':
+    passthrough('persona.mjs')
+    break
+  case 'workspace':
+    passthrough('workspace.mjs')
+    break
+  case 'handoff':
+    passthrough('handoff.mjs')
+    break
+  case 'doctor':
+    doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+    break
+  case '--version':
+  case '-v':
+  case 'version':
+    console.log(getSelfVersion() || 'unknown')
+    break
   case 'help':
     showHelp()
     break
@@ -672,6 +1343,11 @@ switch (command) {
     console.log('')
     console.log('  aw init <project-name> [parent-dir]    Create a new workspace')
     console.log('  aw upgrade [agents-workflow-path]      Upgrade an existing workspace')
+    console.log('  aw office                              Open the Virtual Office')
+    console.log('  aw ask --to <role> --task "…"          Delegate through the bridge')
+    console.log('  aw persona add|list|show|remove        Manage office personas')
+    console.log('  aw workspace add|list|remove           Folders of the VS Code workspace')
+    console.log('  aw handoff | aw doctor                 Living handoff · readiness check')
     console.log('  aw help                                Show full help')
     console.log('')
     console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')

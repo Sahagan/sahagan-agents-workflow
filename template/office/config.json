@@ -1,0 +1,23 @@
+{
+  "_readme": "Virtual Office settings (user-editable; `aw upgrade` keeps this file). maxConcurrentChats caps running Office Console chats. roles.<role>.defaultEngine = claude | codex | auto (auto = the CLI that is not the caller). roomByTask = true (default) moves a working teammate to the room that matches its task (research / dev / design / qa); false keeps everyone at their home desk (a persona can opt out with office.roam: false in its frontmatter). lang = th | en (UI + aw office messages; set from the language chosen at aw init/upgrade). font = written by `aw office --font <file>|none` (the file itself lives in .office/fonts/, local only — never commit a font). media (optional) = { maxUploadBytes: 10485760, maxAttachments: 4, retentionDays: 14, maxServeBytes: 26214400, urlTtlSeconds: 1800 } for images attached in the Console (.office/uploads/, local only; aw office --clean-uploads [--older-than 7d]). extraFolders (optional) = [{ \"path\": \"~/Downloads\", \"mode\": \"read\" | \"write\" }] — folders office agents may use besides the workspace (aw office --allow <dir> --read|--write, --disallow, --folders; never /, home itself, hidden home folders or system folders; may contain personal data — allow only what is needed). codexTmpWritable (default false) = true lets Codex write /tmp and $TMPDIR. Agents can never modify office/, scripts/, interconnect/, persona/, package.json, node_modules/ in this folder, nor .claude/, .codex/, .agents/, .git/ (and every git dir), .vscode/, .mcp.json or *.code-workspace at any depth of a writable folder (protected paths — see office/README.md). Bridge concurrency and budget caps are NOT here: they live in interconnect/model-budget-policy.local.json, which scripts/agent_bridge.py reads.",
+  "port": 4777,
+  "maxConcurrentChats": 3,
+  "roomByTask": true,
+  "roles": {
+    "angpao": {
+      "defaultEngine": "auto"
+    },
+    "phayu": {
+      "defaultEngine": "auto"
+    },
+    "taifoon": {
+      "defaultEngine": "auto"
+    },
+    "timsum": {
+      "defaultEngine": "auto"
+    },
+    "bonus": {
+      "defaultEngine": "auto"
+    }
+  }
+}

@@ -1,0 +1,360 @@
+// events (oldest → newest) → { agents, limits, timeline }. Pure: no I/O, `now` injected.
+//
+// Round 8: every agent also carries what the teammate drawer shows (contract C) and who it belongs to (H):
+//   sessionId      the อั่งเปา session that summoned it: event.officeSessionId (sticky) → spawn registry →
+//                  console chat map → inherited from its parent (nested delegation) → null
+//   parentAgentId  who woke it (SubagentStart parent / spawn --parent / bridge requestedBy.agentId)
+//   via            subagent | spawn | bridge | console | session (the orchestrator's own chat) | null
+//   feed[]         last FEED_MAX activities { ts, kind, text, tool?, ok? } — redacted summaries only
+//   files[]        files touched { path, op: read|write, ts } (≤ FILES_MAX, newest last)
+//   media[]        images it produced { path?, ext, ts } (paths only when a tool named the file)
+//   activityCode   language-neutral id when `activity` is a server placeholder (thinking|starting|done|exit|waiting|
+//                  needs_input|session_end|subagent_start|subagent_done|codex_turn_start|codex_turn_complete|compact|
+//                  stop_error|limit_log|error|process_gone) — null when activity is a tool / free text. feed[].code likewise.
+//   report         final message summary (SubagentStop / Stop / bridge reply), task = the brief
+// Round 10 (task rooms):
+//   taskType       research | dev | design | qa | null — from the delegated brief (subagent / bridge / spawn:
+//                  subagent_spawn detail.brief, bridge detail.workMode "review" → qa) or the live hint (≥ 60% of the
+//                  last 8 tools are web tools → research). Changes at most once per RESEAT_MS (lib/tasktype.mjs).
+//   taskSource     'task' (the brief) | 'live' (the web-tool hint) | null
+export const ACTIVE_WINDOW_MS = 90 * 1000;
+const FORGET_AFTER_MS = 60 * 60 * 1000; // hide finished/idle agents after 1h of silence (unless their session is open)
+export const FEED_MAX = 30;
+export const FILES_MAX = 50;
+const MEDIA_MAX = 20;
+const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const ORCHESTRATOR = 'angpao';
+import { classifyTask, newTaskState, retype, LIVE_WINDOW } from './tasktype.mjs';
+const STOP_PLACEHOLDERS = new Set(['session end', 'หยุดรอคำสั่ง', 'codex turn complete']);
+
+const defaultLimit = () => ({ level: 'ok', usedPercent: null, resetAt: null, source: 'unknown' });
+
+const activityOf = (ev) => {
+  const d = ev.detail || {};
+  if (d.command) return ev.summary || d.command;
+  if (d.tool) return d.file ? `${d.tool} ${d.file}` : d.tool;
+  return ev.summary || '';
+};
+
+// options:
+//   registry   .office/agents.json (+ bridge running entries): { [agentId]: { task, parentAgentId, sessionId, via, … } }
+//   chats      { [agentId]: { chatId, sessionId, kind } } — console chat agents (lib/chat.mjs)
+//   keepSessions  Set of session ids that are not ended: their agents are never forgotten (paused team naps)
+export const reduce = (events, { now = Date.now(), registry = {}, timelineSize = 50, chats = {}, keepSessions = new Set() } = {}) => {
+  const agents = new Map();
+  const limits = { claude: defaultLimit(), codex: defaultLimit() };
+
+  const touch = (ev, role = ev.role, engine = ev.engine, agentId = ev.agentId) => {
+    let a = agents.get(agentId);
+    if (!a) {
+      a = {
+        agentId,
+        role,
+        engine,
+        status: 'idle',
+        activity: '',
+        activityCode: null,
+        task: '',
+        since: ev.ts,
+        lastTs: ev.ts,
+        firstTs: ev.ts,
+        parentAgentId: null,
+        sessionId: null,
+        via: null,
+        feed: [],
+        files: [],
+        media: [],
+        report: '',
+        doneAt: null,
+        tt: newTaskState(),
+      };
+      agents.set(agentId, a);
+    }
+    if (role && role !== 'user' && role !== 'unassigned' && (a.role === 'unassigned' || a.role === ORCHESTRATOR)) a.role = role;
+    if (!a.sessionId && ev.officeSessionId) a.sessionId = ev.officeSessionId;
+    a.lastTs = ev.ts;
+    return a;
+  };
+
+  const setStatus = (a, status, ts) => {
+    if (a.status !== status) {
+      a.status = status;
+      a.since = ts;
+    }
+    if (status === 'done' || status === 'error') a.doneAt = ts;
+    else if (status === 'working' || status === 'thinking') a.doneAt = null;
+  };
+  // r9 QA: a feed line the server wrote in the workspace language also carries `code` (+ exitCode) so the UI can
+  // show it in the viewer's language; `text` stays as the fallback
+  const feed = (a, entry) => {
+    if (code && entry.kind !== 'tool') {
+      entry.code = code;
+      if (exitCode !== undefined) entry.exitCode = exitCode;
+    }
+    a.feed.push(entry);
+    if (a.feed.length > FEED_MAX) a.feed.splice(0, a.feed.length - FEED_MAX);
+  };
+  const file = (a, ev) => {
+    const d = ev.detail || {};
+    if (!d.file || typeof d.file !== 'string') return;
+    const op = WRITE_TOOLS.has(d.tool) ? 'write' : 'read';
+    const prev = a.files.findIndex((f) => f.path === d.file);
+    const entry = { path: d.file, op: prev >= 0 && a.files[prev].op === 'write' ? 'write' : op, ts: ev.ts };
+    if (prev >= 0) a.files.splice(prev, 1);
+    a.files.push(entry);
+    if (a.files.length > FILES_MAX) a.files.splice(0, a.files.length - FILES_MAX);
+    if (op === 'write' && IMAGE_RE.test(d.file) && !a.media.some((m) => m.path === d.file)) {
+      a.media.push({ path: d.file, ext: d.file.split('.').pop().toLowerCase(), ts: ev.ts });
+      if (a.media.length > MEDIA_MAX) a.media.shift();
+    }
+  };
+
+  let code = null; // detail.code of the event being reduced (language-neutral id of a server placeholder text)
+  let exitCode;
+  for (const ev of events) {
+    if (!ev || !ev.kind) continue;
+    const d = ev.detail || {};
+    code = typeof d.code === 'string' ? d.code : null;
+    exitCode = typeof d.exitCode === 'number' ? d.exitCode : undefined;
+    switch (ev.kind) {
+      case 'session_start': {
+        const a = touch(ev);
+        if (!a.consoleTurn) setStatus(a, 'idle', ev.ts);
+        break;
+      }
+      case 'turn_start':
+      case 'turn_end': {
+        const a = touch(ev);
+        a.consoleTurn = ev.kind === 'turn_start';
+        a.activity = ev.summary || '';
+        a.activityCode = code;
+        const failed = !a.consoleTurn && d.ok === false && !d.stopped;
+        feed(a, { ts: ev.ts, kind: failed ? 'error' : 'status', text: a.activity, ...(failed ? { ok: false } : {}) });
+        setStatus(a, a.consoleTurn ? 'working' : failed ? 'error' : 'idle', ev.ts);
+        break;
+      }
+      case 'prompt': {
+        const a = touch(ev);
+        // the latest prompt is the task — except for a delegated teammate, whose task is the brief it got
+        if (ev.summary && !(a.task && ['subagent', 'bridge'].includes(a.via))) a.task = ev.summary;
+        a.activity = 'กำลังคิด…';
+        a.activityCode = 'thinking';
+        feed(a, { ts: ev.ts, kind: 'prompt', text: ev.summary || '' });
+        setStatus(a, 'thinking', ev.ts);
+        break;
+      }
+      case 'tool_start':
+      case 'tool_end': {
+        const a = touch(ev);
+        if (a.status === 'done' && ev.kind === 'tool_end') break;
+        a.activity = activityOf(ev);
+        a.activityCode = null;
+        if (ev.kind === 'tool_start') {
+          feed(a, { ts: ev.ts, kind: 'tool', tool: d.tool || null, text: ev.summary || activityOf(ev), ...(d.callId ? { callId: d.callId } : {}) });
+          file(a, ev);
+          if (d.tool) {
+            a.tt.tools.push(String(d.tool));
+            if (a.tt.tools.length > LIVE_WINDOW) a.tt.tools.shift();
+            retype(a.tt, ev.ts);
+          }
+        } else {
+          // mark the matching open entry ✅ / ❌ (or add one when the start was missed)
+          const open = [...a.feed].reverse().find((f) => f.kind === 'tool' && f.ok === undefined && (d.callId ? f.callId === d.callId : f.tool === (d.tool || null)));
+          if (open) open.ok = d.ok !== false;
+          else {
+            feed(a, { ts: ev.ts, kind: 'tool', tool: d.tool || null, text: ev.summary || activityOf(ev), ok: d.ok !== false });
+            file(a, ev);
+          }
+        }
+        setStatus(a, 'working', ev.ts);
+        break;
+      }
+      case 'status': {
+        const a = touch(ev);
+        if (code === 'codex_turn_start') {
+          a.turnId = d.turnId;
+          setStatus(a, 'thinking', ev.ts);
+        }
+        if (d.state === 'waiting') {
+          a.activity = ev.summary || 'รอ input';
+          a.activityCode = ev.summary ? code : 'waiting';
+          setStatus(a, 'waiting', ev.ts);
+        } else if (ev.summary) {
+          a.activity = ev.summary;
+          a.activityCode = code;
+        }
+        if (ev.summary) feed(a, { ts: ev.ts, kind: 'status', text: ev.summary });
+        break;
+      }
+      case 'subagent_spawn': {
+        const a = touch(ev);
+        a.parentAgentId = d.parentAgentId || a.parentAgentId;
+        if (d.via && !a.via) a.via = d.via;
+        if (d.brief || ev.summary) a.task = d.brief || ev.summary;
+        // only a real brief is classified — the "<agent_type> เริ่มงาน" placeholder would match its own role name
+        if (d.brief || d.workMode) {
+          a.tt.base = classifyTask(d.brief || '', { workMode: d.workMode });
+          a.tt.tools = [];
+          retype(a.tt, ev.ts);
+        }
+        a.activity = 'เริ่มงาน';
+        a.activityCode = 'starting';
+        a.report = '';
+        feed(a, { ts: ev.ts, kind: 'spawn', text: ev.summary || '' });
+        setStatus(a, 'thinking', ev.ts);
+        break;
+      }
+      case 'subagent_done': {
+        const a = touch(ev);
+        const failed = typeof d.exitCode === 'number' && d.exitCode !== 0;
+        a.activity = ev.summary || (failed ? `exit ${d.exitCode}` : 'เสร็จแล้ว');
+        a.activityCode = ev.summary ? code : failed ? 'exit' : 'done';
+        // spawn.mjs says "done (exit 0)"; keep the agent's own last message (Stop) as the report then
+        if (d.report || (ev.summary && (d.via === 'subagent' || d.via === 'bridge' || !a.report))) a.report = d.report || ev.summary;
+        feed(a, { ts: ev.ts, kind: 'done', text: ev.summary || '', ok: !failed });
+        setStatus(a, failed ? 'error' : 'done', ev.ts);
+        break;
+      }
+      case 'stop': {
+        const a = touch(ev);
+        if (a.turnId && d.turnId && a.turnId !== d.turnId) break;
+        a.activity = ev.summary || '';
+        a.activityCode = code;
+        // the agent's last message; "session end" / "waiting" placeholders never replace a real report
+        if (d.report) a.report = d.report;
+        else if (ev.summary && !a.report && !STOP_PLACEHOLDERS.has(ev.summary)) a.report = ev.summary;
+        if (!a.consoleTurn && a.status !== 'done' && a.status !== 'error') setStatus(a, 'idle', ev.ts);
+        break;
+      }
+      case 'error': {
+        const a = touch(ev);
+        a.activity = ev.summary || 'error';
+        a.activityCode = ev.summary ? code : 'error';
+        feed(a, { ts: ev.ts, kind: 'error', text: ev.summary || 'error', ok: false });
+        setStatus(a, 'error', ev.ts);
+        break;
+      }
+      case 'media': {
+        if (!agents.has(ev.agentId)) break;
+        const a = agents.get(ev.agentId);
+        a.lastTs = ev.ts;
+        if (d.media === 'produced') {
+          a.media.push({ path: null, ext: d.ext || '', ts: ev.ts });
+          if (a.media.length > MEDIA_MAX) a.media.shift();
+        }
+        feed(a, { ts: ev.ts, kind: 'media', text: ev.summary || '🖼️' });
+        break;
+      }
+      case 'limit': {
+        const engine = ev.engine === 'codex' ? 'codex' : 'claude';
+        limits[engine] = {
+          level: ['ok', 'warn', 'hit'].includes(d.level) ? d.level : 'ok',
+          usedPercent: typeof d.usedPercent === 'number' ? d.usedPercent : null,
+          resetAt: d.resetAt || null,
+          source: d.source || 'unknown',
+          updatedAt: ev.ts,
+          ...(d.windows && typeof d.windows === 'object' ? { windows: d.windows } : {}),
+        };
+        if (d.level === 'hit' && agents.has(ev.agentId)) setStatus(agents.get(ev.agentId), 'limited', ev.ts);
+        break;
+      }
+      default:
+        // handoff / request / reply: timeline only, but they prove the agent is alive.
+        if (agents.has(ev.agentId)) agents.get(ev.agentId).lastTs = ev.ts;
+    }
+  }
+
+  // A window whose reset time has passed is no longer limited.
+  for (const engine of Object.keys(limits)) {
+    const l = limits[engine];
+    if (l.resetAt && Date.parse(l.resetAt) <= now && l.level !== 'ok' && l.source !== 'manual') {
+      limits[engine] = { ...l, level: 'ok', usedPercent: null };
+    }
+  }
+
+  // Merge spawn registry / console chats; resolve sessions (nested delegation inherits the parent's).
+  for (const a of agents.values()) {
+    const reg = registry[a.agentId];
+    if (reg) {
+      if (!a.task && reg.task) a.task = reg.task;
+      if (reg.parentAgentId && !a.parentAgentId) a.parentAgentId = reg.parentAgentId;
+      if (reg.sessionId && !a.sessionId) a.sessionId = reg.sessionId;
+      if (reg.via && !a.via) a.via = reg.via;
+    }
+    const chat = chats[a.agentId];
+    if (chat) {
+      a.via = chat.kind === 'session' ? 'session' : 'console';
+      if (!a.sessionId) a.sessionId = chat.sessionId || null;
+      if (chat.title) a.task = chat.title; // the first prompt carries the persona context — show the chat title
+    }
+    if (!a.via && a.agentId.startsWith('bridge-')) a.via = 'bridge';
+  }
+  const sessionOf = (a, seen = new Set()) => {
+    if (a.sessionId || !a.parentAgentId || seen.has(a.agentId)) return a.sessionId;
+    seen.add(a.agentId);
+    const parent = agents.get(a.parentAgentId);
+    const regParent = registry[a.parentAgentId];
+    const chatParent = chats[a.parentAgentId];
+    a.sessionId = (parent && sessionOf(parent, seen)) || regParent?.sessionId || chatParent?.sessionId || null;
+    return a.sessionId;
+  };
+  for (const a of agents.values()) sessionOf(a);
+  const nowIso = new Date(now).toISOString();
+  for (const a of agents.values()) retype(a.tt, nowIso); // a switch held back by the hysteresis lands once it is due
+
+  const list = [];
+  for (const a of agents.values()) {
+    const reg = registry[a.agentId];
+    const age = now - Date.parse(a.lastTs);
+    if ((a.status === 'working' || a.status === 'thinking') && age > ACTIVE_WINDOW_MS) {
+      // a registered child process that is still alive is "thinking", not idle
+      if (!(reg && reg.status === 'running' && reg.alive !== false)) {
+        a.status = 'idle';
+        a.since = new Date(Date.parse(a.lastTs) + ACTIVE_WINDOW_MS).toISOString();
+      }
+    }
+    if (reg && reg.status === 'running' && reg.alive === false && !['done', 'error'].includes(a.status)) {
+      a.status = 'error';
+      a.activity = 'process หายไป (ไม่มี exit event)';
+      a.activityCode = 'process_gone';
+      a.doneAt = a.lastTs;
+    }
+    if (a.status === 'limited' && limits[a.engine].level !== 'hit') a.status = 'idle';
+    const keep = ['working', 'thinking', 'waiting', 'limited'].includes(a.status) || age < FORGET_AFTER_MS || (a.sessionId && keepSessions.has(a.sessionId));
+    if (keep) list.push(a);
+  }
+
+  // Stable per-role index (1..n) in order of first appearance.
+  list.sort((x, y) => Date.parse(x.firstTs) - Date.parse(y.firstTs));
+  const counters = {};
+  const out = list.map((a) => {
+    counters[a.role] = (counters[a.role] || 0) + 1;
+    return {
+      agentId: a.agentId,
+      role: a.role,
+      engine: a.engine,
+      status: a.status,
+      activity: a.activity,
+      activityCode: a.activityCode,
+      task: a.task,
+      since: a.since,
+      startedAt: a.firstTs,
+      lastActivityAt: a.lastTs,
+      doneAt: ['done', 'error'].includes(a.status) ? a.doneAt || a.lastTs : null,
+      parentAgentId: a.parentAgentId,
+      sessionId: a.sessionId || null,
+      via: a.via,
+      taskType: a.role === ORCHESTRATOR ? null : a.tt.type,
+      taskSource: a.role === ORCHESTRATOR || !a.tt.type ? null : a.tt.source,
+      index: counters[a.role],
+      report: a.report,
+      feed: a.feed,
+      files: a.files,
+      media: a.media,
+    };
+  });
+
+  const timeline = events.slice(-timelineSize).reverse();
+  return { agents: out, limits, timeline };
+};

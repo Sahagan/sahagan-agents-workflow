@@ -1,8 +1,8 @@
 {
   "name": "sahagan-agents-workflow",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "license": "MIT",
-  "description": "Multi-agent workflow for Claude Code and Codex — one shared rule set, five specialist roles, budget-bounded delegation, and a cross-CLI bridge",
+  "description": "Multi-agent workflow for Claude Code and Codex — one shared rule set, five specialist roles, budget-bounded delegation, a cross-CLI bridge, and an optional local Virtual Office",
   "keywords": [
     "claude",
     "agents",
@@ -13,13 +13,25 @@
     "openai",
     "claude-code",
     "orchestration",
-    "ai-agents"
+    "ai-agents",
+    "virtual-office"
   ],
   "files": [
     "scripts/cli.js",
     "template/**",
     "!template/**/__pycache__/**",
-    "!template/**/*.pyc"
+    "!template/**/*.pyc",
+    "!template/**/.office/**",
+    "!template/**/*.log",
+    "!template/**/.DS_Store",
+    "!template/**/node_modules/**",
+    "!template/**/*.tmp",
+    "!template/office/tools/sprites/**",
+    "!**/*.ttf",
+    "!**/*.otf",
+    "!**/*.ttc",
+    "!**/*.woff",
+    "!**/*.woff2"
   ],
   "bin": {
     "agents-workflow": "scripts/cli.js",

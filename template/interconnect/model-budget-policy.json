@@ -1,5 +1,5 @@
 {
-  "_readme": "Neutral defaults. Set profiles.<provider>.model to a model your account can actually use. Add allowedModelPrefixes only if your team wants to lock a floor; omit it to accept any non-empty model name.",
+  "_readme": "Neutral defaults. Set profiles.<provider>.model to a model your account can actually use. Add allowedModelPrefixes only if your team wants to lock a floor; omit it to accept any non-empty model name. Per-workspace overrides (e.g. limits.maxConcurrentCliWorkflows) go in model-budget-policy.local.json, which the bridge merges over this file and aw upgrade never overwrites.",
   "profiles": {
     "codex": {
       "economy": { "model": "gpt-5.6-terra", "reasoningEffort": "medium" },

@@ -1,0 +1,948 @@
+/* Agent Office — Office Console ("talk to the team"): talk to one role on one engine from the browser.
+ * Uses POST /api/chat, GET /api/chat/:id/stream (SSE), POST /api/chat/:id/stop, GET /api/chats,
+ * GET /api/workspace, POST /api/handoff. Message bodies live in this tab's memory only. */
+(function () {
+  'use strict';
+  const O = (window.Office = window.Office || {});
+  const $ = (id) => document.getElementById(id);
+  const el = O.el;
+
+  let source = null;
+  let state = null;
+  let opener = null;
+  let workspace = null;
+  let chatList = [];
+  const transcripts = new Map(); // chatId → [{type, text|tool|summary}]
+  const handedOff = new Map(); // chatId → new chatId
+  const sel = { role: 'angpao', engine: 'claude', mode: 'work', cwd: '' }; // the console's main target is อั่งเปา
+  let current = null; // {chatId, sessionKey, role, engine, status}
+  let closeStream = null;
+  let streamingNode = null;
+  let streamingText = '';
+
+  const isOpen = () => !$('console').hidden;
+  const limits = () => (state && state.limits) || {};
+  const limitHit = (engine) => (limits()[engine] || {}).level === 'hit';
+
+  /* ---------------- open / close ---------------- */
+  function open(role, agent, engine, from) {
+    opener = from || document.activeElement;
+    const r = O.ROLES[role] ? role : sel.role;
+    if (current && (current.role !== r || (engine && current.engine !== engine))) setCurrent(null);
+    sel.role = r;
+    if (engine) sel.engine = engine;
+    if (limitHit(sel.engine)) sel.engine = sel.engine === 'claude' ? 'codex' : 'claude';
+    const box = $('console');
+    const bar = document.querySelector('.topbar');
+    box.style.top = window.matchMedia('(min-width: 641px)').matches && bar ? bar.offsetHeight + 'px' : '0px';
+    box.hidden = false;
+    document.body.classList.add('console-open');
+    // talking to another cat directly is "Advanced" (contract A); it stays unfolded while one is picked
+    $('csAdv').open = sel.role !== 'angpao';
+    // round 9: direct chat is reached only from the Advanced menu; a session console never offers it
+    $('csAdv').hidden = sel.role === 'angpao';
+    renderPickers();
+    renderPermissions();
+    renderTranscript();
+    renderTray();
+    loadWorkspace();
+    loadChats();
+    if (skillSug) skillSug.load();
+    setTimeout(() => $('csInput').focus(), 30);
+  }
+  function close() {
+    $('console').hidden = true;
+    document.body.classList.remove('console-open');
+    if (opener && document.body.contains(opener)) opener.focus();
+    opener = null;
+  }
+
+  /* ---------------- pickers ---------------- */
+  function renderPickers() {
+    const role = sel.role;
+    $('csTitle').textContent = O.t('cs.titleRole', { name: O.roleName(role) });
+    $('csJob').textContent = (O.ROLES[role] || {}).job || '';
+    O.Sprites.drawAvatar($('csAvatar'), role);
+    // cats
+    const cats = O.clear($('csCats'));
+    for (const r of O.ROLE_ORDER) {
+      if (!O.ROLES[r] || r === 'angpao') continue; // อั่งเปา = a session (Talk to Angpao), not a direct chat
+      const av = el('canvas', { width: 32, height: 32, class: 'cs-cat-av', 'aria-hidden': 'true' });
+      O.Sprites.drawAvatar(av, r);
+      const id = 'cs-cat-' + r;
+      const input = el('input', { type: 'radio', name: 'csCat', value: r, id });
+      input.checked = r === role;
+      input.addEventListener('change', () => {
+        if (current && current.role !== r) setCurrent(null);
+        sel.role = r;
+        $('csAdv').open = r !== 'angpao' || $('csAdv').open;
+        renderPickers();
+        renderPermissions();
+        renderTranscript();
+      });
+      cats.append(el('label', { class: 'cs-cat', for: id }, input, el('span', { class: 'cs-cat-face' }, av, el('span', { class: 'cs-cat-name', text: O.roleName(r) }))));
+    }
+    // engines
+    for (const eng of ['claude', 'codex']) {
+      const input = $('csEng-' + eng);
+      const hit = limitHit(eng);
+      input.disabled = hit;
+      input.checked = sel.engine === eng;
+      const lbl = input.closest('label');
+      lbl.dataset.disabled = hit ? 'true' : 'false';
+      const l = limits()[eng] || {};
+      lbl.title = hit ? (l.resetAt ? O.t('cs.engineHitReset', { engine: O.engineLabel(eng), time: O.fmtTime(l.resetAt) }) : O.t('cs.engineHit', { engine: O.engineLabel(eng) })) : '';
+    }
+    const hitNote = ['claude', 'codex'].filter(limitHit).map((e) => {
+      const l = limits()[e] || {};
+      return O.t('cs.engineHitNote', { engine: O.engineLabel(e), reset: l.resetAt ? O.t('cs.resetParen', { time: O.fmtTime(l.resetAt) }) : '' });
+    });
+    $('csEngineHelp').textContent = hitNote.join(' · ');
+    $('csEngineHelp').hidden = !hitNote.length;
+    document.querySelectorAll('input[name="csMode"]').forEach((i) => (i.checked = i.value === sel.mode));
+    renderRunning();
+  }
+  function renderRunning() {
+    const c = (state && state.chats) || null;
+    $('csRunning').textContent = c ? O.t('cs.running', { running: c.running, max: c.max }) : '';
+  }
+
+  function permissionsFor(role, mode) {
+    const r = O.ROLES[role] || {};
+    const p = r.permissions && r.permissions[mode];
+    if (p) return p;
+    // fallback mirrors lib/engines.mjs permissionsFor
+    const ro = mode === 'plan' || role === 'taifoon';
+    let tools = ro ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write';
+    if (role === 'bonus') tools += ',WebSearch,WebFetch';
+    return { access: ro ? 'readonly' : 'write', claudeTools: tools, claudePermissionMode: mode === 'plan' ? 'plan' : 'dontAsk', codexSandbox: ro ? 'read-only' : 'workspace-write' };
+  }
+  const toolLabel = (t) => (O.t('tool.' + t) !== 'tool.' + t ? `${O.t('tool.' + t)} (${t})` : t);
+  function renderSetupSummary() {
+    const p = permissionsFor(sel.role, sel.mode);
+    const folder = $('csFolder').selectedOptions[0];
+    $('csSetupText').textContent = [O.roleName(sel.role), O.engineLabel(sel.engine), sel.mode === 'plan' ? O.t('cs.mode.plan') : O.t('cs.mode.work'), folder ? folder.textContent : '', p.access === 'readonly' ? O.t('cs.readonly') : O.t('cs.writable')].filter(Boolean).join(' · ');
+  }
+  /** round 14 (QA r12c): one-line residual-risk reminder wherever an agent can write */
+  const riskLine = () => el('p', { class: 'risk-line' }, el('span', { class: 'risk-ico', 'aria-hidden': 'true' }, O.icon('warn', 12)), el('span', { text: O.t('risk.line') }));
+  function renderPermissions() {
+    const p = permissionsFor(sel.role, sel.mode);
+    const box = O.clear($('csPerm'));
+    const ro = p.access === 'readonly';
+    box.dataset.access = p.access;
+    box.append(
+      el('div', { class: 'cs-perm-head' }, O.icon('shield', 14),
+        el('strong', { text: ro ? O.t('cs.perm.ro') : O.t('cs.perm.rw') }),
+        el('span', { class: 'muted', text: sel.mode === 'plan' ? O.t('cs.perm.planMode') : '' })),
+      sel.engine === 'claude'
+        ? el('ul', { class: 'cs-perm-tools', 'aria-label': O.t('cs.perm.toolsAria') },
+          ...String(p.claudeTools || '').split(',').filter(Boolean).map((t) => el('li', { class: 'tag', title: t, text: toolLabel(t) })))
+        : el('p', { class: 'cs-perm-codex' }, 'Codex sandbox: ', el('code', { text: p.codexSandbox })),
+      el('p', { class: 'cs-perm-note', text: O.t(sel.engine === 'codex' ? 'cs.perm.note.codex' : 'cs.perm.note.claude') }),
+      ro ? null : riskLine());
+    renderSetupSummary();
+  }
+
+  /* ---------------- workspace folders ---------------- */
+  async function loadWorkspace() {
+    if (workspace || !source || !source.getJSON) return renderFolders();
+    try {
+      workspace = await source.getJSON('/api/workspace');
+    } catch (e) {
+      workspace = null;
+    }
+    renderFolders();
+  }
+  function renderFolders() {
+    const s = O.clear($('csFolder'));
+    const folders = (workspace && workspace.folders) || [];
+    if (!folders.length) s.append(el('option', { value: '', text: O.t('cs.folderDefault') }));
+    for (const f of folders) s.append(el('option', { value: f.path, text: f.name }));
+    if (sel.cwd && folders.some((f) => f.path === sel.cwd)) s.value = sel.cwd;
+    else sel.cwd = s.value;
+    s.disabled = !!(current && current.chatId); // a chat keeps its folder
+    renderSetupSummary();
+    $('csFolderHelp').textContent = current && current.chatId ? O.t('cs.folderLocked') : (s.selectedOptions[0] ? s.value : '');
+  }
+
+  /* ---------------- conversation list ---------------- */
+  async function loadChats() {
+    if (!source || !source.getJSON) return;
+    try {
+      const r = await source.getJSON('/api/chats');
+      chatList = Array.isArray(r.chats) ? r.chats : [];
+    } catch (e) {
+      chatList = [];
+    }
+    renderChatList();
+  }
+  const chatStatus = (st) => (O.t('cs.st.' + st) !== 'cs.st.' + st ? O.t('cs.st.' + st) : st);
+  function renderChatList() {
+    const ul = O.clear($('csHistory'));
+    $('csHistoryCount').textContent = String(chatList.length);
+    if (!chatList.length) {
+      ul.append(el('li', { class: 'muted cs-hist-empty', text: O.t('cs.histEmpty') }));
+      return;
+    }
+    for (const c of chatList.slice(0, 30)) {
+      const btn = el('button', { type: 'button', class: 'cs-hist-item', 'aria-current': current && current.chatId === c.chatId ? 'true' : null },
+        el('span', { class: 'cs-hist-top' },
+          el('strong', { text: O.roleName(c.role) }),
+          el('span', { class: 'engine-chip sm', dataset: { engine: c.engine }, text: O.engineLabel(c.engine) }),
+          el('span', { class: 'req-status', dataset: { status: c.status === 'error' ? 'failed' : c.status }, text: handedOff.has(c.chatId) ? O.t('cs.handedOff') : chatStatus(c.status) }),
+          el('time', { class: 'time', datetime: c.updatedAt, text: O.fmtTime(c.updatedAt) })),
+        el('span', { class: 'cs-hist-title', text: c.title || '—' }));
+      btn.addEventListener('click', () => resume(c));
+      ul.append(el('li', null, btn));
+    }
+  }
+  function resume(c) {
+    sel.role = c.role;
+    sel.engine = c.engine;
+    sel.mode = c.mode || 'work';
+    setCurrent({ chatId: c.chatId, sessionKey: c.sessionKey, role: c.role, engine: c.engine, status: c.status });
+    $('csHistoryBox').open = false;
+    renderPickers();
+    renderPermissions();
+    renderFolders();
+    renderTranscript();
+    $('csInput').focus();
+  }
+
+  /* ---------------- transcript ---------------- */
+  function setCurrent(c) {
+    const was = current;
+    current = c;
+    // fold the setup away while a conversation is on screen (the summary line still shows it)
+    if (c && !was) $('csSetup').open = false;
+    if (!c) $('csSetup').open = true;
+    renderControls();
+  }
+  function log(chatId, item) {
+    if (!transcripts.has(chatId)) transcripts.set(chatId, []);
+    transcripts.get(chatId).push(item);
+  }
+  function renderTranscript() {
+    const box = O.clear($('csLog'));
+    streamingNode = null;
+    const items = current ? transcripts.get(current.chatId) || [] : [];
+    if (!current) {
+      box.append(el('div', { class: 'cs-empty' },
+        el('p', null, el('strong', { text: O.t('cs.emptyTitle', { name: O.roleName(sel.role) }) })),
+        el('p', { class: 'muted', text: O.t('cs.emptyHelp') })));
+    } else if (!items.length && current.status !== 'running') {
+      box.append(el('p', { class: 'cs-note', text: O.t('cs.noHistory') }));
+    }
+    for (const it of items) box.append(renderItem(it));
+    if (current && handedOff.has(current.chatId)) box.append(el('p', { class: 'cs-note cs-note-handoff', text: O.t('cs.handedOffNote') }));
+    scrollEnd();
+  }
+  /** system lines are stored as {k, v}: values starting with '@' are i18n keys, '@role:<id>' a role name;
+   *  keys listed in `sep` get a ' · ' in front when they are not empty */
+  function sysText(it) {
+    if (!it.k) return it.text || '';
+    const v = {};
+    for (const [key, val] of Object.entries(it.v || {})) {
+      const sv = String(val);
+      let out = sv.startsWith('@role:') ? O.roleName(sv.slice(6)) : sv.startsWith('@') ? O.t(sv.slice(1)) : sv;
+      if (out && Array.isArray(it.sep) && it.sep.includes(key)) out = ' · ' + out;
+      v[key] = out;
+    }
+    return O.t(it.k, v);
+  }
+  function renderItem(it) {
+    if (it.type === 'user') {
+      const imgs = it.images && it.images.length ? it.images : null;
+      const files = it.files && it.files.length ? it.files : null;
+      const n = (imgs ? imgs.length : 0) + (files ? files.length : 0);
+      return el('div', { class: 'cs-msg cs-user' + (n ? ' has-media' : '') },
+        imgs ? el('div', { class: 'cs-thumbs' }, ...imgs.map((m) => O.Media.thumb(m))) : null,
+        files ? el('div', { class: 'fi-chips' }, ...files.map((f) => O.Folders.chip(f))) : null,
+        it.text ? el('p', { text: it.text }) : null,
+        n ? el('p', { class: 'cs-user-sub', text: n === 1 ? O.t('cs.attached1') : O.t('cs.attachedN', { n }) }) : null);
+    }
+    if (it.type === 'media') {
+      return el('div', { class: 'cs-media', dataset: { engine: it.engine || '' } },
+        el('p', { class: 'cs-media-from' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaFrom', { name: O.roleName(it.role) }) })),
+        O.Media.thumb(it.m, { caption: true }),
+        it.m.path ? O.Folders.fileActions(it.m) : null);
+    }
+    if (it.type === 'file') return O.Folders.fileCard(it.f, it.role);
+    if (it.type === 'access') {
+      return O.Folders.accessCard(it.d, {
+        onDecided: (d, decision) => {
+          it.d.decision = decision;
+        },
+        onContinue: () => sendText(O.t('acc.continueMsg')).catch(() => {}),
+      });
+    }
+    if (it.type === 'proposal') {
+      return O.Proposals.card(it.d, {
+        onDecided: (d, decision) => {
+          it.d.decision = decision === 'approve' ? 'approved' : 'denied';
+        },
+        onContinue: () => sendText(O.t('pp.continueMsg')).catch(() => {}),
+        onAskRevise: (text) => sendText(text).catch(() => {}),
+        onTalk: (id) => open(id, null, null, document.activeElement),
+      }, it.kind);
+    }
+    if (it.type === 'assistant') {
+      const body = el('div', { class: 'md cs-md' });
+      O.renderMarkdown(body, it.text);
+      return el('div', { class: 'cs-msg cs-bot', dataset: { engine: it.engine || '' } }, body);
+    }
+    if (it.type === 'tool') {
+      // summaries usually start with the tool name ("Read x.md") — don't print it twice
+      const sum = String(it.summary || '');
+      const rest = it.tool && sum.startsWith(it.tool + ' ') ? sum.slice(it.tool.length + 1) : sum;
+      return el('div', { class: 'cs-tool' }, O.icon('tool', 12), el('span', { class: 'cs-tool-name', text: it.tool }), el('span', { class: 'cs-tool-sum', text: rest }));
+    }
+    if (it.type === 'start') return el('p', { class: 'cs-sys', text: sysText(it) });
+    if (it.type === 'risk') return riskLine();
+    if (it.type === 'done') return el('p', { class: 'cs-sys', dataset: { ok: String(!!it.ok) }, text: sysText(it) });
+    if (it.type === 'error') return el('p', { class: 'cs-err', role: 'alert', text: sysText(it) });
+    return el('p', { text: it.text || '' });
+  }
+  let stick = true; // the reader is at the bottom of the log → keep following new content
+  function scrollEnd() {
+    const box = $('csLog');
+    box.scrollTop = box.scrollHeight;
+    stick = true;
+  }
+  function appendDelta(text) {
+    const box = $('csLog');
+    if (!streamingNode) {
+      streamingText = '';
+      const body = el('div', { class: 'md cs-md' });
+      streamingNode = el('div', { class: 'cs-msg cs-bot', dataset: { engine: current.engine } }, body);
+      box.append(streamingNode);
+    }
+    streamingText += (streamingText && !/\s$/.test(streamingText) && !/^\s/.test(text) ? '\n\n' : '') + text;
+    O.renderMarkdown(streamingNode.firstChild, streamingText);
+    scrollEnd();
+  }
+
+  /* ---------------- controls ---------------- */
+  function renderControls() {
+    const running = !!(current && current.status === 'running');
+    $('csSend').hidden = running;
+    $('csStop').hidden = !running;
+    $('csInput').disabled = false;
+    const canHandoff = current && current.engine === 'claude' && current.chatId && !running && !handedOff.has(current.chatId);
+    $('csHandoff').hidden = !canHandoff;
+    $('csHandoff').disabled = limitHit('codex');
+    $('csNew').disabled = running;
+    $('csState').textContent = running ? O.t('cs.replying', { name: O.roleName(current.role) }) : current ? O.t('cs.chatState', { id: current.chatId.slice(-6), engine: O.engineLabel(current.engine) }) : O.t('cs.new');
+    renderFolders();
+  }
+  function showError(msg) {
+    const p = $('csError');
+    p.textContent = msg || '';
+    p.hidden = !msg;
+  }
+
+  async function send() {
+    const input = $('csInput');
+    const message = input.value.trim();
+    if (pending.some((a) => a.status === 'uploading')) {
+      showError(O.t('cs.attachWait'));
+      return;
+    }
+    const ready = pending.filter((a) => a.status === 'ready');
+    if (!message && !ready.length) {
+      input.focus();
+      return;
+    }
+    if (limitHit(sel.engine)) {
+      showError(O.t('cs.limitPick', { engine: O.engineLabel(sel.engine) }));
+      return;
+    }
+    if (!source) return;
+    showError('');
+    if (current && (current.role !== sel.role || current.engine !== sel.engine)) setCurrent(null);
+    const body = {
+      role: sel.role, engine: sel.engine, message,
+      chatId: current ? current.chatId : null,
+      sessionKey: current ? current.sessionKey : null,
+      cwd: current ? null : sel.cwd || null,
+      mode: sel.mode,
+    };
+    // round 9: an Advanced direct chat is not part of any session — never send sessionId
+    if (ready.length) body.attachments = ready.map((a) => a.id);
+    $('csSend').disabled = true;
+    try {
+      const r = await source.post('/api/chat', body);
+      input.value = '';
+      autosize();
+      renderSkillNote();
+      // the sent images move into the transcript (their local preview URLs stay alive for this tab)
+      const images = ready.filter((a) => a.isImg).map((a) => ({ url: a.preview, name: a.name, bytes: a.bytes, w: a.w, h: a.h, uploadId: a.id, kind: 'attached' }));
+      const files = ready.filter((a) => !a.isImg).map((a) => ({ name: a.name, bytes: a.bytes, mime: a.mime }));
+      for (const a of pending) if (a.status !== 'ready' && a.preview) URL.revokeObjectURL(a.preview);
+      pending.length = 0;
+      renderTray();
+      const userItem = { type: 'user', text: message, images, files };
+      log(r.chatId, userItem);
+      if (!current || current.chatId !== r.chatId) {
+        setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey, role: sel.role, engine: sel.engine, status: 'running' });
+        renderTranscript();
+      } else {
+        $('csLog').append(renderItem(userItem));
+        scrollEnd();
+      }
+      current.status = 'running';
+      attach(r.chatId);
+      loadChats();
+      return r;
+    } catch (err) {
+      showError(O.t('cs.sendFail', { msg: O.errMsg(err) }));
+      throw err;
+    } finally {
+      $('csSend').disabled = false;
+    }
+  }
+  /** send text as if typed (session start / end); keeps whatever the user had in the box */
+  async function sendText(text) {
+    const input = $('csInput');
+    const kept = input.value;
+    input.value = text;
+    try {
+      return await send();
+    } finally {
+      if (kept && !input.value) input.value = kept;
+      autosize();
+    }
+  }
+  function openChatRecord(c, from) {
+    open(c.role, null, c.engine, from);
+    resume({ chatId: c.chatId, sessionKey: c.sessionKey || null, role: c.role, engine: c.engine, mode: c.mode || 'work', status: c.status });
+    if (c.status === 'running' && (!closeStream || !streamingNode)) attach(c.chatId);
+  }
+
+  function attach(chatId) {
+    if (closeStream) closeStream();
+    const chat = current;
+    renderControls();
+    streamingNode = null;
+    if (O.Scene) O.Scene.setChatBusy(chat.role, true);
+    let gotText = false;
+    closeStream = source.streamChat(chatId, {
+      start(d) {
+        const p = d.permissions || {};
+        // stored as key + vars so the line re-renders in the other language after a switch
+        const item = { type: 'start', k: 'cs.start', v: { engine: O.engineLabel(d.engine || chat.engine), mode: d.mode === 'plan' ? '@cs.modePlan' : '@cs.modeWork', cwd: d.cwd ? ' · ' + d.cwd : '', access: p.access ? (p.access === 'readonly' ? '@cs.readonly' : '@cs.writable') : '' }, sep: ['access'] };
+        log(chatId, item);
+        // the first writable turn of a chat carries the residual-risk line once
+        const list = transcripts.get(chatId) || [];
+        const risk = p.access && p.access !== 'readonly' && !list.some((x) => x.type === 'risk') ? { type: 'risk' } : null;
+        if (risk) log(chatId, risk);
+        if (current && current.chatId === chatId) {
+          $('csLog').append(renderItem(item));
+          if (risk) $('csLog').append(renderItem(risk));
+          scrollEnd();
+        }
+      },
+      delta(d) {
+        if (!d.text) return;
+        gotText = true;
+        const list = transcripts.get(chatId) || [];
+        const last = list[list.length - 1];
+        if (last && last.type === 'assistant') last.text += (/\s$/.test(last.text) ? '' : '\n\n') + d.text;
+        else log(chatId, { type: 'assistant', text: d.text, engine: chat.engine });
+        if (current && current.chatId === chatId) appendDelta(d.text);
+        if (O.Scene) O.Scene.talk(chat.role, chat.engine, 1400);
+        if (O.Sound) O.Sound.play('talk');
+      },
+      tool(d) {
+        log(chatId, { type: 'tool', tool: d.tool, summary: d.summary });
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem({ type: 'tool', tool: d.tool, summary: d.summary }));
+          scrollEnd();
+        }
+      },
+      /** images: "attached" ones are already in the user's bubble; "produced" ones get their own card.
+       *  (The cat's eureka comes from the office event of the same media — office.js.) */
+      media(d) {
+        if (!d || d.kind !== 'produced' || !d.url) return;
+        if (d.file === true || (d.mime && !/^image\//.test(d.mime))) return d.kind === 'produced' ? this.file(d) : undefined;
+        const item = { type: 'media', role: chat.role, engine: chat.engine, m: { url: d.url, path: d.path || '', bytes: d.bytes, kind: 'produced', name: O.Media.baseName(d.path) } };
+        log(chatId, item);
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+        }
+      },
+      /** round 11: the agent was refused a path outside the allowed folders → ask the owner */
+      access(d) {
+        if (!d || !(d.path || d.folder)) return;
+        const item = { type: 'access', d: Object.assign({ role: chat.role, chatId }, d) };
+        log(chatId, item);
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+        }
+        if (O.Sound) O.Sound.play('waiting');
+      },
+      accessResolved(d) {
+        O.Folders.resolved(d);
+      },
+      /** round 12: a persona draft or a protected-path file proposal → an approval card */
+      proposal(d, kind) {
+        if (!d || !(d.id || d.proposalId)) return;
+        const item = { type: 'proposal', kind: kind || d.kind || '', d: Object.assign({ role: chat.role, chatId }, d) };
+        log(chatId, item);
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+        }
+        if (O.Sound) O.Sound.play('waiting');
+      },
+      proposalResolved(d) {
+        O.Proposals.resolved(d);
+      },
+      /** round 11: a file the agent created/edited inside the allowed folders → ⬇ / Save to… */
+      file(d) {
+        if (!d || !d.path) return;
+        const f = { path: d.path, display: d.display, name: d.name || O.Media.baseName(d.path), bytes: d.bytes, mime: d.mime, ext: d.ext, op: d.action || d.op, url: d.downloadUrl || d.url };
+        const item = { type: 'file', role: chat.role, f };
+        log(chatId, item);
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+        }
+      },
+      error(d) {
+        const item = d.message ? { type: 'error', text: d.message } : { type: 'error', k: 'cs.error' };
+        log(chatId, item);
+        if (current && current.chatId === chatId) $('csLog').append(renderItem(item));
+      },
+      done(d) {
+        closeStream = null;
+        const ok = !!d.ok;
+        const status = d.status || (ok ? 'done' : 'error');
+        const item = ok ? { type: 'done', ok, k: gotText ? 'cs.doneOk' : 'cs.doneEmpty' }
+          : status === 'stopped' ? { type: 'done', ok, k: 'cs.stopped' }
+            : { type: 'done', ok, k: 'cs.failed', v: { code: d.exitCode != null ? ' (exit ' + d.exitCode + ')' : '' } };
+        log(chatId, item);
+        if (chat) chat.status = status;
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+          renderControls();
+        }
+        if (O.Scene) {
+          O.Scene.setChatBusy(chat.role, false);
+          if (ok) O.Scene.celebrate(chat.role, chat.engine);
+          else if (status !== 'stopped') O.Scene.oops(chat.role, chat.engine);
+        }
+        if (O.Sound) O.Sound.play(ok ? 'done' : status === 'stopped' ? 'waiting' : 'error');
+        loadChats();
+      },
+    });
+  }
+
+  async function stop() {
+    if (!current || !source) return;
+    $('csStop').disabled = true;
+    try {
+      await source.post('/api/chat/' + encodeURIComponent(current.chatId) + '/stop', {});
+    } catch (err) {
+      showError(O.t('cs.stopFail', { msg: O.errMsg(err) }));
+    } finally {
+      $('csStop').disabled = false;
+    }
+  }
+
+  async function handoff() {
+    if (!current || current.engine !== 'claude' || !source) return;
+    const from = current;
+    $('csHandoff').disabled = true;
+    try {
+      const r = await source.post('/api/handoff', { to: 'codex', role: from.role, cwd: null });
+      handedOff.set(from.chatId, r.chatId);
+      log(from.chatId, { type: 'done', ok: true, k: 'cs.handedOff' });
+      sel.engine = 'codex';
+      setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey, role: from.role, engine: 'codex', status: 'running' });
+      transcripts.set(r.chatId, [{ type: 'start', k: 'cs.takeover', v: { name: '@role:' + from.role } }]);
+      renderPickers();
+      renderPermissions();
+      renderTranscript();
+      attach(r.chatId);
+      loadChats();
+      if (O.Panel) O.Panel.markHandedOff(from.role);
+    } catch (err) {
+      showError(O.t('cs.handoffFail', { msg: O.errMsg(err) }));
+      $('csHandoff').disabled = false;
+    }
+  }
+
+  /* ---------------- attachments (📎 / drag & drop / paste) ---------------- */
+  // Files go only to the local office server (POST /api/uploads) and from there to the local CLI child.
+  // Round 11: any file type — images get a preview, other files a type badge (they are passed by path).
+  const pending = []; // { key, file, name, bytes, preview (blob: URL), status: uploading|ready|error, id, url, w, h, error }
+  let attachSeq = 0;
+  const DEF_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  function mediaCfg() {
+    const m = (state && state.media) || {};
+    return {
+      maxBytes: m.maxUploadBytes || 10 * 1024 * 1024,
+      max: m.maxAttachments || 4,
+      types: Array.isArray(m.types) && m.types.length ? m.types : DEF_TYPES,
+      // round 11: any file type unless the server says otherwise (anyFile: false keeps the image-only list)
+      anyFile: m.anyFile !== false,
+    };
+  }
+  const attStatus = (t) => {
+    $('csAttachStatus').textContent = t;
+  };
+  function addFiles(list) {
+    const files = Array.from(list || []).filter(Boolean);
+    if (!files.length || !source) return;
+    const cfg = mediaCfg();
+    const errors = [];
+    for (const f of files) {
+      const name = f.name || 'file';
+      if (!cfg.anyFile && !cfg.types.includes(f.type)) {
+        errors.push(O.t('cs.attachBadType', { name }));
+        continue;
+      }
+      if (f.size > cfg.maxBytes) {
+        errors.push(O.t('cs.attachTooBig', { name, size: O.fmtBytes(cfg.maxBytes) }));
+        continue;
+      }
+      if (pending.length >= cfg.max) {
+        errors.push(O.t('cs.attachTooMany', { max: cfg.max }));
+        break;
+      }
+      const isImg = O.Folders.isImage(f);
+      const a = { key: 'att' + ++attachSeq, file: f, name, bytes: f.size, mime: f.type, isImg, preview: isImg ? URL.createObjectURL(f) : '', status: 'uploading' };
+      pending.push(a);
+      upload(a);
+      attStatus(O.t('cs.attachAdded', { name }));
+    }
+    showError(errors.join(' · '));
+    renderTray();
+  }
+  async function upload(a) {
+    const cfg = mediaCfg();
+    try {
+      const r = await source.upload(a.file);
+      if (!pending.includes(a)) {
+        // removed while it was uploading → drop the server copy too
+        if (r && r.id && source.deleteUpload) source.deleteUpload(r.id).catch(() => {});
+        return;
+      }
+      Object.assign(a, { status: 'ready', id: r.id, url: r.url, w: r.w, h: r.h, bytes: r.bytes || a.bytes, path: r.path || '' });
+      if (r.kind === 'file' || (r.mime && !/^image\//.test(r.mime))) a.isImg = false;
+    } catch (err) {
+      if (!pending.includes(a)) return;
+      a.status = 'error';
+      a.error = err.status === 413 ? O.t('cs.attachTooBig', { name: a.name, size: O.fmtBytes(cfg.maxBytes) })
+        : err.status === 415 || err.code === 'bad_type' ? O.t('cs.attachBadType', { name: a.name }) : O.errMsg(err);
+      showError(O.t('cs.attachUploadFail', { name: a.name, msg: a.error }));
+    }
+    renderTray();
+  }
+  function removeAttachment(a) {
+    const i = pending.indexOf(a);
+    if (i < 0) return;
+    pending.splice(i, 1);
+    if (a.id && source && source.deleteUpload) source.deleteUpload(a.id).catch(() => {});
+    if (a.preview) URL.revokeObjectURL(a.preview);
+    attStatus(O.t('cs.attachRemoved', { name: a.name }));
+    if (!pending.some((x) => x.status === 'error')) showError('');
+    renderTray();
+    const btns = $('csAttachList').querySelectorAll('.cs-att-x');
+    (btns[Math.min(i, btns.length - 1)] || $('csInput')).focus();
+  }
+  function clearAttachments() {
+    for (const a of pending) {
+      if (a.id && source && source.deleteUpload) source.deleteUpload(a.id).catch(() => {});
+      if (a.preview) URL.revokeObjectURL(a.preview);
+    }
+    pending.length = 0;
+    renderTray();
+  }
+  function renderTray() {
+    const cfg = mediaCfg();
+    $('csAttach').hidden = !pending.length;
+    $('csAttachCount').textContent = O.t('cs.attachCount', { n: pending.length, max: cfg.max, size: O.fmtBytes(cfg.maxBytes) });
+    $('csAttachCount').dataset.full = String(pending.length >= cfg.max);
+    const ul = O.clear($('csAttachList'));
+    for (const a of pending) {
+      const x = el('button', { type: 'button', class: 'cs-att-x', 'aria-label': O.t('cs.attachRemove', { name: a.name }), title: O.t('cs.attachRemove', { name: a.name }) }, O.icon('close', 12));
+      x.addEventListener('click', () => removeAttachment(a));
+      const sub = a.status === 'uploading' ? O.t('cs.attachUploading') : a.status === 'error' ? O.t('cs.attachFailed')
+        : O.fmtBytes(a.bytes) + (a.w && a.h ? ` · ${a.w}×${a.h}` : '');
+      ul.append(el('li', { class: 'cs-att', dataset: { status: a.status, kind: a.isImg ? 'image' : 'file' } },
+        el('span', { class: 'cs-att-frame' }, a.isImg ? el('img', { src: a.preview, alt: '', class: 'cs-att-img', draggable: 'false' }) : O.Folders.fileBadge(a.name),
+          a.status === 'uploading' ? el('span', { class: 'cs-att-spin', 'aria-hidden': 'true' }) : null),
+        el('span', { class: 'cs-att-meta' }, el('span', { class: 'cs-att-name', text: a.name, title: a.name }), el('span', { class: 'cs-att-sub', text: sub })),
+        x));
+    }
+    const cc = $('csClipCount');
+    cc.hidden = !pending.length;
+    cc.textContent = String(pending.length);
+    const uploading = pending.some((a) => a.status === 'uploading');
+    $('csSend').setAttribute('aria-disabled', String(uploading));
+    $('csSend').title = uploading ? O.t('cs.attachWait') : '';
+  }
+  function pickFiles() {
+    if (pending.length >= mediaCfg().max) {
+      showError(O.t('cs.attachTooMany', { max: mediaCfg().max }));
+      return;
+    }
+    $('csFile').click();
+  }
+  function initDrop() {
+    const box = $('console');
+    let depth = 0;
+    const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+    const show = (v) => {
+      $('csDrop').hidden = !v;
+    };
+    box.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      show(true);
+    });
+    box.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    });
+    box.addEventListener('dragleave', (e) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) show(false);
+    });
+    box.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      show(false);
+      addFiles(e.dataTransfer.files);
+      $('csInput').focus();
+    });
+  }
+
+  /* ---------------- "/" skills ---------------- */
+  let skillSug = null;
+  function renderSkillNote() {
+    const n = $('csSkillNote');
+    const m = skillSug && skillSug.match($('csInput').value);
+    if (!m) {
+      n.hidden = true;
+      n.textContent = '';
+      return;
+    }
+    n.hidden = false;
+    n.dataset.ok = String(m.ok);
+    n.textContent = m.ok ? O.t('cs.skillOk', { name: m.name, engine: O.engineLabel(sel.engine) }) : O.t('cs.skillPlain', { name: m.name, engine: O.engineLabel(sel.engine) });
+  }
+
+  function autosize() {
+    const t = $('csInput');
+    t.style.height = 'auto';
+    t.style.height = Math.min(200, Math.max(48, t.scrollHeight)) + 'px';
+  }
+
+  O.Console = {
+    init(opts) {
+      source = opts.source || null;
+      $('csClose').addEventListener('click', close);
+      $('console').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+        }
+      });
+      $('csSend').addEventListener('click', () => send().catch(() => {}));
+      $('csStop').addEventListener('click', stop);
+      $('csHandoff').addEventListener('click', handoff);
+      $('csNew').addEventListener('click', () => {
+        setCurrent(null);
+        renderTranscript();
+        $('csInput').focus();
+      });
+      O.Media.init();
+      skillSug = O.SkillSuggest({
+        input: $('csInput'),
+        list: $('csSkillList'),
+        status: $('csSkillStatus'),
+        engine: () => sel.engine,
+        load: () => (source && source.getJSON ? source.getJSON('/api/skills') : Promise.reject(new Error('no source'))),
+      });
+      $('csInput').addEventListener('keydown', (e) => {
+        if (skillSug && skillSug.onKeyDown(e)) return;
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          send().catch(() => {});
+        }
+      });
+      $('csInput').addEventListener('input', () => {
+        autosize();
+        renderSkillNote();
+      });
+      $('csInput').addEventListener('paste', (e) => {
+        const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+        if (!files.length) return; // plain text paste stays as it is
+        e.preventDefault();
+        addFiles(files);
+      });
+      $('csAttachBtn').addEventListener('click', pickFiles);
+      $('csFile').addEventListener('change', (e) => {
+        addFiles(e.target.files);
+        e.target.value = '';
+        $('csInput').focus();
+      });
+      O.clear($('csAttachBtn').querySelector('.clip-icon')).append(O.icon('clip', 18));
+      O.clear(document.querySelector('#csAttachPdpa .pdpa-icon')).append(O.icon('shield', 12));
+      O.clear(document.querySelector('#csDrop .drop-icon')).append(O.icon('clip', 32));
+      initDrop();
+      $('csLog').addEventListener('scroll', () => {
+        const b = $('csLog');
+        stick = b.scrollHeight - b.scrollTop - b.clientHeight < 48;
+      });
+      // a lazy thumbnail finished loading: keep following the bottom if the reader was there
+      $('csLog').addEventListener('load', (e) => {
+        if (e.target && e.target.tagName === 'IMG' && stick) scrollEnd();
+      }, true);
+      document.querySelectorAll('input[name="csEngine"]').forEach((i) => i.addEventListener('change', () => {
+        if (current && current.engine !== i.value) setCurrent(null);
+        sel.engine = i.value;
+        if (skillSug) skillSug.refresh();
+        renderSkillNote();
+        renderPermissions();
+        renderTranscript();
+        renderControls();
+      }));
+      document.querySelectorAll('input[name="csMode"]').forEach((i) => i.addEventListener('change', () => {
+        sel.mode = i.value;
+        renderPermissions();
+      }));
+      $('csFolder').addEventListener('change', (e) => {
+        sel.cwd = e.target.value;
+        renderFolders();
+      });
+      $('csHistoryBox').addEventListener('toggle', () => {
+        if ($('csHistoryBox').open) loadChats();
+      });
+      renderControls();
+    },
+    setSource(s) {
+      if (source && source !== s) clearAttachments(); // uploads belong to the old source
+      source = s;
+      workspace = null;
+      O.Media.setSource(s);
+      if (skillSug) skillSug.reset();
+    },
+    /** add Files (any type) as attachments (📎 / drop / paste use the same path; also a test hook) */
+    attachFiles: (files) => addFiles(files),
+    open,
+    /** New session (contract A): a console chat with อั่งเปา whose first turn runs the session-start skill */
+    async startSession(engine, from) {
+      setCurrent(null);
+      sel.mode = 'work';
+      open('angpao', null, engine, from);
+      sel.engine = engine;
+      renderPickers();
+      renderPermissions();
+      let r = null;
+      try {
+        // the server creates the session and runs session-start itself
+        r = await source.post('/api/session', { engine, cwd: sel.cwd || null, mode: 'work' });
+        if (r && r.chatId) {
+          const user = { type: 'user', text: r.skill ? '/' + r.skill : O.t('cs.sessionStart'), images: [] };
+          transcripts.set(r.chatId, [user]);
+          setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey || null, role: 'angpao', engine, status: 'running' });
+          attach(r.chatId);
+          loadChats();
+        }
+      } catch (err) {
+        if (!(err && (err.status === 404 || /unknown endpoint|not found/i.test(O.errMsg(err))))) {
+          showError(O.t('cs.sendFail', { msg: O.errMsg(err) }));
+          throw err;
+        }
+        r = await sendText('/session-start'); // a server without POST /api/session: the skill as the first turn
+      }
+      if (r && r.chatId) {
+        if (!transcripts.has(r.chatId)) transcripts.set(r.chatId, []);
+        transcripts.get(r.chatId).unshift({ type: 'start', k: 'cs.sessionStart' });
+        renderTranscript();
+      }
+      return r;
+    },
+    /** open (resume) an อั่งเปา session — the next turn wakes it on the server */
+    openSession(ses, from) {
+      openChatRecord({ chatId: ses.chatId || ses.sessionId, sessionKey: ses.sessionKey, role: 'angpao', engine: ses.engine, mode: ses.mode, status: ses.status }, from);
+    },
+    /** a turn inside a session (session-end) */
+    async sendInSession(ses, text) {
+      openChatRecord({ chatId: ses.chatId || ses.sessionId, sessionKey: ses.sessionKey, role: 'angpao', engine: ses.engine, mode: ses.mode, status: ses.status });
+      return sendText(text);
+    },
+    /** Advanced: talk to a teammate directly; with a chat record it continues that conversation */
+    openDirect(role, engine, chat, from) {
+      if (chat && chat.chatId) openChatRecord(Object.assign({ role, engine }, chat), from);
+      else open(role, null, engine, from);
+      $('csAdv').open = role !== 'angpao';
+      $('csAdv').hidden = role === 'angpao';
+    },
+    close,
+    isOpen,
+    setState(s) {
+      state = s;
+      if (s && s.folders) O.Folders.fromState(s.folders);
+      if (isOpen()) {
+        renderRunning();
+        // limit changes → engine availability
+        for (const eng of ['claude', 'codex']) {
+          const input = $('csEng-' + eng);
+          if (input.disabled !== limitHit(eng)) {
+            renderPickers();
+            break;
+          }
+        }
+        if (!current && O.ROLES[sel.role] && O.ROLES[sel.role].permissions) renderPermissions();
+      }
+    },
+    /** language switched: redraw what is on screen (transcript system lines are key-based) */
+    relocalize() {
+      renderControls();
+      renderTray();
+      renderSkillNote();
+      if (skillSug) skillSug.refresh();
+      if (!isOpen()) return;
+      renderPickers();
+      renderPermissions();
+      renderFolders();
+      renderChatList();
+      renderTranscript();
+    },
+    isHandedOff: (chatId) => handedOff.has(chatId),
+    /** the console is showing this chat right now (its stream carries its own access cards) */
+    showsChat: (chatId) => !!(current && current.chatId === chatId),
+    /** follow a chat started elsewhere (panel handoff CTA) so the cat talks and the transcript fills */
+    adopt(role, r) {
+      if (!r || !r.chatId || !source) return;
+      transcripts.set(r.chatId, [{ type: 'start', k: 'cs.takeover', v: { name: '@role:' + role } }]);
+      sel.role = role;
+      sel.engine = 'codex';
+      setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey || null, role, engine: 'codex', status: 'running' });
+      attach(r.chatId);
+      if (isOpen()) {
+        renderPickers();
+        renderPermissions();
+        renderTranscript();
+      }
+    },
+  };
+})();

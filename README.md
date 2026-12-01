@@ -39,7 +39,9 @@ aw init my-app                       # create the workspace
 # run /session-start — Angpao loads the rules, memory and pending work
 ```
 
-`aw init` asks two questions: your language (English by default, Thai available) and your AI tool — Claude Code, Codex, or **both**. Choosing *both* is the point of this release: one workspace, one rule set, two runtimes.
+`aw init` asks three questions: your language (English by default, Thai available), your AI tool — Claude Code, Codex, or **both** — and whether to add the optional [Virtual Office](#virtual-office). Choosing *both* is the point: one workspace, one rule set, two runtimes.
+
+Non-interactive: `aw init my-app --yes --lang en --tool both --office` (or `--no-office`).
 
 ---
 
@@ -140,6 +142,50 @@ python -m unittest discover -s tests -t tests
 
 ---
 
+## Virtual Office
+
+> ออฟฟิศแมวแบบ local (ไม่บังคับ): เห็นทุก agent ทั้ง Claude Code และ Codex แบบ live, สั่งงานข้าม role ผ่าน bridge ตัวเดิม, คุยกับแต่ละ role ในเบราว์เซอร์ และกดปุ่มเดียวส่งต่อ Claude ⇄ Codex เมื่อใกล้ชน usage limit — ใช้เฉพาะ CLI ที่ login แบบ subscription, ข้อมูลอยู่ในเครื่องเท่านั้น
+
+An optional, local-only office for the team. Install it with `aw init --office`, or add it to an existing workspace with `aw office --install`; `aw upgrade` keeps it up to date when present and never installs it unasked.
+
+```bash
+aw office                                   # opens http://127.0.0.1:4777/?token=…
+aw ask --to taifoon --task "review src/auth.ts"
+aw ask --to phayu@codex --task "add input validation" --own src/form.ts --no-wait
+aw ask --check <taskId>                     # status, reply and remaining budget
+aw handoff --to codex --role phayu          # the same role continues on the other CLI
+aw doctor                                   # Node, Python, subscription logins, hook wiring
+aw office --font ~/fonts/MyFont.ttf         # use your own font (local only) · --font none to remove
+aw ask --to phayu@codex --task "fix the layout in this screenshot" --attach shot.png
+aw office --clean-uploads --older-than 7d   # remove old images attached in the Console
+aw office --allow ~/Downloads --read         # let office agents read a folder (--write to write) · --disallow · --folders
+aw workspace add ~/projects/site --write    # add a folder to the .code-workspace (VS Code updates live) + team access · list · remove
+```
+
+<!-- screenshot placeholder: .github/assets/virtual-office.png (office floor) and the Console panel -->
+
+- **One dispatch system.** `aw ask` and the office's "assign" button only build a valid task packet and run `scripts/agent_bridge.py --execute`. The lock, the ledger, the per-task budget and the sandbox mapping are the bridge's — Codex workers get `workspace-write` (read-only for Taifoon), never full access. Claude workers never get general `Bash` (only อั่งเปา in the Console gets Bash limited to `aw ask`); Codex in `workspace-write` *can* still run shell commands, inside its sandbox (writes confined to the workspace, no network). The office reads the ledger, lock and run artifacts to show requests, replies, running workers and **remaining budget**.
+- **Opt-in parallelism.** The bridge now reads an optional `interconnect/model-budget-policy.local.json` (preserved by `aw upgrade`). Installing the office sets `limits.maxConcurrentCliWorkflows` to 3 there; without that file the bridge is single-flight exactly as in 1.5.0.
+- **Living handoff.** `.office/context/handoff.md` is regenerated from session state, task log, git status, bridge ledger and agent notes, in the same sections as `context/handoff.template.md`. Agents read it with `notes.md` at session start and write summaries to `notes.md` at milestones (rules in `WORKFLOW.md` → *Virtual Office และ shared context*).
+- **Console.** Talk to any of the five roles on either engine from the browser, with per-role permissions (write roles: `Read,Glob,Grep,Edit,Write` / `workspace-write`; QA and Plan mode: read-only), streaming output, stop, and resume.
+- **Hooks only when installed.** `aw init --office` / `aw office --install` merge `office/claude-settings.office.json` into `.claude/settings.json` — your permissions and hooks are kept, and re-running adds nothing. Hook commands are guarded with a `node -e` file check, so they work in any shell (Windows included). Office-launched Codex commands pass `notify` explicitly, because Codex ignores an untrusted project's `.codex/config.toml`.
+
+- **Talk to อั่งเปา.** The Console's main target is the orchestrator. **+ New session** starts an อั่งเปา chat whose first turn runs `session-start`; sessions are `active`, `paused` (resumable — อั่งเปา sleeps at the head desk) or `ended` (after `session-end` succeeds; read-only history of who was summoned, their task and report). อั่งเปา delegates from the Console with Claude's `Agent` tool or `aw ask` (Bash is limited to that command), and each teammate walks in carrying that session's id — through subagents, `bin/spawn.mjs` and the bridge alike. Click a cat to see its brief, live activity, files, images and report, and to stop it where the CLI allows (Claude Agent-tool subagents can't be stopped one by one). Ending a session while teammates still work asks first: wait, stop all, or let them finish. — *คุยกับอั่งเปา อั่งเปาปลุกทีมเอง ทีมผูกกับ session ที่เรียกมา* (details: `office/README.md` → *Session และการสั่งงาน*)
+- **New teammates from the office.** Tell อั่งเปา "สร้าง persona ใหม่ชื่อ ขนม เป็น Data Analyst": it drafts the persona and the office shows a card (preview + cat) — press **Create** and the new cat walks in. Or run `aw persona add --id kanom --name "ขนม" --role "Data Analyst" [--dry-run|--yes]` yourself (`list`, `show`, `remove`). Only `persona/<id>.md` and `.claude/agents/<id>.md` are written, every field is validated, and inside an office session the command can only propose. When an agent is refused a protected file (`.claude/settings.json`, `office/…`), you get a one-time approval card with the exact diff — hooks and settings in red. — *สร้างสมาชิกใหม่จาก office ได้ ทุกการแก้ไฟล์ที่ป้องกันไว้ต้องผ่านการ์ดอนุมัติ* (details: `office/README.md` → *Persona ใหม่และการขออนุมัติ*)
+- **Your own personas.** Add `persona/<id>.md` (optional `office:` frontmatter: name, match keywords, room, colours, accessory) and the office shows them, maps subagents and `aw ask --to <id>` to them, and seats them — rooms have fixed desks and extra cats work from the living room. See `persona/README.office.md`.
+- **Thai / English.** The office UI and `aw office` messages follow the language you chose at `aw init` / `aw upgrade` (stored as `"lang"` in `office/config.json`; older workspaces are detected from the WORKFLOW.md language directive). A TH/EN toggle in the header overrides it per browser. — *UI และข้อความของ office ใช้ภาษาที่เลือกตอน init/upgrade และสลับ TH/EN ได้จากหัวหน้า*
+- **Images in the Console.** Attach png/jpeg/webp/gif (📎, drag & drop, paste; ≤ 10 MB, ≤ 4 per message) and see images agents produce inline. Codex gets them with `exec --image`, Claude as image blocks via `-p --input-format stream-json` (both verified with real CLIs), bridge workers via `aw ask --attach`. Uploads live in `.office/uploads/` (gitignored, 0600, original names never stored, removed after 14 days by default); produced images are served only from the workspace folders through short-lived signed URLs. **Images may contain personal data — they stay on this machine.** — *แนบรูปให้ agent และดูรูปที่ agent สร้างได้ใน Console รูปเก็บในเครื่องเท่านั้น* (details: `office/README.md` → *รูปภาพใน Console*)
+- **Allowed folders.** Agents the office launches (Console, bridge workers it starts, spawn) write **only** in the workspace folders plus folders you allow (Claude also reads only there): `aw office --allow <dir> --read|--write` (or Settings → Allowed folders, or approve the card that appears when an agent is refused — "พายุอยากเข้าถึง ~/Downloads — [อนุญาตอ่าน] [อนุญาตเขียน] [ไม่อนุญาต]"). Claude is enforced with path-scoped `Read`/`Edit`/`Write` rules; Codex writes with a permissions profile — **Codex reads cannot be limited**, and `/tmp` is read-only for Codex unless `"codexTmpWritable": true`. **Protected paths** — the code and config the office and bridge run (`office/`, `scripts/`, `interconnect/`, `.claude/`, `.codex/`, `.agents/`, `.git/`, `.vscode/` …) — are never writable for an agent, even inside the workspace, and inside an office session `aw ask` cannot switch to another workspace. `/`, your home folder, hidden home folders and system folders can never be allowed. Any file type can be attached (📎), and files agents write show up with ⬇ download and *Save to…*. **Extra folders may hold personal data — allow only what the task needs.** — *agent ของ office เขียนได้เฉพาะ workspace และโฟลเดอร์ที่คุณอนุญาต (ยกเว้นโฟลเดอร์ที่ office รันเอง ซึ่งแก้ไม่ได้เสมอ) · Claude อ่านได้เฉพาะที่เดียวกัน ส่วน Codex อ่านได้ทุกที่* (details: `office/README.md` → *โฟลเดอร์ที่อนุญาตและไฟล์*)
+- **Workspace folders from the office.** Settings → *Folders* is one list of every folder the team may use (name, path, shown in VS Code ✓/✗, read or read + write), with add / remove. Ask อั่งเปา "เพิ่ม ~/projects/site เข้า workspace" and it proposes a **folder card** (path, exists, git branch, editable name, *show in VS Code*, team access) that only you can approve; or run `aw workspace add <path> [--name …] [--read|--write] [--no-vscode]` / `list` / `remove`. The `<name>.code-workspace` file is edited in place as JSONC — comments, settings and formatting are kept, the write is atomic, and VS Code picks it up at once. `/`, your home, hidden folders, system folders and the folder that holds the `.code-workspace` itself can never be added. Agents can never edit the `.code-workspace` or approve a card themselves.
+- **Residual risk.** An agent that can write files (and Codex, which has a shell in its sandbox) can still leave things *your own tools* run later — project scripts, husky/pre-commit hooks, `.envrc`, build output folders. **Review agent work like a PR from an outside contributor** before you build, test or commit (the office shows this reminder on the first writable turn and in Settings; details: `office/README.md` → *Residual risk*).
+- **Bring your own font.** This package ships **no font files**. `aw office --font <file>` (`.ttf`, `.otf`, `.woff`, `.woff2`, ≤ 20 MB, header-checked) copies your font to `.office/fonts/` — gitignored, local only — and the office uses it everywhere (`aw office --font none` goes back to the system font). Commercial fonts usually forbid redistribution: never commit or share that file. — *ใช้ฟอนต์ของคุณเองได้ด้วย `aw office --font <ไฟล์>` ไฟล์อยู่ใน `.office/fonts/` ในเครื่องเท่านั้น ฟอนต์เชิงพาณิชย์มักห้ามแจกจ่ายต่อ อย่า commit หรือแชร์* (details: `office/README.md` → *ภาษาและฟอนต์*)
+
+**Cost.** Every agent runs through the CLIs you are already signed in to (`claude` with a claude.ai subscription, `codex` with ChatGPT). API-key environment variables are stripped from every process the office or `aw ask` starts, and before any worker runs — Console, `aw handoff --to`, the office's assign button / `POST /api/request`, and `aw ask` — the CLI's own login is checked (`claude auth status` / `codex login status`): a CLI logged in with a Console API key, or not logged in, is refused with `not_logged_in` and nothing is spawned. The office server does this check asynchronously (warmed at startup, successes cached 10 minutes), so it never blocks. The office's HTTP "API" is local plumbing between the page and the server on `127.0.0.1` — it never calls a model API.
+
+**PDPA / privacy.** The office itself makes no outbound calls (zero npm dependencies, no CDN, no telemetry); the agent CLIs talk to their own vendors as usual, and Bonus (research) may use WebSearch/WebFetch, which can send data out in a URL — don't give Bonus tasks that involve personal data. Event summaries, chat titles and the handoff pass a redactor (emails, LINE IDs, Thai phone numbers, 13-digit national IDs, card numbers, keys, tokens and Basic auth) and are capped at 140 characters. **Raw text is stored locally in three places:** task packets in `context/agent-bridge-packets/` hold the task text exactly as typed (`aw ask --task`, the office's assign box), `context/agent-bridge-runs/` holds raw worker output, and `.office/logs/` holds raw CLI output (mode 0600). All of these, plus the bridge ledger and locks, are added to `.gitignore` by `aw init`, `aw upgrade`, `aw office --install`, `aw ask` and `aw handoff` (`aw doctor` checks it) — never share or commit them. `dryRun` writes nothing. The office token only stops other web pages; any local process can use the office (threat model in `office/README.md`).
+
+---
+
 ## Session lifecycle
 
 ### `/session-start`
@@ -168,9 +214,9 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 
 ## CLI reference
 
-### `aw init <project-name> [parent-dir]`
+### `aw init <project-name> [parent-dir] [--office | --no-office] [--yes]`
 
-Creates `workspace-<project-name>/` containing `agents-workflow/` and a VS Code `.code-workspace` file. Copies the bundled template (no network needed), applies your language choice, keeps the entrypoints for your chosen tool, initialises a local git repository, installs the agent skills from GitHub, and checks whether Python is available for the bridge.
+Creates `workspace-<project-name>/` containing `agents-workflow/` and a VS Code `.code-workspace` file. Copies the bundled template (no network needed), applies your language choice, keeps the entrypoints for your chosen tool, optionally installs the Virtual Office, initialises a local git repository, installs the agent skills from GitHub, and checks whether Python is available for the bridge. `--yes` takes every default; `--lang th|en`, `--tool claude|codex|both` and `--no-skills` (offline) skip their questions.
 
 ### `aw upgrade [agents-workflow-path]`
 
@@ -178,7 +224,19 @@ Applies the template bundled with the installed package. If a newer version of t
 
 On the run that does the work, it walks the entire bundled template and compares every file against your installed copy — new and changed files are listed explicitly, changed files are backed up to a timestamped `.upgrade-backup-*` directory before being replaced, and the skills are refreshed and re-mirrored.
 
-**Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, and the bridge's runtime state (`context/agent-bridge-ledger.jsonl`, `context/agent-bridge.lock`, `context/agent-bridge-runs/`).
+**Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state (`context/agent-bridge-ledger.jsonl`, `context/agent-bridge.lock*`, `context/agent-bridge-runs/`, `context/agent-bridge-packets/`), `interconnect/model-budget-policy.local.json`, `.office/` and `office/config.json`.
+
+The office is upgraded when installed and offered (default *no*) when it is not. `.claude/settings.json` is **merged**, not overwritten: your permissions, hooks and statusLine stay, the template's permissions are added, and the previous file is kept in the backup; the office hooks are then re-merged. Runtime paths (`.office/`, bridge packets, runs, ledger, locks) are added to `.gitignore`, and you are warned if an older workspace already committed any of them. The self-update step only ever moves to a **newer** published version (`--no-self-update` skips it). Same non-interactive flags as `init`.
+
+### `aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]`
+
+Starts the [Virtual Office](#virtual-office) for the workspace you are in (or `--workspace`) and opens the browser. `--install` adds it to an existing workspace; `--uninstall-hooks` removes its hook block from `.claude/settings.json`; `--font <file>` installs your own font locally (`--font none` removes it). Messages follow the workspace language.
+
+`aw office --clean-uploads [--older-than 7d]` removes images attached in the Console (`.office/uploads/`) and their bridge copies — all of them, or only those older than the given age (`7d`, `12h`, `30m`) — without starting the office.
+
+### `aw ask` · `aw persona` · `aw handoff` · `aw doctor`
+
+`aw ask --to <role>[@claude|@codex] --task "…"` delegates through the bridge (`--own`, `--source`, `--accept`, `--mode`, `--task-id`, `--attach <image>` (repeatable, ≤ 4), `--no-wait`, `--dry-run`, `--check <taskId>`, `--list`). `aw handoff [--print]` regenerates the living handoff; `--to codex|claude [--role <role>]` continues on the other CLI. `aw doctor` checks Node, Python, subscription logins, API-key variables and office wiring. `aw persona add|list|show|remove` creates or removes a teammate (only `persona/<id>.md` + `.claude/agents/<id>.md`; `--dry-run`, `--yes`; inside an office session it proposes instead of writing). `aw ask`, `aw persona` and `aw handoff` work without the office installed.
 
 ### `aw help`
 
@@ -211,7 +269,9 @@ workspace-my-app/
     ├── projects/task-log.jsonl      append-only task history
     ├── .claude/                     Claude Code settings, subagents, skills
     ├── .agents/skills/              the same session skills, for Codex
-    └── .codex/config.toml           Codex model defaults for this root
+    ├── .codex/config.toml           Codex model defaults for this root
+    ├── office/                      Virtual Office (only when installed)
+    └── .office/                     office runtime data — local only, gitignored
 ```
 
 ---
@@ -249,7 +309,8 @@ Phayu injects at most **one** skill per task — `api-and-interface-design` for 
 
 - **Node.js 18+** for the CLI
 - **Claude Code** and/or **Codex CLI**, installed and signed in
-- **Python 3.9+** — only for the cross-CLI bridge; everything else works without it
+- **Python 3.9+** — only for the cross-CLI bridge (and so `aw ask`); everything else works without it
+- Virtual Office: nothing extra — it runs on the same Node 18+ with zero npm dependencies
 - **git** for skill installation and workspace initialisation
 
 ---

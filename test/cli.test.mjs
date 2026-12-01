@@ -1,0 +1,290 @@
+// CLI tests (package-level, not shipped): aw init / aw upgrade keep runtime data out of git and keep the
+// user's .claude/settings.json. Synthetic workspaces in the OS temp dir only. No network: --no-skills,
+// --no-self-update.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const CLI = path.resolve(fileURLToPath(new URL('../scripts/cli.js', import.meta.url)));
+const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
+const GIT_ENV = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
+const aw = (args, cwd) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, ...GIT_ENV } });
+const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-cli-')));
+const RUNTIME = ['context/agent-bridge-packets/ASK-1.json', 'context/agent-bridge-runs/ASK-1.stdout.txt', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge-ledger.jsonl.mutex', 'context/agent-bridge.lock', 'context/agent-bridge.lock.1', '.office/events.jsonl'];
+const writeRuntime = (wf) => {
+  for (const f of RUNTIME) {
+    fs.mkdirSync(path.dirname(path.join(wf, f)), { recursive: true });
+    fs.writeFileSync(path.join(wf, f), '{"goal":"synthetic task text"}\n');
+  }
+};
+const gitStatus = (wf) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: wf, encoding: 'utf8' }).stdout.trim();
+
+test('aw init (with office): runtime paths gitignored before the first commit; no sprite dev tool copied', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    const r = aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent);
+    assert.equal(r.status, 0, r.stderr);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const gi = fs.readFileSync(path.join(wf, '.gitignore'), 'utf8');
+    for (const p of ['.office/', 'context/agent-bridge-packets/', 'context/agent-bridge-runs/', 'context/agent-bridge-ledger.jsonl*', 'context/agent-bridge.lock*']) assert.ok(gi.includes(p), p);
+    assert.ok(fs.existsSync(path.join(wf, 'office', 'server.mjs')));
+    assert.ok(!fs.existsSync(path.join(wf, 'office', 'tools')), 'office/tools/sprites is a package dev tool');
+    writeRuntime(wf);
+    assert.equal(gitStatus(wf), '', 'a dispatch leaves git status clean');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('aw upgrade: merges .claude/settings.json (user permission + statusLine kept, backup written) and gitignores runtime paths', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    // simulate a 1.5.0 workspace: no runtime patterns in .gitignore, user-customised settings
+    fs.writeFileSync(path.join(wf, '.gitignore'), 'node_modules/\n');
+    const file = path.join(wf, '.claude', 'settings.json');
+    const mine = JSON.parse(fs.readFileSync(file, 'utf8'));
+    mine.permissions.allow = mine.permissions.allow.filter((a) => a !== 'Bash(tsc:*)').concat('Bash(npm test:*)');
+    mine.statusLine = { type: 'command', command: 'my-status-line' };
+    fs.writeFileSync(file, JSON.stringify(mine, null, 2));
+
+    const r = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\.claude\/settings\.json: merged/);
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(after.permissions.allow.includes('Bash(npm test:*)'), 'user permission kept');
+    assert.ok(after.permissions.allow.includes('Bash(tsc:*)'), 'template permission restored');
+    assert.equal(after.statusLine.command, 'my-status-line', 'custom statusLine kept');
+    const backup = fs.readdirSync(wf).find((d) => d.startsWith('.upgrade-backup-'));
+    assert.ok(backup, 'backup dir');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(wf, backup, '.claude', 'settings.json'), 'utf8')).statusLine.command, 'my-status-line');
+
+    writeRuntime(wf);
+    assert.equal(gitStatus(wf), '', 'runtime data ignored after upgrade');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+// ─── Round 6: workspace language + bring-your-own font ───────────────────────────────────────────
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { syntheticFont } from '../template/office/test/font-fixture.mjs';
+
+const readCfg = (wf) => JSON.parse(fs.readFileSync(path.join(wf, 'office', 'config.json'), 'utf8'));
+const httpGet = (port, p) =>
+  new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: p, headers: { host: `127.0.0.1:${port}` } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+// Start `aw office …` until the server prints its URL; returns { port, out, stop }.
+const startOffice = (args, cwd) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, 'office', ...args], { cwd, env: { ...process.env, ...GIT_ENV } });
+    let out = '';
+    const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error(`office did not start:\n${out}`)); }, 30000);
+    const onData = (c) => {
+      out += c;
+      const m = out.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
+      if (m && out.includes('Ctrl+C')) {
+        clearTimeout(timer);
+        resolve({ port: Number(m[1]), out: () => out, stop: () => new Promise((r) => { child.once('close', r); child.kill('SIGTERM'); }) });
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('close', (code) => { clearTimeout(timer); reject(new Error(`office exited ${code}:\n${out}`)); });
+  });
+
+test('aw init records the chosen language in office/config.json; upgrade of an older workspace records it too', () => {
+  const parent = tmp();
+  try {
+    for (const lang of ['th', 'en']) {
+      const r = aw(['init', `demo-${lang}`, parent, '--yes', '--lang', lang, '--tool', 'both', '--office', '--no-skills'], parent);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(readCfg(path.join(parent, `workspace-demo-${lang}`, 'agents-workflow')).lang, lang);
+    }
+    // older (1.6.0-) workspace: config.json without "lang", other user keys must survive
+    const wf = path.join(parent, 'workspace-demo-th', 'agents-workflow');
+    const cfg = readCfg(wf);
+    delete cfg.lang;
+    cfg.maxConcurrentChats = 5;
+    fs.writeFileSync(path.join(wf, 'office', 'config.json'), JSON.stringify(cfg, null, 2));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'th', '--tool', 'both', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.equal(readCfg(wf).lang, 'th');
+    assert.equal(readCfg(wf).maxConcurrentChats, 5, 'user setting kept');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('aw office --font: rejects bad files (localized), installs a font, serves it at /fonts, --font none removes it', async () => {
+  const parent = tmp();
+  let office = null;
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'th', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const bad = path.join(parent, 'fake.ttf');
+    fs.writeFileSync(bad, 'definitely not a font');
+    const r = aw(['office', '--font', bad, '--no-open', '--port', '0'], wf);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ใช้ฟอนต์นี้ไม่ได้/, 'Thai workspace → Thai message');
+    assert.ok(!fs.existsSync(path.join(wf, '.office', 'fonts', 'custom.ttf')));
+    assert.equal(aw(['office', '--font', path.join(parent, 'x.exe'), '--no-open'], wf).status, 1);
+    assert.equal(aw(['office', '--font'], wf).status, 1, 'missing value');
+
+    const good = path.join(parent, 'My Font.otf');
+    fs.writeFileSync(good, syntheticFont({ family: 'Synthetic Sans', magic: 0x4f54544f }));
+    office = await startOffice(['--font', good, '--no-open', '--port', '0'], wf);
+    assert.match(office.out(), /Synthetic Sans/);
+    assert.match(office.out(), /เฉพาะเครื่องนี้/, 'server lines follow the workspace language');
+    const st = JSON.parse((await httpGet(office.port, '/api/state')).buf.toString('utf8'));
+    assert.equal(st.ui.lang, 'th');
+    assert.deepEqual(st.ui.font, { family: 'OfficeCustom', name: 'Synthetic Sans', url: '/fonts/custom.otf', format: 'opentype' });
+    const f = await httpGet(office.port, st.ui.font.url);
+    assert.equal(f.status, 200);
+    assert.equal(f.headers['content-type'], 'font/otf');
+    assert.ok(f.buf.equals(fs.readFileSync(good)));
+    assert.deepEqual(readCfg(wf).font, { file: 'custom.otf', family: 'Synthetic Sans' });
+    await office.stop();
+    office = null;
+    if (HAVE_GIT) assert.equal(gitStatus(wf).split('\n').filter((l) => /fonts|\.otf/.test(l)).length, 0, 'font never shows up in git');
+
+    office = await startOffice(['--font', 'none', '--no-open', '--port', '0'], wf);
+    const st2 = JSON.parse((await httpGet(office.port, '/api/state')).buf.toString('utf8'));
+    assert.equal(st2.ui.font, null);
+    assert.equal((await httpGet(office.port, '/fonts/custom.otf')).status, 404);
+    assert.equal(readCfg(wf).font, undefined);
+  } finally {
+    if (office) await office.stop();
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('npm pack ships no font binaries (and package.json excludes them)', () => {
+  const ROOT = path.dirname(path.dirname(CLI));
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  for (const ext of ['ttf', 'otf', 'woff', 'woff2']) assert.ok(pkg.files.includes(`!**/*.${ext}`), ext);
+  const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: ROOT, encoding: 'utf8', timeout: 120000, shell: process.platform === 'win32' });
+  assert.equal(r.status, 0, r.stderr);
+  const files = JSON.parse(r.stdout)[0].files.map((f) => f.path);
+  assert.ok(files.length > 50);
+  assert.deepEqual(files.filter((f) => /\.(ttf|otf|ttc|woff2?)$/i.test(f)), []);
+  // images: only the shipped sprites / tiles / pool cats — never uploads, produced media, per-workspace
+  // custom sprites (aw office --draw) or test images
+  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/pool\/pool-[a-z]+)\.png$/.test(f)), []);
+  assert.ok(!files.some((f) => f.includes('/sprites/custom/')), 'custom sprites are per workspace');
+  assert.ok(!files.some((f) => /(^|\/)(\.office|uploads)\//.test(f)));
+});
+
+test('aw office --clean-uploads [--older-than]: removes old uploads + bridge copies, localized, never starts the server', () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const up = path.join(wf, '.office', 'uploads');
+    const br = path.join(wf, 'context', 'agent-bridge-packets', 'attachments', 'T-1');
+    fs.mkdirSync(up, { recursive: true });
+    fs.mkdirSync(br, { recursive: true });
+    const old = Date.now() / 1000 - 9 * 86400;
+    for (const [dir, name, aged] of [[up, `${'a'.repeat(24)}.png`, true], [up, `${'b'.repeat(24)}.png`, false], [br, '1.png', true]]) {
+      fs.writeFileSync(path.join(dir, name), 'x');
+      if (aged) fs.utimesSync(path.join(dir, name), old, old);
+    }
+    assert.equal(aw(['office', '--clean-uploads', '--older-than', 'soon'], wf).status, 1);
+    const r = aw(['office', '--clean-uploads', '--older-than', '7d'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Removed 2 Office Console image upload\(s\) older than 7d/);
+    assert.deepEqual(fs.readdirSync(up), [`${'b'.repeat(24)}.png`]);
+    assert.ok(!fs.existsSync(br));
+    const all = aw(['office', '--clean-uploads'], wf);
+    assert.match(all.stdout, /Removed 1 .*\(all\)/);
+    assert.deepEqual(fs.readdirSync(up), []);
+    if (HAVE_GIT) assert.equal(gitStatus(wf), '', 'uploads never show up in git');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('aw office --allow / --folders / --disallow: extra folders in office/config.json, refusals localized, kept by aw upgrade', () => {
+  const parent = tmp();
+  const extra = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const cfgFile = path.join(wf, 'office', 'config.json');
+    let r = aw(['office', '--allow', extra, '--write'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Allowed .* \(read \+ write\) — applies to the agents' next turn/);
+    assert.match(r.stdout, /PDPA/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra, mode: 'write' }]);
+    assert.equal(aw(['office', '--allow', extra, '--read', '--write'], wf).status, 1, 'pick one mode');
+    r = aw(['office', '--allow', '/'], wf);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Cannot allow this folder: the filesystem root/);
+    // round 12 (r11 QA): a Thai workspace gets the reason in Thai too, not Thai + English
+    const enCfg = fs.readFileSync(cfgFile, 'utf8');
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(enCfg), lang: 'th' }));
+    r = aw(['office', '--allow', '/'], wf);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /อนุญาตโฟลเดอร์นี้ไม่ได้: อนุญาต "\/" ไม่ได้เด็ดขาด/);
+    assert.doesNotMatch(r.stderr, /filesystem root/);
+    fs.writeFileSync(cfgFile, enCfg);
+    assert.equal(aw(['office', '--allow'], wf).status, 1);
+    r = aw(['office', '--folders'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /workspace \(read \+ write, always\)/);
+    assert.ok(r.stdout.includes(`${extra.split(path.sep).join('/')}  [read + write]`), r.stdout);
+    assert.match(r.stdout, /Codex reads are not limited/);
+    assert.match(r.stdout, /Never writable, even inside the workspace: office\//, 'round 12: protected paths listed');
+    // aw upgrade keeps office/config.json (user-editable) — extraFolders survive
+    const up = aw(['upgrade', wf, '--yes', '--no-skills', '--no-self-update', '--office'], wf);
+    assert.equal(up.status, 0, up.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra, mode: 'write' }]);
+    r = aw(['office', '--disallow', extra], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, []);
+    assert.equal(aw(['office', '--disallow', extra], wf).status, 1, 'not listed');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(extra, { recursive: true, force: true });
+  }
+});
+
+test('aw persona: add (dry-run / --yes) → list / show / remove through the workspace; office session only proposes', () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const add = ['persona', 'add', '--id', 'kanom', '--name', 'Khanom', '--role', 'Data Analyst', '--room', 'research', '--permissions', 'dev'];
+    let r = aw([...add, '--dry-run'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Would write:/);
+    assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
+    // inside an office session: a proposal, never the files (even with --yes)
+    const env = { ...process.env, OFFICE_SESSION_ID: 'chat_abcd1234', OFFICE_AGENT_ID: 'angpao-claude-x', OFFICE_WORKSPACE: wf };
+    r = spawnSync(process.execPath, [CLI, ...add, '--yes'], { cwd: wf, encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /proposal prop_/);
+    assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
+    r = aw([...add, '--yes'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(fs.existsSync(path.join(wf, '.claude', 'agents', 'kanom.md')));
+    assert.match(aw(['persona', 'list'], wf).stdout, /kanom/);
+    assert.match(aw(['persona', 'show', 'kanom'], wf).stdout, /Data Analyst/);
+    assert.equal(aw(['persona', 'remove', 'angpao', '--yes'], wf).status, 1);
+    assert.equal(aw(['persona', 'remove', 'kanom', '--yes'], wf).status, 0);
+    assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});

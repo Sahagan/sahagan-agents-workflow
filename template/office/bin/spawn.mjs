@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// Spawn wrapper — makes every sub-agent visible to the office.
+//
+//   node office/bin/spawn.mjs --role phayu --engine claude|codex --task "…" [--parent <agentId>]
+//        [--agent-id <id>] [--session <chat_id>] [--depth N] [--cwd <dir>] [--workspace <root>] [--tee] [--stdin] [--console-turn] [--skip-login-check] -- <command…>
+//
+// Office Console turns and terminal handoffs run their CLI here. Native subagents and bridge workers
+// have their own lifecycle events.
+//
+// - sets OFFICE_ROLE / OFFICE_AGENT_ID / OFFICE_ENGINE / OFFICE_PARENT_AGENT_ID / OFFICE_DEPTH / OFFICE_SESSION_ID
+//   for the child. OFFICE_SESSION_ID (the อั่งเปา session that summoned this agent) is inherited by everything
+//   the child starts: nested spawns, `aw ask` → bridge packet → bridge worker, Claude hooks.
+// - removes paid-API env vars (cost rule) and checks the CLI is logged in with a subscription
+// - stdin closed (same as `< /dev/null`) unless --stdin pipes ours through (prompts never go in argv)
+// - stdout+stderr → .office/logs/<agentId>.log (raw, local only, gitignored)
+// - registers in .office/agents.json; the Console manages its own turn events
+// - exits with the child's exit code
+import fs from 'node:fs';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { spawn } from 'node:child_process';
+import { officePaths, ensureGitignore, readJson, writeJson, randomId, parseArgs, normalizeRole, normalizeEngine, workspaceRoot } from '../lib/paths.mjs';
+import { appendEvent, SESSION_ID_RE, validCodexId } from '../lib/events.mjs';
+import { scrubApiEnv, checkSubscriptionLogin, resolveArgv } from '../lib/engines.mjs';
+import { scanLogForLimit, claudeLimitFromLog, recordLimit } from '../lib/limits.mjs';
+import { codexOwnersDir } from '../lib/codex-ingest.mjs';
+
+const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'console-turn'] });
+const cmd = args.rest;
+const consoleTurn = args['console-turn'];
+if (!args.role || !cmd.length) {
+  console.error('usage: spawn.mjs --role <angpao|phayu|taifoon|timsum|bonus> --engine <claude|codex> --task "…" -- <command…>');
+  process.exit(2);
+}
+
+const root = workspaceRoot(args.workspace);
+const p = officePaths(root);
+const role = normalizeRole(args.role);
+const engine = normalizeEngine(args.engine || (path.basename(cmd[0]) === 'codex' ? 'codex' : 'claude'));
+const agentId = args['agent-id'] || randomId(`${role}-${engine}-`);
+const parentAgentId = args.parent || process.env.OFFICE_AGENT_ID || null;
+const depth = Number(args.depth ?? process.env.OFFICE_DEPTH ?? 0) || 0;
+const task = args.task || '';
+const sessionArg = args.session || process.env.OFFICE_SESSION_ID || '';
+const officeSessionId = SESSION_ID_RE.test(sessionArg) ? sessionArg : null;
+ensureGitignore(root);
+// Raw output is personal-data-bearing: owner-only permissions (no effect on Windows ACLs).
+fs.mkdirSync(p.logs, { recursive: true, mode: 0o700 });
+try {
+  fs.chmodSync(p.logs, 0o700);
+} catch {
+  /* not ours / not supported */
+}
+const logFile = path.join(p.logs, `${agentId}.log`);
+
+const updateRegistry = (patch) => {
+  try {
+    const reg = readJson(p.agents, {});
+    reg[agentId] = { ...(reg[agentId] || {}), ...patch };
+    // prune finished entries older than 24h
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    for (const [id, a] of Object.entries(reg)) {
+      if (a.status !== 'running' && Date.parse(a.endedAt || a.startedAt || 0) < cutoff) delete reg[id];
+    }
+    writeJson(p.agents, reg);
+  } catch {
+    /* registry is best-effort */
+  }
+};
+
+const base = { engine, role, agentId, sessionId: null, officeSessionId };
+
+// ---- cost rule ----------------------------------------------------------------------------
+const { env: cleanEnv, removed } = scrubApiEnv(process.env);
+if (removed.length) {
+  appendEvent({ ...base, kind: 'status', summary: `removed ${removed.join(', ')} from the child env — subscription login only` }, root);
+  console.error(`⚠️  office: removed ${removed.join(', ')} from child env (subscription CLI only)`);
+}
+const bin = path.basename(cmd[0]);
+if ((bin === 'claude' || bin === 'codex') && !args['skip-login-check']) {
+  const login = checkSubscriptionLogin(bin, root, cleanEnv);
+  if (!login.ok) {
+    appendEvent({ ...base, kind: 'error', summary: login.message }, root);
+    console.error(`❌ ${login.message}`);
+    process.exit(3);
+  }
+}
+
+// ---- spawn ----------------------------------------------------------------------------------
+const childEnv = {
+  ...cleanEnv,
+  OFFICE_WORKSPACE: root,
+  OFFICE_ROLE: role,
+  OFFICE_ENGINE: engine,
+  OFFICE_AGENT_ID: agentId,
+  OFFICE_DEPTH: String(depth),
+  ...(parentAgentId ? { OFFICE_PARENT_AGENT_ID: parentAgentId } : {}),
+  ...(args.req ? { OFFICE_REQ_ID: args.req } : {}),
+  ...(officeSessionId ? { OFFICE_SESSION_ID: officeSessionId } : {}),
+};
+if (!officeSessionId) delete childEnv.OFFICE_SESSION_ID;
+delete childEnv.OFFICE_BRIDGE_ROLE; // only a bridge worker is a bridge worker
+
+const log = fs.openSync(logFile, 'a', 0o600);
+const stdinMode = args.stdin ? 'pipe' : 'ignore';
+const stdio = args.tee ? [stdinMode, 'pipe', 'pipe'] : [stdinMode, log, log];
+let child;
+try {
+  // No shell, ever. On Windows the claude/codex .cmd shim is resolved to its real entrypoint first.
+  const [file, argv] = resolveArgv(cmd);
+  child = spawn(file, argv, { cwd: args.cwd || root, env: childEnv, stdio, windowsHide: true });
+  if (args.stdin) {
+    child.stdin.on('error', () => {});
+    process.stdin.pipe(child.stdin);
+  }
+} catch (err) {
+  appendEvent({ ...base, kind: 'error', summary: `spawn failed: ${err.code || err.message}` }, root);
+  process.exit(127);
+}
+if (args.tee) {
+  for (const [stream, out] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+    stream.on('data', (chunk) => {
+      fs.writeSync(log, chunk);
+      out.write(chunk);
+    });
+  }
+}
+
+if (args.tee && engine === 'codex' && !consoleTurn) {
+  // Terminal handoffs also run Codex with --json. Publish only the wrapper's top-level thread.
+  let pending = '';
+  const decoder = new StringDecoder('utf8');
+  const register = (chunk) => {
+    pending += decoder.write(chunk);
+    const lines = pending.split('\n');
+    pending = lines.pop().slice(-4096);
+    for (const line of lines) {
+      try {
+        const event = JSON.parse(line);
+        if (event.type !== 'thread.started' || !validCodexId(event.thread_id)) continue;
+        writeJson(path.join(codexOwnersDir(root), `${event.thread_id}.json`), { agentId, role, officeSessionId });
+        child.stdout.off('data', register);
+        break;
+      } catch {
+        // Best effort, and CLI warnings can share stdout.
+      }
+    }
+  };
+  child.stdout.on('data', register);
+}
+
+const startedAt = new Date().toISOString();
+updateRegistry({ agentId, role, engine, pid: child.pid, task: task.slice(0, 140), parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
+if (!consoleTurn) appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined } }, root);
+if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
+
+const forward = (sig) => () => {
+  try {
+    child.kill(sig);
+  } catch {
+    /* already gone */
+  }
+};
+process.on('SIGINT', forward('SIGINT'));
+process.on('SIGTERM', forward('SIGTERM'));
+
+let finished = false;
+const finish = (code, signal, errMsg) => {
+  if (finished) return;
+  finished = true;
+  const exitCode = typeof code === 'number' ? code : signal ? 128 : 1;
+  try {
+    fs.closeSync(log);
+  } catch {
+    /* ignore */
+  }
+  // final2 ❌2: the usage gauge from the run's own stream (console turns are parsed live by lib/chat.mjs instead)
+  if (engine === 'claude' && !consoleTurn) {
+    try {
+      recordLimit(claudeLimitFromLog(logFile), { role, agentId, sessionId: officeSessionId || undefined }, root);
+    } catch {
+      /* the gauge is best-effort */
+    }
+  }
+  if (scanLogForLimit(logFile)) {
+    appendEvent({ ...base, kind: 'limit', summary: `${engine} usage limit (พบข้อความใน log)`, detail: { level: 'hit', source: 'transcript', code: 'limit_log' } }, root);
+  }
+  updateRegistry({ status: exitCode === 0 ? 'done' : 'failed', exitCode, endedAt: new Date().toISOString() });
+  if (!consoleTurn) appendEvent(
+    { ...base, kind: 'subagent_done', summary: errMsg || (exitCode === 0 ? 'เสร็จแล้ว (exit 0)' : `จบด้วย exit ${exitCode}${signal ? ` (${signal})` : ''}`), detail: { exitCode, parentAgentId, reqId: args.req, code: errMsg ? undefined : 'exit' } },
+    root,
+  );
+  process.exit(exitCode);
+};
+child.on('error', (err) => finish(127, null, `เริ่ม ${bin} ไม่ได้: ${err.code || 'error'}`));
+child.on('close', (code, signal) => finish(code, signal));

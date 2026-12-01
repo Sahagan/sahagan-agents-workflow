@@ -18,7 +18,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 WORKFLOW_ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = WORKFLOW_ROOT / "interconnect" / "model-budget-policy.json"
@@ -30,6 +30,9 @@ LEDGER_PATH = CONTEXT_DIR / "agent-bridge-ledger.jsonl"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 WORK_MODES = {"write", "revise", "expand", "deterministic", "review"}
 ACCESS_MODES = {"readonly", "write"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_ATTACHMENTS = 10
+MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 REQUIRED_PACKET = {"taskId", "projectRoot", "role", "roleBrief", "workMode", "accessMode", "goal", "ownedFiles", "sources", "constraints", "acceptanceCriteria", "billingBasis"}
 
 
@@ -48,6 +51,46 @@ def read_json(path: Path) -> dict[str, Any]:
         raise BridgeError(f"invalid JSON: {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise BridgeError(f"JSON object required: {path}")
+    return value
+
+
+MAX_CONCURRENT_CEILING = 8
+BUDGET_MUTEX_STALE_SECONDS = 30
+
+
+def local_policy_path() -> Path:
+    """Optional per-workspace override next to the shared policy; `aw upgrade` never overwrites it."""
+    return POLICY_PATH.with_name("model-budget-policy.local.json")
+
+
+def merge_policy(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if key.startswith("_"):
+            continue
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_policy(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_policy() -> dict[str, Any]:
+    """Shared policy, deep-merged with model-budget-policy.local.json when that file exists."""
+    policy = read_json(POLICY_PATH)
+    override = local_policy_path()
+    if override.exists():
+        policy = merge_policy(policy, read_json(override))
+    return policy
+
+
+def max_concurrent(limits: dict[str, Any]) -> int:
+    """maxConcurrentCliWorkflows; absent means 1 (the single-flight default)."""
+    value = limits.get("maxConcurrentCliWorkflows", 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise BridgeError(f"limits.maxConcurrentCliWorkflows must be a positive integer; got {value!r}")
+    if value > MAX_CONCURRENT_CEILING:
+        raise BridgeError(f"limits.maxConcurrentCliWorkflows must be at most {MAX_CONCURRENT_CEILING}; got {value}")
     return value
 
 
@@ -89,6 +132,12 @@ def validate_packet(packet: dict[str, Any], profile: str) -> None:
         source_path = Path(source["path"])
         if not source_path.is_absolute() or not source_path.exists() or not source["version"].strip():
             raise BridgeError("sources must use existing absolute paths and non-empty versions")
+    for item in packet_attachments(packet):
+        candidate = Path(item)
+        if not candidate.is_absolute() or candidate.suffix.lower() not in IMAGE_SUFFIXES or not candidate.is_file():
+            raise BridgeError("attachments must be existing absolute image files (.png .jpg .jpeg .webp .gif)")
+        if candidate.stat().st_size > MAX_ATTACHMENT_BYTES:
+            raise BridgeError("attachment is too large")
     if packet["billingBasis"] not in {"subscription", "authorized_credits", "unknown"}:
         raise BridgeError("billingBasis must be subscription, authorized_credits, or unknown")
     if profile == "premium":
@@ -96,6 +145,48 @@ def validate_packet(packet: dict[str, Any], profile: str) -> None:
             raise BridgeError("premium profile requires packet premiumReason")
         if packet["billingBasis"] == "unknown":
             raise BridgeError("premium execution requires known billingBasis")
+
+
+def packet_attachments(packet: dict[str, Any]) -> list[str]:
+    """Optional image attachments: [{"path": "/abs/file.png", ...}]. Codex gets --image; Claude gets
+    --add-dir for each folder and reads the files with its Read tool (named in the prompt)."""
+    items = packet.get("attachments", [])
+    if not isinstance(items, list) or len(items) > MAX_ATTACHMENTS:
+        raise BridgeError(f"attachments must be an array of at most {MAX_ATTACHMENTS} items")
+    paths: list[str] = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"].strip():
+            raise BridgeError("each attachment must have a path string")
+        paths.append(item["path"])
+    return paths
+
+
+OFFICE_SESSION_RE = re.compile(r"^chat_[A-Za-z0-9]{4,40}$")
+
+
+def office_session_id(packet: dict[str, Any]) -> str | None:
+    """The Virtual Office session (an อั่งเปา console chat) that asked for this run, if any."""
+    by = packet.get("requestedBy")
+    value = by.get("sessionId") if isinstance(by, dict) else None
+    return value if isinstance(value, str) and OFFICE_SESSION_RE.fullmatch(value) else None
+
+
+def office_worker_env(environ: Mapping[str, str], packet: dict[str, Any], run_id: str) -> dict[str, str]:
+    """Worker env: the caller's OFFICE_* identity must not leak into the worker (its Claude hooks would log the
+    worker's tools as the caller). The worker becomes bridge-<runId> (the agent id the office derives from the
+    ledger), keeps the office session, and records the caller as its parent. No effect without the office."""
+    env = dict(environ)
+    caller = env.get("OFFICE_AGENT_ID")
+    for key in ("OFFICE_ROLE", "OFFICE_AGENT_ID", "OFFICE_ENGINE", "OFFICE_PARENT_AGENT_ID", "OFFICE_DEPTH", "OFFICE_REQ_ID", "OFFICE_SESSION_ID", "OFFICE_BRIDGE_ROLE"):
+        env.pop(key, None)
+    env["OFFICE_AGENT_ID"] = f"bridge-{run_id}"
+    env["OFFICE_BRIDGE_ROLE"] = str(packet.get("role", ""))[:64]
+    if caller:
+        env["OFFICE_PARENT_AGENT_ID"] = caller[:120]
+    session_id = office_session_id(packet) or (environ.get("OFFICE_SESSION_ID") if OFFICE_SESSION_RE.fullmatch(environ.get("OFFICE_SESSION_ID", "")) else None)
+    if session_id:
+        env["OFFICE_SESSION_ID"] = session_id
+    return env
 
 
 def compact_packet(packet: dict[str, Any]) -> str:
@@ -110,6 +201,10 @@ def build_prompt(packet: dict[str, Any], limit: int) -> str:
     prompt = ("Follow this compact worker contract. Runtime sandbox/tool controls are the only "
               "enforced restrictions; all task-scope restrictions below are cooperative.\n\n"
               f"{contract.strip()}\n\nTask packet JSON:\n{compact_packet(packet)}")
+    attachments = packet_attachments(packet)
+    if attachments:
+        prompt += ("\n\nAttached images (look at them before you answer; if they are not already attached to this "
+                   "prompt, open each with your Read tool): " + ", ".join(attachments))
     if len(prompt) > limit:
         raise BridgeError(f"prompt is {len(prompt)} characters; policy maximum is {limit}")
     return prompt
@@ -158,9 +253,23 @@ def is_spawn_failure(status: str, returncode: int | None, stdout: str, stderr: s
 
 
 def append_ledger(event: dict[str, Any]) -> None:
+    """Append one JSON line with a single O_APPEND write.
+
+    With concurrency > 1, finished/voided records are written outside the budget mutex.  A buffered
+    text-mode writer may split a long line (> ~8 KB) into several write() calls that interleave with
+    another worker's line and corrupt the ledger, after which every dispatch is refused.  One os.write()
+    of the whole encoded line on an O_APPEND descriptor is appended as a unit on POSIX local filesystems.
+    """
     CONTEXT_DIR.mkdir(parents=True, exist_ok=True)
-    with LEDGER_PATH.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
+    data = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    fd = os.open(LEDGER_PATH, flags, 0o644)
+    try:
+        written = os.write(fd, data)
+        while written < len(data):  # regular files write everything at once; guard against short writes anyway
+            written += os.write(fd, data[written:])
+    finally:
+        os.close(fd)
 
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x00100000
@@ -203,10 +312,24 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def read_lock() -> dict[str, Any] | None:
+def slot_path(index: int) -> Path:
+    """Slot 0 is the original agent-bridge.lock; extra slots exist only when maxConcurrentCliWorkflows > 1."""
+    return LOCK_PATH if index == 0 else LOCK_PATH.with_name(f"{LOCK_PATH.name}.{index}")
+
+
+def held_slots() -> list[Path]:
+    slots = [LOCK_PATH] if LOCK_PATH.exists() else []
+    for index in range(1, MAX_CONCURRENT_CEILING):
+        candidate = slot_path(index)
+        if candidate.exists():
+            slots.append(candidate)
+    return slots
+
+
+def read_lock(path: Path | None = None) -> dict[str, Any] | None:
     """None when no lock is held; {} when the lock file exists but cannot be understood."""
     try:
-        with LOCK_PATH.open("r", encoding="utf-8-sig") as handle:
+        with (path or LOCK_PATH).open("r", encoding="utf-8-sig") as handle:
             value = json.load(handle)
     except FileNotFoundError:
         return None
@@ -220,14 +343,18 @@ def lock_pid(info: dict[str, Any] | None) -> int | None:
     return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
 
 
-def release_stale_lock() -> bool:
-    info = read_lock()
+def release_stale_lock(path: Path | None = None) -> bool:
+    path = path or LOCK_PATH
+    info = read_lock(path)
     pid = lock_pid(info)
     if info is None or pid is None or pid_alive(pid):
         return False
-    append_ledger({"event": "stale_lock_released", "taskId": info.get("taskId"), "pid": pid, "startedAt": info.get("startedAt"), "at": int(time.time())})
+    event = {"event": "stale_lock_released", "taskId": info.get("taskId"), "pid": pid, "startedAt": info.get("startedAt"), "at": int(time.time())}
+    if path != LOCK_PATH:
+        event["slot"] = path.name
+    append_ledger(event)
     try:
-        LOCK_PATH.unlink()
+        path.unlink()
     except FileNotFoundError:
         pass
     except OSError:
@@ -235,27 +362,70 @@ def release_stale_lock() -> bool:
     return True
 
 
-def acquire_lock(task_id: str) -> None:
-    CONTEXT_DIR.mkdir(parents=True, exist_ok=True)
+def _try_slot(path: Path, task_id: str, run_id: str | None) -> bool:
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     try:
-        fd = os.open(str(LOCK_PATH), flags)
-    except FileExistsError as exc:
-        if not release_stale_lock():
-            raise BridgeError("another bridge workflow is active (agent-bridge.lock)") from exc
+        fd = os.open(str(path), flags)
+    except FileExistsError:
+        if not release_stale_lock(path):
+            return False
         try:
-            fd = os.open(str(LOCK_PATH), flags)
-        except OSError as retry:
-            raise BridgeError("another bridge workflow is active (agent-bridge.lock)") from retry
+            fd = os.open(str(path), flags)
+        except OSError:
+            return False
+    record: dict[str, Any] = {"taskId": task_id, "pid": os.getpid(), "startedAt": int(time.time())}
+    if run_id:
+        record["runId"] = run_id
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump({"taskId": task_id, "pid": os.getpid(), "startedAt": int(time.time())}, handle)
+        json.dump(record, handle)
+    return True
 
 
-def release_lock() -> None:
+def acquire_lock(task_id: str, concurrency: int = 1, run_id: str | None = None) -> Path:
+    """Take the first free slot; with concurrency 1 this is exactly the single agent-bridge.lock."""
+    CONTEXT_DIR.mkdir(parents=True, exist_ok=True)
+    for index in range(max(1, concurrency)):
+        path = slot_path(index)
+        if _try_slot(path, task_id, run_id):
+            return path
+    if concurrency <= 1:
+        raise BridgeError("another bridge workflow is active (agent-bridge.lock)")
+    raise BridgeError(f"all {concurrency} bridge slots are active (agent-bridge.lock*); maxConcurrentCliWorkflows={concurrency}")
+
+
+def release_lock(path: Path | None = None) -> None:
     try:
-        LOCK_PATH.unlink()
+        (path or LOCK_PATH).unlink()
     except FileNotFoundError:
         pass
+
+
+def budget_mutex_path() -> Path:
+    return LEDGER_PATH.with_name(LEDGER_PATH.name + ".mutex")
+
+
+def acquire_budget_mutex(timeout: float = 10.0) -> Path:
+    """Serialize count-then-append between concurrent bridge processes (only used when concurrency > 1)."""
+    path = budget_mutex_path()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime > BUDGET_MUTEX_STALE_SECONDS:
+                    path.unlink()
+                    continue
+            except FileNotFoundError:
+                continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise BridgeError(f"budget ledger is busy ({path.name}); retry shortly")
+            time.sleep(0.05)
+            continue
+        os.close(fd)
+        return path
 
 
 def cli_entrypoint(provider: str) -> list[str]:
@@ -300,14 +470,342 @@ def validate_model(provider: str, model: Any, policy: dict[str, Any]) -> None:
     raise BridgeError(f"{provider} model {model!r} is not allowed; allowedModelPrefixes.{provider} in {POLICY_PATH} permits: " + ", ".join(allowed))
 
 
+def scoped_write_rules(folder: str) -> list[str]:
+    """Edit/Write only under the packet's project root (office r9 QA). `Edit(//<abs>/**)` = absolute path rule,
+    verified on Claude Code 2.1.333 with --permission-mode dontAsk (inside allowed, outside denied). A path with
+    characters that break the comma list gets no rule: writes are then denied (fails closed)."""
+    p = folder.replace("\\", "/").rstrip("/")
+    if re.match(r"^[A-Za-z]:/", p):
+        p = "/" + p[0].lower() + p[2:]
+    if not p.startswith("/") or re.search(r"[,()]", p):
+        return []
+    return [f"Edit(/{p}/**)", f"Write(/{p}/**)"]
+
+
+def scoped_read_rules(packet: dict[str, Any], project_root: str) -> list[str] | None:
+    """Office round 11: a packet built inside an office session carries allowedRoots {read: [...], write: [...]}
+    (workspace folders + office/config.json extraFolders). Then the Claude worker may Read only there (plus the
+    project root and attachment folders): `Read(//<abs>/**)` also scopes Glob and Grep (verified on Claude Code
+    2.1.333, dontAsk). None = no office confinement (a person's own terminal): Read/Glob/Grep stay unscoped."""
+    roots = packet.get("allowedRoots")
+    if not isinstance(roots, dict) or not isinstance(roots.get("read"), list):
+        return None
+    folders = [project_root]
+    for item in roots["read"]:
+        if isinstance(item, str) and Path(item).is_absolute() and item not in folders:
+            folders.append(item)
+    for item in packet_attachments(packet):
+        folder = str(Path(item).parent)
+        if folder not in folders:
+            folders.append(folder)
+    rules: list[str] = []
+    for folder in folders:
+        rules += [rule.replace("Edit(", "Read(", 1) for rule in scoped_write_rules(folder)[:1]]
+    return rules
+
+
+# Office round 12 (r11 QA): paths a worker may never modify, even inside its writable project root — the code and
+# config the office and this bridge execute (hooks, ask.mjs, this script, policies) and the agent/editor/VCS config
+# that runs code (Claude/Codex settings and hooks, git hooks, VS Code tasks). Mirrors office/lib/protect.mjs.
+# Round 13: + persona/ (a persona body is a teammate's system prompt) and the config names at EVERY depth of the project
+# root (r12 QA: projects/app/.claude/settings.json planted by Codex ran as hooks in the next Claude worker).
+PROTECTED_IN_WORKFLOW = ("office", "scripts", "interconnect", "persona", "package.json", "node_modules")
+PROTECTED_IN_EVERY_ROOT = (".claude", ".codex", ".agents", ".git", ".vscode", ".mcp.json")
+CODEX_PROFILE = "office"
+# Round 15: `*.code-workspace` at every depth of every writable root + the ones next to the workflow root (the office
+# reads the sibling one to decide which folders are writable). Mirrors office/lib/protect.mjs PROTECTED_GLOBS.
+PROTECTED_SUFFIXES = (".code-workspace",)
+PROTECTED_GLOBS = tuple(f"*{suffix}" for suffix in PROTECTED_SUFFIXES)
+
+
+def sibling_workspace_files(root: str) -> list[str]:
+    parent = os.path.dirname(os.path.normpath(root))
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return []
+    return [os.path.join(parent, name) for name in names if name.lower().endswith(PROTECTED_SUFFIXES)]
+
+
+def protected_paths(project_root: str) -> list[str]:
+    out: list[str] = []
+    for name in PROTECTED_IN_WORKFLOW:
+        out.append(str(WORKFLOW_ROOT / name))
+    for root in (str(WORKFLOW_ROOT), project_root):
+        for name in PROTECTED_IN_EVERY_ROOT:
+            item = str(Path(root) / name)
+            if item not in out:
+                out.append(item)
+    for item in sibling_workspace_files(str(WORKFLOW_ROOT)):
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def protected_deny_rules(paths: list[str], nested_roots: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Claude --disallowedTools: Edit/Write on the path itself and below it (deny beats the Edit/Write allow rule;
+    verified on Claude Code 2.1.333, dontAsk). nested_roots: also `<root>/**/<name>` (+ `/**`) for every protected
+    config name — `**/` matches any depth, zero included (verified on 2.1.333). Mirrors office/lib/protect.mjs."""
+    rules: list[str] = []
+
+    def add(rule: str) -> None:
+        if rule not in rules:
+            rules.append(rule)
+
+    for item in paths:
+        allow = scoped_write_rules(item)  # [Edit(//p/**), Write(//p/**)] or [] when the path cannot be written in a rule
+        for rule in allow:
+            add(rule[: -len("/**)")] + ")")
+            add(rule)
+    for root in nested_roots:
+        for rule in scoped_write_rules(root):  # Edit(//root/**) → Edit(//root/**/<name>) and Edit(//root/**/<name>/**)
+            for name in (*PROTECTED_IN_EVERY_ROOT, *GIT_CREATE_DENY, *PROTECTED_GLOBS):
+                add(rule[: -1] + f"/{name})")
+                add(rule[: -1] + f"/{name}/**)")
+    # round 14: every git dir found now (any name) — Edit/Write inside it denied
+    for git_dir in (nested_git_read_only(list(nested_roots)) if nested_roots else []):
+        for rule in scoped_write_rules(git_dir):
+            add(rule[: -len("/**)")] + ")")
+            add(rule)
+    return rules
+
+
+def codex_nested_deny(roots: list[str]) -> list[tuple[str, str]]:
+    """Codex glob entries (only "deny" is allowed for a glob, verified on codex-cli 0.172.0): protected config names
+    nested below each root; `.git` → only .git/hooks (denying .git or .git/config breaks every git command)."""
+    out: list[tuple[str, str]] = []
+    for root in roots:
+        for name in PROTECTED_IN_EVERY_ROOT:
+            base = str(Path(root) / "*" / "**" / (".git/hooks" if name == ".git" else name))
+            out += [(base, "deny"), (base + "/**", "deny")]
+        for glob in PROTECTED_GLOBS:  # round 15: root level AND nested
+            out += [(str(Path(root) / glob), "deny"), (str(Path(root) / "**" / glob), "deny")]
+    return out
+
+
+_SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".next", ".cache", "dist", "build", "target"}
+_NO_DESCEND = {".claude", ".codex", ".agents", ".vscode"}
+GIT_CREATE_DENY = ("HEAD",)
+
+
+def _is_file(path: str) -> bool:
+    try:
+        return os.path.isfile(path)
+    except OSError:
+        return False
+
+
+def is_git_dir(folder: str) -> bool:
+    """git's own test (setup.c is_git_directory): HEAD + objects/ + refs/, or a linked worktree gitdir (HEAD + commondir).
+    Mirrors office/lib/gitguard.mjs isGitDir."""
+    if not _is_file(os.path.join(folder, "HEAD")):
+        return False
+    return (os.path.isdir(os.path.join(folder, "objects")) and os.path.isdir(os.path.join(folder, "refs"))) or _is_file(os.path.join(folder, "commondir"))
+
+
+def _read_small(path: str, limit: int = 4096) -> str | None:
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > limit:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def _git_pointer(path: str) -> str | None:
+    text = _read_small(path)
+    match = re.search(r"^gitdir:\s*(.+?)\s*$", text or "", re.M)
+    return os.path.normpath(os.path.join(os.path.dirname(path), match.group(1))) if match else None
+
+
+def common_dir_of(git_dir: str) -> str | None:
+    """Round 15 (v9): git reads config/hooks/objects from `commondir` and only needs objects/ + refs/ there — NO HEAD.
+    Followed wherever it points (also outside the walked roots). Mirrors office/lib/gitguard.mjs commonDirOf."""
+    text = _read_small(os.path.join(git_dir, "commondir"))
+    if not text or not text.strip():
+        return None
+    first = text.split("\n")[0].strip()
+    if not first:
+        return None
+    target = os.path.normpath(os.path.join(git_dir, first))
+    return target if os.path.isdir(os.path.join(target, "objects")) and os.path.isdir(os.path.join(target, "refs")) else None
+
+
+def _with_common(git_dir: str) -> list[str]:
+    common = common_dir_of(git_dir)
+    return [git_dir, common] if common and common != git_dir else [git_dir]
+
+
+def find_git_dirs(roots: list[str], max_depth: int = 8, max_dirs: int = 6000) -> list[str]:
+    """Round 14 (r12b QA): every git dir in the roots found by SIGNATURE, whatever its name (`.git`, bare,
+    --separate-git-dir), `.git` pointer files and symlinks followed. Bounded walk. Mirrors office/lib/gitguard.mjs."""
+    out: list[str] = []
+
+    def add(git_dir: str) -> None:
+        for item in _with_common(git_dir):
+            if item not in out:
+                out.append(item)
+
+    for root in roots:
+        if not root:
+            continue
+        if is_git_dir(root):
+            add(root)
+            continue
+        seen = 0
+        queue: list[tuple[str, int]] = [(root, 0)]
+        while queue and seen <= max_dirs:
+            folder, depth = queue.pop(0)
+            if depth > max_depth:
+                continue
+            try:
+                entries = sorted(os.scandir(folder), key=lambda e: e.name)
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    link = entry.is_symlink()
+                    if entry.name == ".git" and (link or entry.is_file()):
+                        target = os.path.realpath(entry.path) if link else _git_pointer(entry.path)
+                        if target and is_git_dir(target):
+                            add(target)
+                        continue
+                    if link or not entry.is_dir():
+                        continue
+                except OSError:
+                    continue
+                if is_git_dir(entry.path):
+                    add(entry.path)
+                    continue
+                if entry.name in _SKIP_DIRS or entry.name in _NO_DESCEND or entry.name == ".git":
+                    continue
+                seen += 1
+                if seen > max_dirs:
+                    break
+                queue.append((entry.path, depth + 1))
+    return out
+
+
+def nested_git_read_only(roots: list[str]) -> list[str]:
+    """Round 14: every git dir in the roots is read-only as a WHOLE (config, hooks, info/, objects, refs) — found by
+    signature at every launch. (Round 13 returned only the config files of nested `.git` folders.)"""
+    return find_git_dirs(roots)
+
+
+def git_guard_after(project_root: str, baseline: list[str], packet: dict[str, Any], provider: str) -> dict[str, Any] | None:
+    """Round 14: after a write worker — git dirs that are new since `baseline` go to office/bin/git-guard.mjs, which
+    quarantines the ones with exec-capable config or hooks (red warning + restore card in the office). Without the
+    office (or node) the new git dirs are only reported."""
+    before = set(baseline)
+    new = [item for item in find_git_dirs([project_root]) if item not in before]
+    if not new:
+        return None
+    guard = WORKFLOW_ROOT / "office" / "bin" / "git-guard.mjs"
+    node = shutil.which("node")
+    if guard.exists() and node:
+        argv = [node, str(guard), "--workspace", str(WORKFLOW_ROOT), "--root", project_root, "--engine", provider, "--role", str(packet.get("role", ""))]
+        session = office_session_id(packet)
+        if session:
+            argv += ["--session", session]
+        for item in new[:50]:
+            argv += ["--gitdir", item]
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30, shell=False)
+            result = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
+            if isinstance(result, dict) and "quarantined" in result:
+                return result
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            pass
+    return {"newGitDirs": new[:50], "warning": "new git folder(s) created by the worker — not checked (office guard unavailable); review before running git there"}
+
+
+def office_hook_settings() -> str:
+    """The office hook config as a --settings JSON string with an absolute hook path ("{}" without the office)."""
+    hook = WORKFLOW_ROOT / "office" / "hooks" / "claude-hook.mjs"
+    try:
+        events = list(json.loads((WORKFLOW_ROOT / "office" / "claude-settings.office.json").read_text(encoding="utf-8")).get("hooks", {}))
+    except (OSError, ValueError, AttributeError):
+        events = []
+    posix = str(hook).replace("\\", "/")
+    if not events or not hook.exists() or re.search(r'["$`%!\r\n\\]', posix):
+        return "{}"
+    def entry(event: str) -> list[dict[str, Any]]:
+        item: dict[str, Any] = {"hooks": [{"type": "command", "command": f'node "{posix}"', "timeout": 5}]}
+        if re.match(r"^(Pre|Post)ToolUse", event):
+            item = {"matcher": "*", **item}
+        return [item]
+    return json.dumps({"hooks": {event: entry(event) for event in events}}, ensure_ascii=False, separators=(",", ":"))
+
+
+def claude_isolation_args(project_root: str) -> list[str]:
+    """Round 13 (defense in depth): a worker outside the workflow root loads user settings only + the office hooks, never
+    the project's .claude/settings*.json (hooks, permissions, skills). Verified on Claude Code 2.1.333: with
+    `--setting-sources user --settings <json>` a project's SessionStart/PreToolUse hooks did not run and the --settings
+    hooks did. At the workflow root its own (protected) settings load as before. Mirrors office/lib/engines.mjs."""
+    try:
+        same = Path(project_root).resolve() == WORKFLOW_ROOT.resolve()
+    except OSError:
+        same = False
+    return [] if same else ["--setting-sources", "user", "--settings", office_hook_settings()]
+
+
+def codex_tmp_writable() -> bool:
+    """office/config.json "codexTmpWritable": default false when the office is installed (round 12); a workspace
+    without the office keeps the old workspace-write default (temp folders writable)."""
+    config = WORKFLOW_ROOT / "office" / "config.json"
+    if not config.exists():
+        return True
+    try:
+        value = json.loads(config.read_text(encoding="utf-8")).get("codexTmpWritable")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return value is True
+
+
+def codex_write_args(project_root: str) -> list[str]:
+    """Codex write workers: a permissions profile, NOT the --sandbox flag (verified on codex-cli 0.172.0: --sandbox
+    overrides a profile; the profile beats -c sandbox_mode, which stays as the fallback for CLIs without profiles).
+    Read everywhere (unchanged), write in the project root only, protected paths read-only."""
+    tmp = codex_tmp_writable()
+    args = ["-c", 'sandbox_mode="workspace-write"']
+    if not tmp:
+        args += ["-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]
+    if os.name == "nt":
+        return args  # profiles not verified on Windows: legacy sandbox only (protected paths not enforced there)
+    entries: dict[str, str] = {"/": "read", project_root: "write"}
+    for item in protected_paths(project_root):
+        entries[item] = "read"
+    for item in nested_git_read_only([project_root]):
+        entries[item] = "read"
+    for key, value in codex_nested_deny([project_root]):
+        entries[key] = value
+    entries[":slash_tmp"] = entries[":tmpdir"] = "write" if tmp else "read"
+    table = ",".join(f"{json.dumps(k, ensure_ascii=False)}={json.dumps(v)}" for k, v in entries.items())
+    return args + ["-c", f"permissions.{CODEX_PROFILE}.filesystem={{{table}}}", "-c", f'default_permissions="{CODEX_PROFILE}"']
+
+
 def build_argv(provider: str, model: str, effort: str, packet: dict[str, Any]) -> list[str]:
     project_root = str(Path(packet["projectRoot"]).resolve())
     argv = cli_entrypoint(provider)
+    attachments = packet_attachments(packet)
     if provider == "codex":
-        sandbox = "read-only" if packet["accessMode"] == "readonly" else "workspace-write"
-        return argv + ["-a", "never", "exec", "-m", model, "-c", f"model_reasoning_effort=\"{effort}\"", "-c", "agents.enabled=false", "--sandbox", sandbox, "-C", project_root, "--ephemeral", "-"]
+        sandbox = ["--sandbox", "read-only"] if packet["accessMode"] == "readonly" else codex_write_args(project_root)
+        # `exec --image <FILE>...` is variadic: the images go before -m so the next flag ends the list.
+        images = [arg for item in attachments for arg in ("--image", item)]
+        return argv + ["-a", "never", "exec", *images, "-m", model, "-c", f"model_reasoning_effort=\"{effort}\"", "-c", "agents.enabled=false", *sandbox, "-C", project_root, "--ephemeral", "-"]
     tools = "Read,Glob,Grep" if packet["accessMode"] == "readonly" else "Read,Glob,Grep,Edit,Write"
-    return argv + ["-p", "--model", model, "--effort", effort, "--tools", tools, "--allowedTools", tools, "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", str(NO_MCP_PATH), "--no-session-persistence", "--output-format", "json"]
+    read_rules = scoped_read_rules(packet, project_root)
+    reads = "Read,Glob,Grep" if read_rules is None else ",".join(read_rules)
+    allowed = reads if packet["accessMode"] == "readonly" else ",".join(part for part in [reads, *scoped_write_rules(project_root)] if part)
+    dirs: list[str] = []
+    for item in attachments:
+        folder = str(Path(item).parent)
+        if folder not in dirs:
+            dirs.append(folder)
+    add_dirs = [arg for folder in dirs for arg in ("--add-dir", folder)]
+    deny = [] if packet["accessMode"] == "readonly" else ["--disallowedTools", ",".join(protected_deny_rules(protected_paths(project_root), [project_root]))]
+    return argv + ["-p", *add_dirs, "--model", model, "--effort", effort, "--tools", tools, "--allowedTools", allowed, *deny, *claude_isolation_args(project_root), "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", str(NO_MCP_PATH), "--no-session-persistence", "--output-format", "json"]
 
 
 def terminate_process(process: subprocess.Popen[str], force: bool = False) -> bool:
@@ -454,43 +952,74 @@ def main(argv: list[str] | None = None) -> int:
     if args.lock_status:
         info = read_lock()
         pid = lock_pid(info)
-        print(json.dumps({"status": "lock_status", "lockPath": str(LOCK_PATH), "held": info is not None, "lock": info, "pidAlive": pid is not None and pid_alive(pid)}, ensure_ascii=False))
+        report = {"status": "lock_status", "lockPath": str(LOCK_PATH), "held": info is not None, "lock": info, "pidAlive": pid is not None and pid_alive(pid)}
+        extra = [path for path in held_slots() if path != LOCK_PATH]
+        if extra:
+            slots = []
+            for path in extra:
+                slot_info = read_lock(path)
+                slot_pid = lock_pid(slot_info)
+                slots.append({"lockPath": str(path), "lock": slot_info, "pidAlive": slot_pid is not None and pid_alive(slot_pid)})
+            report["extraSlots"] = slots
+        print(json.dumps(report, ensure_ascii=False))
         return 0
     missing = [name for name, value in (("--provider", args.provider), ("--profile", args.profile), ("--packet", args.packet)) if value is None]
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
     try:
         packet = read_json(args.packet)
-        policy = read_json(POLICY_PATH)
+        policy = load_policy()
         validate_packet(packet, args.profile)
         profile = policy["profiles"][args.provider][args.profile]
         validate_model(args.provider, profile["model"], policy)
         limits = policy["limits"]
+        concurrency = max_concurrent(limits)
         prompt = build_prompt(packet, int(limits["maxPromptCharacters"]))
         command = build_argv(args.provider, profile["model"], profile["reasoningEffort"], packet)
         report: dict[str, Any] = {"status": "dry_run", "provider": args.provider, "profile": args.profile, "model": profile["model"], "reasoningEffort": profile["reasoningEffort"], "command": command, "promptCharacters": len(prompt), "runtimeGuarantees": "Claude tool allowlist and Codex filesystem sandbox; Codex external MCP is not guaranteed by this wrapper.", "cooperativeRestrictions": "worker contract prohibits delegation and work outside packet ownership."}
+        if concurrency > 1:
+            report["maxConcurrent"] = concurrency
         if not args.execute:
             print(json.dumps(report, ensure_ascii=False))
             return 0
-        acquire_lock(packet["taskId"])
+        run_id = uuid.uuid4().hex[:12]
+        lock_path = acquire_lock(packet["taskId"], concurrency, run_id if concurrency > 1 else None)
         retain_lock = False
         inline_output: dict[str, Any] = {}
         try:
             if os.environ.get("AGENT_BRIDGE_DELEGATION_DEPTH", "0") != "0":
                 raise BridgeError("bridge workers cannot dispatch another CLI worker")
-            total = count_executions(packet["taskId"], "all")
-            premium = count_executions(packet["taskId"], "premium")
-            if total >= int(limits["maxExecutionsPerTask"]):
-                raise BridgeError("task execution limit reached")
-            if args.profile == "premium" and premium >= int(limits["maxPremiumExecutionsPerTask"]):
-                raise BridgeError("premium execution limit reached")
-            append_ledger({"event": "started", "taskId": packet["taskId"], "provider": args.provider, "profile": args.profile, "model": profile["model"], "at": int(time.time())})
-            child_env = os.environ.copy()
+            # With one slot the lock already serializes dispatches; parallel slots also need the budget check to be atomic.
+            mutex = acquire_budget_mutex() if concurrency > 1 else None
+            try:
+                total = count_executions(packet["taskId"], "all")
+                premium = count_executions(packet["taskId"], "premium")
+                if total >= int(limits["maxExecutionsPerTask"]):
+                    raise BridgeError("task execution limit reached")
+                if args.profile == "premium" and premium >= int(limits["maxPremiumExecutionsPerTask"]):
+                    raise BridgeError("premium execution limit reached")
+                started = {"event": "started", "taskId": packet["taskId"], "runId": run_id, "role": packet["role"], "accessMode": packet["accessMode"], "provider": args.provider, "profile": args.profile, "model": profile["model"], "packet": str(args.packet.resolve()), "pid": os.getpid(), "at": int(time.time())}
+                session_id = office_session_id(packet)
+                if session_id:
+                    started["sessionId"] = session_id
+                append_ledger(started)
+            finally:
+                if mutex is not None:
+                    release_lock(mutex)
+            child_env = office_worker_env(os.environ, packet, run_id)
             child_env["AGENT_BRIDGE_DELEGATION_DEPTH"] = "1"
             # argv is deliberately passed directly; no command text is interpreted by a shell.
             # Default to retention if execution exits without a structured result.
             retain_lock = True
-            status, returncode, stdout, stderr = execute(command, prompt, int(limits["timeoutSeconds"]), child_env, str(Path(packet["projectRoot"]).resolve()))
+            project_root = str(Path(packet["projectRoot"]).resolve())
+            git_baseline = find_git_dirs([project_root]) if packet["accessMode"] != "readonly" else []
+            status, returncode, stdout, stderr = execute(command, prompt, int(limits["timeoutSeconds"]), child_env, project_root)
+            git_guard = None
+            if packet["accessMode"] != "readonly":
+                try:
+                    git_guard = git_guard_after(project_root, git_baseline, packet, args.provider)
+                except OSError as exc:
+                    git_guard = {"warning": f"git guard failed: {exc}"}
             retain_lock = status == "termination_failed"
             evidence = result_evidence(stdout, stderr)
             if retain_lock:
@@ -499,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
                 status = "model_error"
             if is_spawn_failure(status, returncode, stdout, stderr):
                 # The child never started, so this dispatch never reached a model; give the budget back.
-                append_ledger({"event": "voided", "taskId": packet["taskId"], "provider": args.provider, "profile": args.profile, "reason": "spawn_failed", "at": int(time.time())})
+                append_ledger({"event": "voided", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": args.profile, "reason": "spawn_failed", "at": int(time.time())})
             process_status = "process_succeeded" if status == "success" else status
             persistence_failed = False
             try:
@@ -515,7 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Artifact files are unavailable; carry the worker output in the report instead of losing it.
                 inline_output = {"stdoutInline": stdout, "stderrInline": stderr}
             try:
-                append_ledger({"event": "finished", "taskId": packet["taskId"], "provider": args.provider, "profile": args.profile, "status": "persistence_failed" if persistence_failed else process_status, "processStatus": process_status, "returncode": returncode, "at": int(time.time()), "evidence": evidence, "artifacts": artifacts})
+                append_ledger({"event": "finished", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": args.profile, "status": "persistence_failed" if persistence_failed else process_status, "processStatus": process_status, "returncode": returncode, "at": int(time.time()), "evidence": evidence, "artifacts": artifacts})
             except OSError as exc:
                 evidence["ledgerError"] = str(exc)
                 inline_output = {"stdoutInline": stdout, "stderrInline": stderr}
@@ -524,7 +1053,9 @@ def main(argv: list[str] | None = None) -> int:
                 status = "persistence_failed" if persistence_failed else process_status
         finally:
             if not retain_lock:
-                release_lock()
+                release_lock(lock_path)
+        if git_guard:
+            report["gitGuard"] = git_guard
         report.update({"status": status, "processStatus": process_status, "taskStatus": "unverified", "qaApproved": False, "returncode": returncode, "evidence": evidence, "artifacts": artifacts, "usage": evidence.get("usage", "unknown"), **inline_output})
         print(json.dumps(report, ensure_ascii=False))
         return 0 if status == "process_succeeded" else 1

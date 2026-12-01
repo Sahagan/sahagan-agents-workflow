@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['18', '22']
+    defaults:
+      run:
+        shell: bash # also on Windows (Git Bash), so the globs below expand the same way everywhere
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python bridge tests
+        working-directory: template
+        run: python -m unittest discover -s tests -v
+
+      # Node 18 has no glob support in `node --test`, so files are listed by the shell.
+      # Tests that drive fake POSIX shebang CLIs skip themselves on Windows (POSIX_ONLY in test/helpers.mjs).
+      - name: Office tests (node --test)
+        working-directory: template/office
+        run: node --test test/*.test.mjs
+
+      - name: CLI tests (node --test)
+        run: node --test test/*.test.mjs
+        env:
+          GIT_AUTHOR_NAME: ci
+          GIT_AUTHOR_EMAIL: ci@example.invalid
+          GIT_COMMITTER_NAME: ci
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+
+      - name: Package contents
+        run: npm pack --dry-run

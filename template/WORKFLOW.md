@@ -79,6 +79,21 @@ Role ไม่เท่ากับ model ใช้ [นโยบายโมเ
 - Worktree เป็นทางเลือกเมื่อ repo รองรับและลดการชนกันจริง อ่านสถานะก่อนสร้าง ไม่ merge หรือลบ worktree อัตโนมัติจากผลของ agent; งานใน workspace เดียวให้แบ่งไฟล์และเลื่อนการ regenerate ไฟล์รวมจนกว่า writer ทุกคนจะเสร็จ
 - การลบหรือย้ายต้องอยู่ใน scope ที่ได้รับอนุญาต ตรวจ absolute target ก่อนทุกครั้ง ห้ามเปลี่ยน shell หรือวิธีลบเพื่อหลบ approval ที่ runtime ปฏิเสธ
 
+## Virtual Office และ shared context
+
+ส่วนนี้มีผลเฉพาะเมื่อ workspace มีโฟลเดอร์ `office/` (ติดตั้งด้วย `aw init --office` หรือ `aw office --install`) ถ้าไม่มี ให้ข้ามข้อที่อ้าง office ทั้งหมด กฎอื่นในไฟล์นี้ใช้เหมือนเดิม ไม่มีข้อไหนบังคับให้ต้องเปิด office
+
+- **ต้น session:** ถ้ามี `.office/context/handoff.md` หรือ `.office/context/notes.md` ให้อ่านทั้งสองไฟล์ต่อจากขั้นเริ่มใช้งาน handoff.md สร้างอัตโนมัติในรูปแบบเดียวกับ [handoff template](context/handoff.template.md) จาก session state, task log, git status, ledger ของ bridge และ notes ใช้เป็นข้อมูลประกอบ เทียบกับไฟล์จริงก่อนเชื่อ ห้ามแก้ handoff.md ด้วยมือ
+- **ระหว่างทำงาน:** อัปเดต `.office/context/notes.md` ที่ milestone (decision, next step, ไฟล์สำคัญ) เป็นสรุปสั้นเท่านั้น ห้ามใส่ข้อมูลส่วนบุคคล ชื่อ อีเมล เบอร์โทร เลขบัตร secret หรือ raw data `.office/` เป็นข้อมูลในเครื่องและอยู่ใน `.gitignore`
+- **มอบหมายงานใน Office:** Claude ใช้ `Agent` โดยตั้ง `subagent_type` ตาม `name:` ใน frontmatter ของ `.claude/agents/*.md` ส่วนอั่งเปาบน Codex ใช้ native `spawn_agent` และ `wait_agent` ตั้ง `task_name` เป็น role ID ใน roster และแนบ role brief ตามวงจรงานร่วม การเรียก CLI bridge จาก Codex sandbox ไม่รองรับ
+- **รันขนาน:** ค่าเริ่มต้นเปิด worker ทีละหนึ่งตัวตามนโยบายงบ การติดตั้ง office จะตั้ง `limits.maxConcurrentCliWorkflows` เป็น 3 ใน `interconnect/model-budget-policy.local.json` ซึ่งถือเป็นข้อยกเว้นงบที่บันทึกไว้ล่วงหน้า แก้หรือลบไฟล์นั้นเพื่อกลับไปทีละตัว งานขนานยังต้องแบ่งไฟล์ตาม ownership
+- **CLI bridge:** เรียกจาก Claude หรือจาก terminal ผ่าน `scripts/agent_bridge.py` หรือ `aw ask --to <role>[@claude|@codex] --task "…"` ทั้งสองคำสั่งใช้งบ lock และ ledger ชุดเดียวกัน worker เป็น leaf งานยาวใช้ `--no-wait` แล้วติดตามด้วย `aw ask --check <taskId>`
+- **Session ใน Office:** แชตของอั่งเปาใน Console เปิดด้วย `session-start` และจบเมื่อ `session-end` สำเร็จ ทีมผูกกับ Office session เดียวกัน ถ้าจะจบขณะที่ทีมยังทำงาน Office จะถามว่าจะรอ หยุด หรือปล่อยให้ทำต่อ
+- **ส่งต่อปุ่มเดียว:** ใกล้ชน usage limit หรือจะสลับค่าย ให้กด "ส่งต่อ" ใน office หรือรัน `aw handoff --to codex|claude --role <role>` role เดิมทำต่อบนอีก CLI จาก handoff และ notes ล่าสุด ไม่เริ่มใหม่จากศูนย์ ไม่ใช่การมอบหมายงาน จึงไม่ผ่าน bridge และไม่นับ dispatch
+- **ค่าใช้จ่าย:** office และ `aw ask` ตัด `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` กับตัวแปร API อื่นออกจาก environment ทุกครั้ง และตรวจก่อนเริ่ม worker ทุกครั้งว่า CLI ล็อกอินด้วย subscription (`claude auth status` / `codex login status`) ถ้าล็อกอินด้วย API key หรือยังไม่ล็อกอินจะปฏิเสธและไม่เริ่มงาน HTTP ของ office เป็นท่อภายในเครื่อง (127.0.0.1) ไม่ใช่ model API
+- **ข้อมูลดิบในเครื่อง:** `context/agent-bridge-packets/` เก็บข้อความงานตามที่พิมพ์, `context/agent-bridge-runs/` และ `.office/logs/` เก็บ output ดิบ ทั้งหมดรวม ledger และ lock อยู่ใน `.gitignore` (`aw init`/`upgrade`/`ask`/`handoff`/office เพิ่มให้) ห้าม commit หรือแชร์
+- `aw handoff` ใช้ได้แม้ไม่ได้ติดตั้ง office โดยเขียน `.office/context/handoff.md` และเพิ่ม path ข้อมูล runtime ใน `.gitignore` ให้
+
 ## Session start และ session end
 
 เริ่ม session: แนะนำตัวอั่งเปาและทีมจาก `persona/` จริง โหลด shared rules, memory, PROJECT และ log/state ตามขั้นเริ่มใช้งาน ตรวจว่า project root ที่จะทำงานมีค่า model และ effort ตามหัวข้อโครงการด้านบนหรือยัง ถ้ายังให้รายงานว่าเป็นข้อตกลง ไม่ใช่ค่าที่ runtime บังคับ สรุปงานค้างโดยแยกสถานะเก่าและที่ยังไม่ยืนยัน ไม่อ้างว่า QA ตรวจ session แล้วหากไม่ได้ตรวจ

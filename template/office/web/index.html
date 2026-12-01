@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Agent Office</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#panel" data-i18n="skip.panel">ข้ามไปที่แผงข้อมูล</a>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" id="brandMark" aria-hidden="true"></span>
+        <h1>Agent Office</h1>
+        <span class="ws" id="workspace" title="workspace"></span>
+      </div>
+      <div class="topbar-actions">
+        <div class="adv">
+          <button type="button" class="btn btn-sm adv-btn" id="advBtn" aria-haspopup="true" aria-expanded="false" aria-controls="advMenu" aria-label="เมนูขั้นสูง" data-i18n-attr="aria-label:adv.aria"><span class="btn-icon" aria-hidden="true"></span><span class="adv-label" data-i18n="adv.btn">ขั้นสูง</span><span class="sb-caret" aria-hidden="true">▾</span></button>
+          <div class="popover adv-menu" id="advMenu" role="group" aria-labelledby="advTitle" hidden>
+            <h2 class="popover-title" id="advTitle" data-i18n="adv.title">ขั้นสูง</h2>
+            <p class="adv-note" id="advNote"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="adv.note"></span></p>
+            <button type="button" class="adv-item" id="advChat" aria-describedby="advNote"><span class="adv-item-icon" aria-hidden="true"></span><span class="adv-item-main"><strong data-i18n="adv.chat">คุยกับแมวตัวอื่นโดยตรง</strong><small data-i18n="adv.chatHelp"></small></span></button>
+            <button type="button" class="adv-item" id="advAssign" aria-describedby="advNote"><span class="adv-item-icon" aria-hidden="true"></span><span class="adv-item-main"><strong data-i18n="adv.assign">สั่งงานตรงผ่าน Office Bus</strong><small data-i18n="adv.assignHelp"></small></span></button>
+          </div>
+        </div>
+        <button type="button" class="icon-btn folders-btn" id="foldersBtn" aria-haspopup="dialog" aria-label="โฟลเดอร์ที่อนุญาต" title="โฟลเดอร์ที่อนุญาต"><span class="folder-icon" aria-hidden="true"></span><span class="folders-badge" id="foldersBadge" aria-hidden="true" hidden></span></button>
+        <div class="lang-toggle" id="langToggle" role="group" aria-label="ภาษา / Language" data-i18n-attr="aria-label:lang.group">
+          <button type="button" class="lang-btn" data-lang="th" lang="th" aria-pressed="true">TH<span class="sr-only"> · ภาษาไทย</span></button>
+          <button type="button" class="lang-btn" data-lang="en" lang="en" aria-pressed="false">EN<span class="sr-only"> · English</span></button>
+        </div>
+        <span class="conn" id="conn" role="status" aria-live="polite" data-state="connecting">
+          <span class="conn-dot" aria-hidden="true"></span><span class="conn-text" data-i18n="conn.connecting">กำลังเชื่อมต่อ…</span>
+        </span>
+        <div class="sound-ctl">
+          <button type="button" class="icon-btn" id="soundBtn" aria-pressed="true" aria-label="ปิดเสียง" title="ปิดเสียง">
+            <span class="sound-icon" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="icon-btn" id="soundMenuBtn" aria-haspopup="true" aria-expanded="false" aria-controls="soundMenu" aria-label="ตั้งค่าเสียง" title="ตั้งค่าเสียง" data-i18n-attr="aria-label:sound.settings;title:sound.settings">
+            <span class="gear-icon" aria-hidden="true"></span>
+          </button>
+          <div class="popover" id="soundMenu" role="group" aria-labelledby="soundMenuTitle" hidden>
+            <h2 class="popover-title" id="soundMenuTitle" data-i18n="sound.title">เสียงในออฟฟิศ</h2>
+            <label class="field field-inline">
+              <span class="field-label" data-i18n="sound.volume">ความดัง</span>
+              <input type="range" id="soundVol" min="0" max="100" step="5" aria-describedby="soundVolOut">
+              <output id="soundVolOut" class="mono"></output>
+            </label>
+            <fieldset class="sound-cats">
+              <legend class="sr-only" data-i18n="sound.types">ประเภทเสียง</legend>
+              <div id="soundCats"></div>
+            </fieldset>
+            <p class="field-help" data-i18n="sound.help">เสียงสังเคราะห์ในเบราว์เซอร์ · จำค่าไว้ในเครื่องนี้เท่านั้น</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="themeBtn" aria-label="สลับธีม กลางวัน/กลางคืน" title="สลับธีม">
+          <span class="theme-icon" aria-hidden="true"></span>
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage" aria-labelledby="stageTitle">
+        <h2 id="stageTitle" class="sr-only" data-i18n="stage.title">ออฟฟิศ</h2>
+        <div class="mock-banner" id="mockBanner" hidden>
+          <strong data-i18n="mock.banner">โหมดจำลอง</strong> <span id="mockReason">ข้อมูลตัวอย่าง ไม่ได้เชื่อม server</span>
+        </div>
+        <nav class="session-bar" id="sessionBar" aria-label="Session ของอั่งเปา" data-i18n-attr="aria-label:ses.barAria" hidden>
+          <div class="sb-pick">
+            <button type="button" class="sb-current" id="sbPicker" aria-haspopup="true" aria-expanded="false" aria-controls="sbMenu">
+              <span class="sb-dot" id="sbDot" aria-hidden="true"></span>
+              <span class="sb-titles"><span class="sb-title" id="sbTitle"></span><span class="sb-meta" id="sbMeta"></span></span>
+              <span class="sb-caret" aria-hidden="true">▾</span>
+            </button>
+            <button type="button" class="btn sb-new" id="sbNew" aria-haspopup="true" aria-expanded="false" aria-controls="sbNewMenu" aria-label="เริ่ม session ใหม่" title="เริ่ม session ใหม่" data-i18n-attr="aria-label:ses.newAria;title:ses.newAria"><span class="btn-icon" aria-hidden="true"></span></button>
+            <div class="popover sb-new-menu" id="sbNewMenu" role="group" aria-labelledby="sbNewTitle" hidden>
+              <h2 class="popover-title" id="sbNewTitle" data-i18n="ses.newTitle">เริ่ม session ใหม่</h2>
+              <fieldset class="cs-field">
+                <legend class="field-label" data-i18n="empty.engine">Engine ของอั่งเปา</legend>
+                <div class="seg">
+                  <label><input type="radio" name="sbEngine" value="claude" id="sbEng-claude" checked> <span>Claude</span></label>
+                  <label><input type="radio" name="sbEngine" value="codex" id="sbEng-codex"> <span>Codex</span></label>
+                </div>
+              </fieldset>
+              <p class="field-help codex-hint" id="sbCodexHint" hidden data-i18n="new.codexHint"></p>
+              <button type="button" class="btn btn-primary" id="sbNewGo"><span class="btn-icon" aria-hidden="true"></span><span data-i18n="ses.newGo">เริ่ม</span></button>
+            </div>
+            <div class="popover sb-menu" id="sbMenu" hidden>
+              <h2 class="popover-title" data-i18n="ses.open">Session ที่เปิดอยู่</h2>
+              <ul class="sb-list" id="sbList"></ul>
+              <h2 class="popover-title"><span data-i18n="ses.history">ประวัติ</span> <span class="count" id="sbHistCount">0</span></h2>
+              <ul class="sb-list" id="sbHistory"></ul>
+            </div>
+          </div>
+          <span class="sb-badge" id="sbBadge" role="status" hidden></span>
+          <div class="sb-actions">
+            <label class="sb-all"><input type="checkbox" id="sbShowAll"> <span data-i18n="ses.showAll">แสดงทุก session</span></label>
+            <button type="button" class="btn btn-sm btn-primary" id="sbTalk"><span class="btn-icon" aria-hidden="true"></span><span data-i18n="ses.talk">คุยกับอั่งเปา</span></button>
+          </div>
+        </nav>
+        <div class="stage-box" id="stageBox">
+          <div class="stage-frame" id="stageFrame">
+            <canvas id="office" tabindex="0" role="application" aria-roledescription="ออฟฟิศ" aria-label="ออฟฟิศ pixel art" aria-describedby="officeDesc" data-i18n-attr="aria-roledescription:stage.roledesc;aria-label:stage.aria"></canvas>
+          </div>
+          <section class="stage-card" id="emptyCard" aria-labelledby="emptyTitle" hidden>
+            <span class="stage-card-art" id="emptyArt" aria-hidden="true"></span>
+            <h2 class="stage-card-title" id="emptyTitle" data-i18n="empty.title">ออฟฟิศยังว่างอยู่</h2>
+            <p class="stage-card-body" data-i18n="empty.body"></p>
+            <fieldset class="cs-field stage-card-engine">
+              <legend class="field-label" data-i18n="empty.engine">Engine ของอั่งเปา</legend>
+              <div class="seg">
+                <label><input type="radio" name="newEngine" value="claude" id="newEng-claude" checked> <span>Claude</span></label>
+                <label><input type="radio" name="newEngine" value="codex" id="newEng-codex"> <span>Codex</span></label>
+              </div>
+            </fieldset>
+            <p class="field-help codex-hint" id="emptyCodexHint" hidden data-i18n="new.codexHint"></p>
+            <p class="field-help" id="emptyNote" hidden></p>
+            <p class="form-error" id="emptyError" role="alert" hidden></p>
+            <button type="button" class="btn btn-primary btn-lg" id="emptyStart"><span class="btn-icon" aria-hidden="true"></span><span id="emptyStartLabel" data-i18n="empty.start">เริ่ม session ใหม่</span></button>
+            <button type="button" class="link-btn" id="emptyHistory" hidden></button>
+          </section>
+          <section class="stage-card stage-card-side" id="sleepCard" aria-labelledby="sleepTitle" hidden>
+            <h2 class="stage-card-title" id="sleepTitle"><span class="sleep-z" aria-hidden="true">z</span> <span data-i18n="sleep.title">อั่งเปาหลับอยู่</span></h2>
+            <p class="stage-card-body" data-i18n="sleep.body"></p>
+            <ul class="sleep-list" id="sleepList"></ul>
+            <p class="form-error" id="sleepError" role="alert" hidden></p>
+            <button type="button" class="link-btn" id="sleepNew" data-i18n="sleep.newInstead">หรือเริ่ม session ใหม่</button>
+          </section>
+        </div>
+        <p class="pan-hint" id="panHint" aria-hidden="true" data-i18n="stage.pan">↔ เลื่อนซ้าย–ขวาเพื่อดูทั้งออฟฟิศ</p>
+        <p id="officeDesc" class="sr-only"></p>
+        <p id="catFocus" class="sr-only" aria-live="polite"></p>
+        <div class="stage-foot">
+          <ul class="legend" aria-label="คำอธิบายสถานะ" data-i18n-attr="aria-label:legend.aria">
+            <li><span class="dot" data-s="working"></span><span data-i18n="legend.working">ทำงาน</span></li>
+            <li><span class="dot" data-s="thinking"></span><span data-i18n="legend.thinking">คิด</span></li>
+            <li><span class="dot" data-s="waiting"></span><span data-i18n="legend.waiting">รอคำตอบ</span></li>
+            <li><span class="dot" data-s="idle"></span><span data-i18n="legend.idle">พัก</span></li>
+            <li><span class="dot" data-s="error"></span><span data-i18n="legend.error">ผิดพลาด</span></li>
+            <li><span class="dot" data-s="limited"></span><span data-i18n="legend.limited">ติด limit</span></li>
+            <li><span class="dot" data-s="done"></span><span data-i18n="legend.done">เสร็จ</span></li>
+          </ul>
+          <p class="hint"><span data-i18n="stage.hint.pre">คลิกแมว (หรือ Tab แล้ว ←/→ + Enter) เพื่อ </span><strong data-i18n="stage.hint.strong">คุยกับทีม</strong></p>
+        </div>
+        <div class="dock">
+          <section class="block limits" aria-labelledby="limitsTitle">
+            <h2 id="limitsTitle" class="block-title" data-i18n="limits.title">Usage limit</h2>
+            <div class="gauges" id="gauges"></div>
+          </section>
+          <section class="block bus" aria-labelledby="busTitle">
+            <h2 id="busTitle" class="block-title" data-i18n="bus.title">Office Bus · งบงาน</h2>
+            <div class="bus-row">
+              <div class="bus-workers">
+                <span class="bus-label" data-i18n="bus.workers">ผู้ช่วยที่รันอยู่</span>
+                <span class="slots" id="busSlots" role="img"></span>
+                <span class="bus-num" id="busWorkers">—</span>
+              </div>
+              <div class="bus-workers">
+                <span class="bus-label" data-i18n="bus.chats">แชท Console</span>
+                <span class="bus-num" id="busChats">—</span>
+              </div>
+            </div>
+            <ul class="bus-tasks" id="busTasks" aria-label="งบต่องาน" data-i18n-attr="aria-label:bus.tasksAria"></ul>
+            <p class="bus-meta" id="busMeta"></p>
+          </section>
+          <section class="block cta-block" aria-label="ส่งต่องาน" data-i18n-attr="aria-label:cta.aria">
+            <button type="button" class="cta" id="handoffBtn" data-urgency="none">
+              <span class="cta-icon" aria-hidden="true"></span>
+              <span class="cta-text">
+                <span class="cta-label" id="handoffLabel">ส่งต่อให้ Codex ทำต่อ</span>
+                <span class="cta-sub" id="handoffSub">Codex จะรับบทบาทเดิม พร้อม handoff.md ล่าสุด</span>
+                <span class="cta-caution" id="handoffCaution" hidden></span>
+              </span>
+            </button>
+            <p class="token-hint" id="tokenHint" hidden><span data-i18n="token.pre">ยังไม่มี token — เปิดผ่านลิงก์ที่ server พิมพ์ (มี </span><code>?token=</code><span data-i18n="token.post">) เพื่อสั่งงาน/ส่งต่อได้</span></p>
+          </section>
+        </div>
+      </section>
+      <aside class="panel" id="panel" tabindex="-1" aria-label="แผงข้อมูลทีม" data-i18n-attr="aria-label:panel.aria">
+        <div class="tabs" role="tablist" aria-label="ส่วนของแผง" data-i18n-attr="aria-label:tabs.aria">
+          <button type="button" role="tab" id="tab-team" aria-controls="panel-team" aria-selected="true"><span data-i18n="tab.team">ทีม</span> <span class="count" id="countTeam">0</span></button>
+          <button type="button" role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1"><span data-i18n="tab.chat">แชทออฟฟิศ</span> <span class="count" id="countChat">0</span></button>
+          <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1"><span data-i18n="tab.timeline">Timeline</span></button>
+          <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1"><span data-i18n="tab.handoff">Handoff</span></button>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="panel-team" aria-labelledby="tab-team" tabindex="0">
+          <div class="team-scope" id="teamScope" hidden>
+            <span class="team-scope-text" id="teamScopeText"></span>
+            <label class="sb-all"><input type="checkbox" id="teamShowAll"> <span data-i18n="team.showAll">ทุก session</span></label>
+          </div>
+          <ul class="agent-list" id="agentList"></ul>
+          <p class="empty" id="teamEmpty" hidden data-i18n="team.empty">ยังไม่มี agent ในออฟฟิศ — เริ่ม session ของ Claude หรือ Codex แล้วแมวจะเดินเข้ามาเอง</p>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" tabindex="0" hidden>
+          <div class="chat-head">
+            <p class="muted" data-i18n="chat.lead">agent ขอความช่วยเหลือกันเองผ่าน Office Bus</p>
+            <p class="field-help chat-adv-hint" data-i18n="chat.advHint"></p>
+          </div>
+          <ol class="chat" id="chatList"></ol>
+          <p class="empty" id="chatEmpty" hidden data-i18n="chat.empty">ยังไม่มีคำขอ — ลองคลิกแมวแล้วสั่งงาน</p>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" tabindex="0" hidden>
+          <ol class="timeline" id="timeline"></ol>
+          <p class="empty" id="timelineEmpty" hidden data-i18n="timeline.empty">ยังไม่มีเหตุการณ์</p>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="panel-handoff" aria-labelledby="tab-handoff" tabindex="0" hidden>
+          <p class="muted" id="handoffMeta">—</p>
+          <article class="md" id="handoffDoc" aria-label="ตัวอย่าง handoff.md" data-i18n-attr="aria-label:handoff.docAria"></article>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Handoff confirm -->
+  <dialog class="dialog" id="handoffDialog" aria-labelledby="hdTitle">
+    <form method="dialog" class="dialog-body" id="handoffForm">
+      <h2 id="hdTitle" data-i18n="hd.title">ส่งต่องานให้ Codex</h2>
+      <div class="hd-summary" id="hdSummary"></div>
+      <label class="field">
+        <span class="field-label" data-i18n="hd.role">บทบาทที่จะส่งต่อ</span>
+        <select id="hdRole" name="role"></select>
+        <span class="field-help" data-i18n="hd.roleHelp">Codex จะรับบทบาทเดิม (persona เดิม) แล้วอ่าน handoff.md + notes.md ก่อนทำต่อ</span>
+      </label>
+      <details class="hd-preview">
+        <summary data-i18n="hd.preview">ดูตัวอย่าง handoff.md</summary>
+        <div class="md md-small" id="hdPreview"></div>
+      </details>
+      <p class="form-error" id="hdError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" value="cancel" id="hdCancel" data-i18n="common.cancel">ยกเลิก</button>
+        <button type="submit" class="btn btn-primary" id="hdConfirm" data-i18n="hd.confirm">ยืนยัน ส่งต่อให้ Codex</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Assign work (Office Bus) -->
+  <dialog class="dialog" id="requestDialog" aria-labelledby="rqTitle">
+    <form method="dialog" class="dialog-body" id="requestForm" novalidate>
+      <div class="rq-head">
+        <canvas id="rqAvatar" width="40" height="40" aria-hidden="true"></canvas>
+        <h2 id="rqTitle" data-i18n="rq.title">สั่งงาน</h2>
+      </div>
+      <label class="field">
+        <span class="field-label" data-i18n="rq.to">ส่งถึง</span>
+        <select id="rqRole" name="toRole">
+        </select>
+      </label>
+      <fieldset class="field">
+        <legend class="field-label" data-i18n="rq.engine">ใช้ engine</legend>
+        <div class="seg" id="rqEngine">
+          <label><input type="radio" name="engine" value="" checked> <span data-i18n="rq.auto">อัตโนมัติ</span></label>
+          <label><input type="radio" name="engine" value="claude"> <span>Claude</span></label>
+          <label><input type="radio" name="engine" value="codex"> <span>Codex</span></label>
+        </div>
+        <span class="field-help" id="rqEngineHelp" data-i18n="rq.engineHelp">อัตโนมัติ = เลือกตาม capability และ limit</span>
+      </fieldset>
+      <label class="field">
+        <span class="field-label"><span data-i18n="rq.need">ความสามารถที่ต้องการ</span> <span class="muted" data-i18n="rq.optional">(ไม่บังคับ)</span></span>
+        <input id="rqNeed" name="need" list="needList" autocomplete="off" placeholder="เช่น image-generation" data-i18n-attr="placeholder:rq.needPh">
+        <datalist id="needList">
+          <option value="image-generation"></option>
+          <option value="code-review"></option>
+          <option value="test-writing"></option>
+          <option value="ui-design"></option>
+        </datalist>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="rq.task">งานที่ต้องการ</span>
+        <textarea id="rqTask" name="task" rows="4" maxlength="2000" required aria-describedby="rqTaskHelp rqTaskErr"></textarea>
+        <span class="field-help" id="rqTaskHelp"><span data-i18n="rq.help.pre">ใส่บริบทให้พอ · </span><strong data-i18n="rq.help.strong">ห้ามใส่ข้อมูลส่วนบุคคล</strong><span data-i18n="rq.help.post"> (ชื่อ เบอร์ อีเมล เลขบัตร) — ระบบ redact ให้อีกชั้น · </span><span id="rqCount">0</span>/2000</span>
+        <span class="form-error" id="rqTaskErr" hidden></span>
+      </label>
+      <p class="form-error" id="rqError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="rqCancel" data-i18n="common.cancel">ยกเลิก</button>
+        <button type="submit" class="btn btn-primary" id="rqSubmit" data-i18n="rq.submit">ส่งงาน</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Office Console -->
+  <aside class="drawer" id="drawer" data-kind="teammate" role="dialog" aria-modal="false" aria-labelledby="drTitle" hidden>
+    <header class="dr-head">
+      <canvas id="drAvatar" width="48" height="48" aria-hidden="true"></canvas>
+      <div class="dr-titles">
+        <h2 id="drTitle"></h2>
+        <div class="dr-meta">
+          <span class="engine-chip" id="drEngine"></span>
+          <span class="dr-status" id="drStatus"><span class="dot" aria-hidden="true"></span><span id="drStatusText"></span></span>
+          <span class="dr-via tag" id="drVia"></span>
+          <span class="dr-tasktype tag" id="drTaskType" hidden><span class="dr-tasktype-icon" aria-hidden="true"></span><span id="drTaskTypeText"></span></span>
+        </div>
+        <span class="dr-seatnote" id="drSeatNote" hidden></span>
+        <span class="dr-since" id="drSince"></span>
+      </div>
+      <button type="button" class="icon-btn" id="drClose" aria-label="ปิด (Esc)" title="ปิด (Esc)" data-i18n-attr="aria-label:dr.close;title:dr.close"><span class="close-icon" aria-hidden="true"></span></button>
+    </header>
+    <section class="dr-session" id="drSession" aria-labelledby="drSesTitle" hidden>
+      <p class="dr-sec-title" data-i18n="ses.card">Session ของอั่งเปาตัวนี้</p>
+      <div class="dr-ses-card">
+        <h3 class="dr-ses-title" id="drSesTitle"></h3>
+        <p class="dr-ses-meta" id="drSesMeta"></p>
+        <p class="dr-sec-title" id="drSesTeamTitle"></p>
+        <ul class="dr-ses-team" id="drSesTeam"></ul>
+        <div class="dr-ses-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="drSesTalk"><span class="btn-icon" aria-hidden="true"></span><span data-i18n="ses.talkThis">คุยกับอั่งเปา</span></button>
+          <button type="button" class="btn btn-sm" id="drSesRename"><span data-i18n="ses.rename">เปลี่ยนชื่อ</span></button>
+          <button type="button" class="btn btn-sm btn-danger" id="drSesEnd"><span class="btn-icon" aria-hidden="true"></span><span data-i18n="ses.endThis">จบ session นี้</span></button>
+        </div>
+      </div>
+    </section>
+    <section class="dr-resident" id="drResident" hidden>
+      <p class="dr-sec-title" data-i18n="dr.residentTitle">ว่างอยู่</p>
+      <p id="drResidentBody"></p>
+      <button type="button" class="link-btn" id="drOpenAdv" data-i18n="dr.openAdv">คุยหรือสั่งงานโดยตรง (ขั้นสูง)…</button>
+    </section>
+    <div class="dr-actions">
+      <button type="button" class="btn btn-sm" id="drFollow" aria-pressed="false" aria-describedby="drFollowHelp"><span class="btn-icon" aria-hidden="true"></span><span id="drFollowLabel" data-i18n="dr.follow">ติดตาม</span></button>
+      <button type="button" class="btn btn-sm btn-danger" id="drStop" aria-describedby="drStopWhy"><span class="btn-icon" aria-hidden="true"></span><span id="drStopLabel" data-i18n="dr.stop">หยุด</span></button>
+      <button type="button" class="btn btn-sm btn-primary" id="drContinue" aria-describedby="drContinueWhy"><span class="btn-icon" aria-hidden="true"></span><span data-i18n="dr.continue">คุยต่อ (ขั้นสูง)</span></button>
+    </div>
+    <p class="field-help dr-why" id="drStopWhy" hidden></p>
+    <p class="field-help dr-why" id="drContinueWhy"></p>
+    <span class="sr-only" id="drFollowHelp" data-i18n="dr.followHelp"></span>
+    <div class="dr-body" tabindex="0">
+      <section class="dr-sec dr-sec-task">
+        <h3 class="dr-sec-title" data-i18n="dr.task">งานที่อั่งเปาสั่ง</h3>
+        <p class="dr-by" id="drBy"></p>
+        <p class="dr-task" id="drTask"></p>
+      </section>
+      <section class="dr-sec">
+        <h3 class="dr-sec-title" data-i18n="dr.feed">กิจกรรมสด</h3>
+        <ol class="dr-feed" id="drFeed" aria-live="polite"></ol>
+        <p class="dr-inject" id="drInject"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="dr.noInject"></span></p>
+      </section>
+      <section class="dr-sec dr-sec-files">
+        <h3 class="dr-sec-title" id="drFilesTitle"></h3>
+        <ul class="dr-files" id="drFiles"></ul>
+      </section>
+      <section class="dr-sec" id="drMediaSec" hidden>
+        <h3 class="dr-sec-title" id="drMediaTitle"></h3>
+        <ul class="dr-media" id="drMedia"></ul>
+      </section>
+      <section class="dr-sec dr-sec-report">
+        <h3 class="dr-sec-title" data-i18n="dr.report">รายงานสุดท้าย</h3>
+        <p class="dr-report" id="drReport"></p>
+      </section>
+      <p class="field-help" id="drNote" hidden></p>
+    </div>
+  </aside>
+
+  <dialog class="dialog" id="endDialog" aria-labelledby="endTitle" aria-describedby="endBody">
+    <form method="dialog" class="dialog-body" id="endForm">
+      <h2 id="endTitle"></h2>
+      <p class="muted" id="endMeta"></p>
+      <h3 class="dr-sec-title" data-i18n="end.team">ทีมใน session นี้</h3>
+      <ul class="dr-ses-team end-team" id="endTeam"></ul>
+      <p id="endBody"></p>
+      <fieldset class="end-opts" id="endOpts">
+        <label class="end-opt"><input type="radio" name="endPolicy" value="wait" checked> <span><strong data-i18n="end.wait">รอให้เสร็จ</strong><small data-i18n="end.waitHelp"></small></span></label>
+        <label class="end-opt"><input type="radio" name="endPolicy" value="stop"> <span><strong data-i18n="end.stop">หยุดทั้งหมด</strong><small data-i18n="end.stopHelp"></small></span></label>
+        <label class="end-opt"><input type="radio" name="endPolicy" value="detach"> <span><strong data-i18n="end.detach">จบแต่ปล่อยให้ทำต่อ</strong><small data-i18n="end.detachHelp"></small></span></label>
+      </fieldset>
+      <p class="form-error" id="endError" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="endCancel" data-i18n="common.cancel">ยกเลิก</button>
+        <button type="submit" class="btn btn-danger" id="endConfirm" data-i18n="end.confirm">ยืนยัน</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="histDialog" aria-labelledby="histTitle">
+    <div class="dialog-body">
+      <h2 id="histTitle"></h2>
+      <p class="muted" id="histMeta"></p>
+      <h3 class="dr-sec-title" data-i18n="hist.team">เพื่อนร่วมทีมที่ถูกเรียก</h3>
+      <ul class="hist-team" id="histTeam"></ul>
+      <p class="field-help" data-i18n="hist.readonly"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" id="histClose" data-i18n="hist.close">ปิด</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings → Folders (round 11 allowed folders + round 14 VS Code workspace folders, one page) -->
+  <dialog class="dialog fo-dialog" id="foldersDialog" aria-labelledby="foTitle" aria-describedby="foLead">
+    <div class="dialog-body">
+      <header class="fo-head">
+        <h2 id="foTitle" data-i18n="fo.title">โฟลเดอร์</h2>
+        <button type="button" class="icon-btn" id="foClose" aria-label="ปิด (Esc)" title="ปิด (Esc)" data-i18n-attr="aria-label:dr.close;title:dr.close"><span class="close-icon" aria-hidden="true"></span></button>
+      </header>
+      <p class="muted fo-lead" id="foLead" data-i18n="fo.lead"></p>
+      <p class="risk-line" id="foRisk"><span class="risk-ico" aria-hidden="true"></span><span data-i18n="risk.line"></span></p>
+      <section class="fo-sec" aria-labelledby="foListTitle">
+        <h3 class="dr-sec-title" id="foListTitle"><span data-i18n="fo.list">โฟลเดอร์ที่ทีมใช้ได้</span> <span class="count" id="foCount">0</span></h3>
+        <p class="fo-legend muted" id="foLegend"></p>
+        <p class="fo-loading muted" id="foLoading" role="status" hidden data-i18n="fo.loading">กำลังโหลด…</p>
+        <p class="form-error" id="foLoadErr" role="alert" hidden></p>
+        <ul class="fo-list" id="foList"></ul>
+        <p class="fo-empty" id="foEmpty" hidden data-i18n="fo.empty"></p>
+      </section>
+      <form class="fo-add" id="foAdd" novalidate aria-labelledby="foAddTitle">
+        <h3 class="dr-sec-title fo-add-title" id="foAddTitle" data-i18n="fo.addLabel">เพิ่มโฟลเดอร์</h3>
+        <label class="field fo-add-path">
+          <span class="field-label" data-i18n="fo.pathLabel">Path</span>
+          <input id="foPath" name="path" autocomplete="off" spellcheck="false" class="mono" placeholder="~/Projects/report-site" aria-describedby="foPathHelp foError" data-i18n-attr="placeholder:fo.addPh">
+          <span class="field-help" id="foPathHelp" data-i18n="fo.addHelp"></span>
+        </label>
+        <label class="field fo-add-name">
+          <span class="field-label"><span data-i18n="fo.nameLabel">ชื่อที่แสดง</span> <span class="muted fo-opt" data-i18n="fo.optional">(ไม่บังคับ)</span></span>
+          <input id="foName" name="name" autocomplete="off" spellcheck="false" maxlength="60" aria-describedby="foNameHelp" data-i18n-attr="placeholder:fo.namePh">
+          <span class="field-help" id="foNameHelp" data-i18n="fo.nameHelp"></span>
+        </label>
+        <fieldset class="field fo-add-mode">
+          <legend class="field-label" data-i18n="fo.modeLabel">ทีมเข้าถึงได้</legend>
+          <div class="seg seg-sm">
+            <label><input type="radio" name="foNewMode" value="read" checked> <span data-i18n="fo.mode.read">อ่านอย่างเดียว</span></label>
+            <label><input type="radio" name="foNewMode" value="write"> <span data-i18n="fo.mode.write">อ่าน + เขียน</span></label>
+          </div>
+        </fieldset>
+        <label class="pp-check fo-add-vs" for="foVscode"><input type="checkbox" id="foVscode" checked aria-describedby="foVscodeHelp"><span><span data-i18n="fo.vscode">แสดงใน VS Code</span><span class="field-help" id="foVscodeHelp"></span></span></label>
+        <button type="submit" class="btn btn-primary fo-add-btn" id="foAddBtn"><span data-i18n="fo.add">เพิ่ม</span></button>
+      </form>
+      <p class="form-error" id="foError" role="alert" hidden></p>
+      <span class="sr-only" id="foStatus" role="status" aria-live="polite"></span>
+      <p class="fo-note fo-pdpa" id="foPdpa"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="fo.pdpa"></span></p>
+      <p class="fo-note" id="foCodexNote"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" id="foDone" data-i18n="fo.done">เสร็จ</button>
+      </div>
+    </div>
+  </dialog>
+
+  <section class="console" id="console" role="dialog" aria-modal="false" aria-labelledby="csTitle" hidden>
+    <header class="cs-head">
+      <canvas id="csAvatar" width="32" height="32" aria-hidden="true"></canvas>
+      <div class="cs-titles">
+        <h2 id="csTitle" data-i18n="cs.title">คุยกับทีม</h2>
+        <span class="cs-job" id="csJob"></span>
+      </div>
+      <span class="cs-running" id="csRunning"></span>
+      <button type="button" class="icon-btn" id="csClose" aria-label="ปิดหน้าคุย (Esc)" title="ปิด (Esc)" data-i18n-attr="aria-label:cs.close;title:cs.closeShort"><span class="close-icon" aria-hidden="true"></span></button>
+    </header>
+    <div class="cs-scroll">
+      <details class="cs-setup" id="csSetup" open>
+      <summary class="cs-setup-sum"><span class="cs-setup-label" data-i18n="cs.setup">ตั้งค่า</span> <span class="cs-setup-text" id="csSetupText"></span></summary>
+      <div class="cs-setup-body">
+      <details class="cs-adv" id="csAdv">
+        <summary class="cs-adv-sum" data-i18n="cs.adv">ขั้นสูง: คุยกับแมวตัวอื่นโดยตรง</summary>
+        <p class="field-help" data-i18n="cs.advNote"></p>
+        <fieldset class="cs-field">
+          <legend class="field-label" data-i18n="cs.pickCat">เลือกแมว</legend>
+          <div class="cs-cats" id="csCats"></div>
+        </fieldset>
+      </details>
+      <div class="cs-grid">
+        <fieldset class="cs-field">
+          <legend class="field-label" data-i18n="cs.engine">Engine</legend>
+          <div class="seg">
+            <label><input type="radio" name="csEngine" value="claude" id="csEng-claude"> <span>Claude</span></label>
+            <label><input type="radio" name="csEngine" value="codex" id="csEng-codex"> <span>Codex</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="cs-field">
+          <legend class="field-label" data-i18n="cs.mode">โหมด</legend>
+          <div class="seg">
+            <label><input type="radio" name="csMode" value="work"> <span data-i18n="cs.mode.work">ทำงาน</span></label>
+            <label><input type="radio" name="csMode" value="plan"> <span data-i18n="cs.mode.plan">วางแผน</span></label>
+          </div>
+        </fieldset>
+      </div>
+      <p class="field-help cs-warn" id="csEngineHelp" hidden></p>
+      <label class="field cs-field">
+        <span class="field-label" data-i18n="cs.folder">โฟลเดอร์โปรเจกต์</span>
+        <select id="csFolder"></select>
+        <span class="field-help mono" id="csFolderHelp"></span>
+      </label>
+      <div class="cs-perm" id="csPerm" aria-live="polite"></div>
+      </div>
+      </details>
+      <div class="cs-bar">
+        <span class="cs-state" id="csState" aria-live="polite"></span>
+        <button type="button" class="btn btn-sm" id="csNew" data-i18n="cs.new">แชทใหม่</button>
+        <details class="cs-history" id="csHistoryBox">
+          <summary class="btn btn-sm"><span data-i18n="cs.history">ประวัติ</span> <span class="count" id="csHistoryCount">0</span></summary>
+          <ul class="cs-hist" id="csHistory"></ul>
+        </details>
+      </div>
+      <div class="cs-log" id="csLog" role="log" aria-live="polite" aria-label="บทสนทนา" data-i18n-attr="aria-label:cs.logAria" tabindex="0"></div>
+    </div>
+    <footer class="cs-foot">
+      <p class="form-error" id="csError" role="alert" hidden></p>
+      <div class="cs-attach" id="csAttach" hidden>
+        <div class="cs-attach-head">
+          <span class="cs-attach-count" id="csAttachCount"></span>
+        </div>
+        <ul class="cs-attach-list" id="csAttachList" aria-label="รูปที่จะส่ง" data-i18n-attr="aria-label:cs.attachTrayAria"></ul>
+      </div>
+      <div class="cs-input-wrap">
+        <ul class="sk-list" id="csSkillList" role="listbox" aria-label="Skill ที่ใช้ได้" data-i18n-attr="aria-label:sk.listAria" hidden></ul>
+        <label class="sr-only" for="csInput" data-i18n="cs.inputLabel">ข้อความถึงแมว</label>
+        <textarea id="csInput" rows="2" maxlength="20000" placeholder="พิมพ์คำสั่ง… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด)" aria-describedby="csPii csAttachPdpa csSkillNote" data-i18n-attr="placeholder:cs.inputPh"></textarea>
+      </div>
+      <p class="field-help cs-skill-note" id="csSkillNote" hidden></p>
+      <span class="sr-only" id="csSkillStatus" aria-live="polite"></span>
+      <span class="sr-only" id="csAttachStatus" aria-live="polite"></span>
+      <div class="cs-actions">
+        <button type="button" class="icon-btn cs-clip" id="csAttachBtn" aria-label="แนบไฟล์" title="แนบไฟล์ได้ทุกชนิด — หรือลากมาวาง / วางด้วย Ctrl+V" aria-describedby="csAttachPdpa" data-i18n-attr="aria-label:cs.attach;title:cs.attachTitle"><span class="clip-icon" aria-hidden="true"></span><span class="cs-clip-count" id="csClipCount" hidden></span></button>
+        <input type="file" id="csFile" multiple hidden tabindex="-1">
+        <span class="cs-hints">
+          <span class="field-help" id="csPii" data-i18n="cs.pii">ห้ามใส่ข้อมูลส่วนบุคคล — ระบบ redact อีกชั้น</span>
+          <span class="field-help cs-attach-pdpa" id="csAttachPdpa"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="cs.attachPdpa">รูปอาจมีข้อมูลส่วนบุคคล — เก็บในเครื่องนี้เท่านั้น</span></span>
+        </span>
+        <button type="button" class="btn btn-sm" id="csHandoff" hidden data-i18n="cs.handoff">ส่งต่อให้ Codex</button>
+        <button type="button" class="btn btn-sm btn-danger" id="csStop" hidden data-i18n="cs.stop">หยุด</button>
+        <button type="button" class="btn btn-primary" id="csSend" data-i18n="cs.send">ส่ง</button>
+      </div>
+    </footer>
+    <div class="cs-drop" id="csDrop" hidden aria-hidden="true"><span class="cs-drop-box"><span class="drop-icon"></span><span data-i18n="cs.dropHere">วางรูปที่นี่เพื่อแนบ</span></span></div>
+  </section>
+
+  <!-- Image viewer (Office Console media) -->
+  <dialog class="lightbox" id="lightbox" aria-labelledby="lbTitle" aria-describedby="lbHint">
+    <div class="lb-body">
+      <header class="lb-head">
+        <div class="lb-titles">
+          <h2 class="lb-title" id="lbTitle"></h2>
+          <span class="lb-meta mono" id="lbMeta"></span>
+        </div>
+        <div class="lb-tools">
+          <button type="button" class="icon-btn" id="lbZoomOut" aria-label="ย่อ (−)" title="ย่อ (−)" data-i18n-attr="aria-label:lb.zoomOut;title:lb.zoomOut"></button>
+          <output class="lb-zoom mono" id="lbZoom" aria-live="polite"></output>
+          <button type="button" class="icon-btn" id="lbZoomIn" aria-label="ขยาย (+)" title="ขยาย (+)" data-i18n-attr="aria-label:lb.zoomIn;title:lb.zoomIn"></button>
+          <button type="button" class="icon-btn" id="lbFit" aria-label="พอดีจอ (0)" title="พอดีจอ (0)" data-i18n-attr="aria-label:lb.fit;title:lb.fit"></button>
+          <button type="button" class="btn btn-sm" id="lbCopy"><span data-i18n="lb.copyPath">คัดลอก path</span></button>
+          <a class="btn btn-sm" id="lbOpen" href="#" target="_blank" rel="noopener noreferrer"><span data-i18n="lb.openTab">เปิดในแท็บใหม่</span></a>
+        </div>
+        <button type="button" class="icon-btn lb-close" id="lbClose" aria-label="ปิด (Esc)" title="ปิด (Esc)" data-i18n-attr="aria-label:lb.close;title:lb.close"></button>
+      </header>
+      <div class="lb-stage" id="lbStage" data-fit="true"><img id="lbImg" alt=""></div>
+      <footer class="lb-foot">
+        <code class="lb-path" id="lbPath"></code>
+        <span class="lb-status" id="lbStatus" role="status"></span>
+        <span class="lb-hint" id="lbHint"><span data-i18n="lb.local">ไฟล์อยู่ในเครื่องนี้เท่านั้น</span> · <span data-i18n="lb.hint">คลิกรูปเพื่อสลับพอดีจอ / ขนาดจริง · ปุ่ม + − 0 · Esc ปิด</span></span>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="i18n.js"></script>
+  <script src="util.js"></script>
+  <script src="sound.js"></script>
+  <script src="sprites.js"></script>
+  <script src="world.js"></script>
+  <script src="seats.js"></script>
+  <script src="office.js"></script>
+  <script src="data.js"></script>
+  <script src="mock.js"></script>
+  <script src="panel.js"></script>
+  <script src="media.js"></script>
+  <script src="folders.js"></script>
+  <script src="proposals.js"></script>
+  <script src="skills.js"></script>
+  <script src="console.js"></script>
+  <script src="sessions.js"></script>
+  <script src="drawer.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

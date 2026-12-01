@@ -1,0 +1,1365 @@
+/* Agent Office — mock data source. Mirrors the contract's /api/state + SSE shapes so the UI can be
+ * developed/demoed without the server. All data here is synthetic (no personal data). Text comes from
+ * i18n.js (mk.*) in the current language; app.js restarts the mock on a language switch.
+ *
+ * Round 8 story (contract E): the office starts EMPTY → a new session (อั่งเปา walks in, runs session-start)
+ * → อั่งเปา delegates → พายุ (Claude subagent, + a fan-out clone), ใต้ฝุ่น (Codex via the bridge) and ขนม
+ * (a user-made persona: generated cat, hot desk → living room) walk in, work, carry their report to อั่งเปา,
+ * nap on the sofa, then walk out. The demo auto-starts a session after a few seconds unless you start one.
+ *
+ * Test hooks (mock only):
+ *   ?scene=empty        stay empty (no auto start)
+ *   ?scene=sleeping     two paused sessions (อั่งเปา asleep) + one ended session in History
+ *   ?scene=delegation   an active session that delegates right away (teammates walking in)
+ *   ?scene=working      the team already at work (drawer / follow screenshots)
+ *   ?scene=two          two open sessions (Claude with its team at work + a quiet Codex one)
+ *   ?scene=new-persona round 12: ขนม is not in the roster yet — ask อั่งเปา "สร้าง persona ใหม่ชื่อ ขนม เป็น Data Analyst"
+ *   ?scene=add-folder  round 14: quiet office — ask อั่งเปา "เพิ่ม ~/Projects/report-site เข้า workspace" → folder proposal card
+ *                      (a path with "nope"/"missing" → not found; "~/.ssh" etc. → blocked; "site|repo|app" → a Git repo on main)
+ *                       (persona card → Create → the cat walks in); "settings"/"hook" or "bridge" → a protected-file card
+ *   ?scene=roam         round 10: cats sit in the room of their TASK TYPE — โบนัส ×2 at the Library desks, พายุ ×2
+ *                       researching on its visitor seats (พายุ #1 re-seats from its dev desk with a laptop at ~12 s),
+ *                       ใต้ฝุ่น reviewing in QA, ติ่มซำ designing, and ขนม (asked last) overflowing to the living room.
+ *   ?mockNap=<ms>       nap time before finished teammates walk out (default 25000)
+ *   ?uiLang=th|en       simulate the server's ui.lang (default th)
+ *   ?mockFont=1         simulate ui.font → /fonts/custom.ttf (served only by a local test harness)
+ *   ?mockLimits=claude:hit,codex:warn   freeze limits at these levels
+ * Media (R7): uploads stay in this tab (blob: URLs); a chat that mentions an image / รูป / banner, or any chat
+ * with Timsum, "produces" a canvas-drawn PNG (web/media.js synth) — no external assets. */
+(function () {
+  'use strict';
+  const O = (window.Office = window.Office || {});
+
+  O.createMockSource = function () {
+    const q = new URLSearchParams(window.location.search);
+    const SCENE = q.get('scene') || '';
+    const UI_LANG = q.get('uiLang') === 'en' ? 'en' : 'th';
+    const NAP = Math.max(3000, Number(q.get('mockNap')) || 25000);
+    const MOCK_FONT = q.get('mockFont') === '1' ? { family: 'OfficeCustom', name: 'Mock Custom', url: '/fonts/custom.ttf', format: 'truetype' } : null;
+    const frozen = (() => {
+      const raw = q.get('mockLimits');
+      if (!raw) return null;
+      const out = {};
+      for (const part of raw.split(',')) {
+        const [eng, lv] = part.split(':');
+        if ((eng === 'claude' || eng === 'codex') && ['ok', 'warn', 'hit'].includes(lv)) out[eng] = lv;
+      }
+      return out;
+    })();
+    let h = null;
+    let timers = [];
+    let stateTimer = 0;
+    let seq = 0;
+    let stopped = false;
+    const st = {
+      workspace: O.t('mk.workspace'),
+      agents: new Map(),
+      sessions: new Map(),
+      limits: {},
+      timeline: [],
+      requests: new Map(),
+      notes: O.t('mk.notes'),
+      goal: O.t('mk.goal'),
+      files: new Set(),
+      done: [],
+      handoffAt: new Date().toISOString(),
+      budget: [],
+      chats: new Map(),
+    };
+    const PERM = (ro, extra) => {
+      const tools = (ro ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Edit,Write') + (extra || '');
+      return { access: ro ? 'readonly' : 'write', claudeTools: tools, claudePermissionMode: 'dontAsk', codexSandbox: ro ? 'read-only' : 'workspace-write' };
+    };
+    // roster (contract D): the 5 built-ins + one user-made persona file (persona/data-analyst.md → ขนม)
+    const ROLES = [
+      ['angpao', 'อั่งเปา', 'Angpao', 'Orchestrator', 'write', 'head'],
+      ['phayu', 'พายุ', 'Phayu', 'Dev Lead', 'write', 'dev'],
+      ['taifoon', 'ใต้ฝุ่น', 'Taifoon', 'QA Lead', 'readonly', 'qa'],
+      ['timsum', 'ติ่มซำ', 'Timsum', 'UX/UI Designer', 'write', 'design'],
+      ['bonus', 'โบนัส', 'Bonus', 'Research Specialist', 'write', 'research'],
+      ['kanom', 'ขนม', 'Khanom', O.t('mk.job.kanom'), 'readonly', 'hotdesk'],
+    ].map(([id, name, en, job, access, room]) => {
+      const extra = id === 'bonus' ? ',WebSearch,WebFetch' : id === 'angpao' ? ',Agent,Bash(aw ask:*)' : '';
+      const plan = Object.assign(PERM(true, id === 'bonus' ? extra : ''), { claudePermissionMode: 'plan' });
+      const builtin = id !== 'kanom';
+      return {
+        id, name, name_en: en, en, job, access, room, builtin, match: [id, name, en],
+        sprite: builtin ? { kind: 'builtin', id } : { kind: 'generated', id: 'pool-orange', palette: { fur: '#e08fb4', accent: '#3a7bd5' } },
+        accessory: builtin ? 'none' : 'glasses', source: builtin ? `persona/${id}.md` : 'persona/data-analyst.md',
+        permissions: { work: PERM(access === 'readonly', extra), plan },
+      };
+    });
+
+    // round 12: in the new-persona scene ขนม does not exist until the owner approves the draft
+    if (SCENE === 'new-persona') ROLES.splice(ROLES.findIndex((r) => r.id === 'kanom'), 1);
+    const iso = (ms) => new Date(Date.now() + (ms || 0)).toISOString();
+    const id = () => 'evt_' + (++seq).toString(36) + Math.random().toString(36).slice(2, 6);
+    const rid = (p) => p + Math.random().toString(36).slice(2, 10);
+    const RUNNING = (a) => ['working', 'thinking', 'waiting', 'limited'].includes(a.status);
+
+    function newAgent(agentId, role, engine, opts) {
+      const a = Object.assign({
+        agentId, role, engine, status: 'thinking', activity: '', task: '', since: iso(), startedAt: iso(), lastActivityAt: iso(), index: 1,
+        sessionId: null, parentAgentId: null, via: null, feed: [], files: [], media: [], report: '', doneAt: null,
+      }, opts || {});
+      st.agents.set(agentId, a);
+      return a;
+    }
+    const feed = (a, f) => {
+      a.feed.push(Object.assign({ ts: iso() }, f));
+      if (a.feed.length > 60) a.feed.shift();
+    };
+
+    function seed() {
+      st.agents.clear();
+      st.sessions.clear();
+      st.requests.clear();
+      st.chats.clear();
+      st.timeline.length = 0;
+      st.limits = {
+        claude: { level: 'ok', usedPercent: 41, resetAt: iso(2 * 3600e3), source: 'stream', windows: { fiveHour: { usedPercent: 41, resetAt: iso(2 * 3600e3) }, sevenDay: { usedPercent: 29, resetAt: iso(4 * 86400e3) } } },
+        codex: { level: 'ok', usedPercent: null, resetAt: null, source: 'unknown' },
+      };
+      if (frozen) {
+        const PCT = { ok: 30, warn: 86, hit: 100 };
+        for (const eng of ['claude', 'codex']) {
+          const lv = frozen[eng] || 'ok';
+          st.limits[eng] = { level: lv, usedPercent: PCT[lv], resetAt: lv === 'ok' ? null : iso((eng === 'claude' ? 2 : 4.5) * 3600e3), source: 'manual' };
+        }
+      }
+      st.budget = [{ taskId: 'PROJ-12-review', used: 1, max: 4, remaining: 3, premiumUsed: 0, premiumMax: 1, premiumRemaining: 1 }];
+      if (SCENE === 'sleeping') {
+        const y = new Date();
+        y.setDate(y.getDate() - 1);
+        y.setHours(16, 20, 0, 0);
+        const t = new Date();
+        t.setHours(9, 5, 0, 0);
+        const ended = new Date(y.getTime() - 26 * 3600e3);
+        const s1 = addSession('claude', O.t('mk.ses.title1'), { state: 'paused', status: 'idle', createdAt: y.toISOString(), updatedAt: y.toISOString() });
+        addSession('codex', O.t('mk.ses.title2'), { state: 'paused', status: 'idle', createdAt: t.toISOString(), updatedAt: new Date(Math.min(Date.now() - 60e3, t.getTime())).toISOString() });
+        const s3 = addSession('claude', O.t('mk.ses.title3'), { state: 'ended', status: 'done', createdAt: ended.toISOString(), updatedAt: ended.toISOString(), endedAt: new Date(ended.getTime() + 3600e3).toISOString() });
+        s3.team = [
+          { agentId: 'phayu-old', role: 'phayu', engine: 'claude', via: 'subagent', task: O.t('mk.task.api'), report: O.t('mk.rep.api'), status: 'done' },
+          { agentId: 'kanom-old', role: 'kanom', engine: 'claude', via: 'spawn', task: O.t('mk.task.data'), report: O.t('mk.rep.data'), status: 'done' },
+        ];
+        // the paused session's teammate naps in the living room
+        newAgent('taifoon-nap', 'taifoon', 'codex', { status: 'done', sessionId: s1.sessionId, via: 'bridge', task: O.t('mk.task.review'), report: O.t('mk.rep.review'), doneAt: y.toISOString(), startedAt: y.toISOString() });
+      }
+      if (SCENE === 'two') {
+        // two open sessions at once (round 9): a quiet Codex one from this morning + a Claude one whose team is at work
+        const t = new Date();
+        t.setHours(9, 5, 0, 0);
+        const s2 = addSession('codex', O.t('mk.ses.title2'), { status: 'done', createdAt: t.toISOString(), updatedAt: new Date(Date.now() - 120e3).toISOString() });
+        newAgent(s2.agentId, 'angpao', 'codex', { sessionId: s2.sessionId, via: 'session', status: 'idle', task: s2.title });
+      }
+      if (SCENE === 'delegation' || SCENE === 'working' || SCENE === 'two' || SCENE === 'roam') {
+        // อั่งเปา is already at the head desk when the page opens
+        const s = addSession('claude', O.t('mk.ses.title1'), { status: 'done' });
+        newAgent(s.agentId, 'angpao', 'claude', { sessionId: s.sessionId, via: 'session', status: 'idle', task: s.title });
+      }
+    }
+    function addSession(engine, title, extra) {
+      const chatId = rid('chat_');
+      const now = iso();
+      const s = Object.assign({
+        sessionId: chatId, chatId, engine, mode: 'work', title, agentId: 'angpao-' + chatId.slice(5), state: 'active', status: 'running',
+        createdAt: now, updatedAt: now, endedAt: null, resumedAt: null, lastError: null, pendingEnd: null,
+      }, extra || {});
+      st.sessions.set(chatId, s);
+      st.chats.set(chatId, { chatId, sessionKey: 'ses-' + chatId.slice(5, 11), role: 'angpao', engine, mode: 'work', title, status: s.status === 'running' ? 'running' : 'done', updatedAt: s.updatedAt, cwd: 'agents-workflow', kind: 'session' });
+      return s;
+    }
+
+    /* ----- events → agents (mirrors lib/reducer.mjs) ----- */
+    function apply(e) {
+      const d = e.detail || {};
+      const a = st.agents.get(e.agentId);
+      if (a) a.lastActivityAt = e.ts;
+      switch (e.kind) {
+        case 'session_start':
+        case 'subagent_spawn': {
+          const x = newAgent(e.agentId, e.role, e.engine, { task: e.summary, index: d.index || 1, sessionId: d.sessionId || null, parentAgentId: d.parentAgentId || null, via: d.via || null });
+          feed(x, { kind: 'spawn', text: e.summary });
+          break;
+        }
+        case 'prompt':
+          if (a) {
+            Object.assign(a, { status: 'thinking', activity: '' });
+            if (!a.task) a.task = e.summary;
+            feed(a, { kind: 'prompt', text: e.summary });
+          }
+          if (e.role === 'angpao') st.goal = e.summary;
+          break;
+        case 'tool_start':
+          if (a) {
+            Object.assign(a, { status: 'working', activity: [d.tool, d.file].filter(Boolean).join(' ') || e.summary });
+            feed(a, { kind: 'tool', tool: d.tool, text: d.file || e.summary });
+            if (d.file && !/^node |^npm |^WebSearch/.test(d.file) && !/^Web(Search|Fetch)$|^exec$/.test(d.tool || '')) {
+              const i = a.files.findIndex((f) => f.path === d.file);
+              const op = /Edit|Write/.test(d.tool || '') ? 'write' : i >= 0 ? a.files[i].op : 'read';
+              if (i >= 0) a.files.splice(i, 1);
+              a.files.push({ path: d.file, op, ts: e.ts });
+            }
+          }
+          if (d.file && !/^Web(Search|Fetch)$/.test(d.tool || '')) st.files.add(d.file);
+          break;
+        case 'tool_end':
+          if (a) {
+            const open = [...a.feed].reverse().find((f) => f.kind === 'tool' && f.ok === undefined);
+            if (open) open.ok = d.ok !== false;
+          }
+          break;
+        case 'status':
+          if (a) Object.assign(a, { status: d.status || a.status, activity: d.activity != null ? d.activity : a.activity });
+          break;
+        case 'error':
+          if (a) {
+            Object.assign(a, { status: 'error', activity: e.summary, doneAt: e.ts });
+            feed(a, { kind: 'error', text: e.summary, ok: false });
+          }
+          break;
+        case 'subagent_done':
+        case 'stop':
+          if (a) {
+            const team = a.role !== 'angpao';
+            Object.assign(a, { status: team ? 'done' : 'idle', activity: '', doneAt: team ? e.ts : null });
+            if (d.report) a.report = d.report;
+            feed(a, { kind: 'done', text: d.report || e.summary, ok: true });
+          }
+          st.done.unshift(e.summary);
+          break;
+        case 'media':
+          if (a) {
+            feed(a, { kind: 'media', text: e.summary });
+            if (d.path) a.media.push({ path: d.path, bytes: d.bytes, kind: d.media || 'produced', url: d.url || null });
+          }
+          break;
+        case 'limit':
+          st.limits[e.engine] = { level: d.level, usedPercent: d.usedPercent == null ? null : d.usedPercent, resetAt: d.resetAt || null, source: d.source || 'manual' };
+          if (d.level === 'hit') {
+            for (const x of st.agents.values()) if (x.engine === e.engine && RUNNING(x)) Object.assign(x, { status: 'limited', activity: '' });
+          } else if (d.level === 'ok') {
+            for (const x of st.agents.values()) if (x.engine === e.engine && x.status === 'limited') Object.assign(x, { status: 'working' });
+          }
+          break;
+        case 'handoff':
+          st.handoffAt = e.ts;
+          break;
+        case 'request':
+          st.requests.set(d.reqId, {
+            reqId: d.reqId, fromRole: e.role, fromEngine: e.engine, toRole: d.toRole, toEngine: d.toEngine || null, media: [],
+            need: d.need || null, summary: e.summary, status: d.status || 'queued', createdAt: e.ts, updatedAt: e.ts, replySummary: null,
+          });
+          break;
+        case 'reply': {
+          const r = st.requests.get(d.reqId);
+          if (r) Object.assign(r, { status: d.status || 'done', updatedAt: e.ts, replySummary: e.summary });
+          break;
+        }
+        default:
+          break;
+      }
+      if (frozen && a && st.limits[a.engine] && st.limits[a.engine].level === 'hit' && RUNNING(a)) a.status = 'limited';
+      st.timeline.unshift(e);
+      if (st.timeline.length > 60) st.timeline.length = 60;
+    }
+
+    function handoffMarkdown() {
+      const active = [...st.agents.values()].filter(RUNNING);
+      return [
+        '# Living Handoff', '', `_${O.t('mk.updated', { time: O.fmtDateTime(st.handoffAt) })}_`, '',
+        '## Goal', `- ${st.goal}`, '',
+        '## Current role & engine',
+        ...[...st.agents.values()].slice(0, 6).map((a) => `- **${O.roleName(a.role)}** (${a.role}) → \`${a.engine}\` · ${a.status}`), '',
+        '## Done so far', ...(st.done.length ? st.done.slice(0, 5).map((s) => `- ${s}`) : ['- ' + O.t('mk.noneYet')]), '',
+        '## In progress', ...(active.length ? active.map((a) => `- ${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''}: ${a.activity || a.task}`) : ['- ' + O.t('mk.idle')]), '',
+        '## Files touched', ...[...st.files].slice(-8).map((f) => `- \`${f}\``), '',
+        '## Open tasks', '- [ ] PROJ-21 report export API', '- [x] PROJ-13 UI mock mode', '- [ ] ' + O.t('mk.open3'), '',
+        '## Agent notes', st.notes, '',
+        '## How to continue', '```', 'claude -p "/session-start"', "codex exec '$session-start'", '```',
+      ].join('\n');
+    }
+
+    function sessionView(s) {
+      const team = [...st.agents.values()].filter((a) => a.sessionId === s.sessionId && a.agentId !== s.agentId);
+      const out = Object.assign({}, s, { teamCount: team.length, runningCount: team.filter(RUNNING).length });
+      if (s.state !== 'ended') delete out.team;
+      return out;
+    }
+    function stopInfo(a) {
+      if (a.via === 'subagent') return { supported: false, reason: 'subagent' };
+      if (!RUNNING(a)) return { supported: false, reason: 'not_running' };
+      return { supported: true, how: a.via === 'bridge' ? 'bridge' : 'process' };
+    }
+    let lastSeats = null;
+    function snapshot() {
+      const now = Date.now();
+      // finished teammates whose nap is long over leave the record (the server keeps history; the mock trims)
+      for (const a of [...st.agents.values()]) {
+        if (a.doneAt && now - Date.parse(a.doneAt) > NAP + 60000 && a.agentId !== 'taifoon-nap') st.agents.delete(a.agentId);
+      }
+      const agents = [...st.agents.values()].map((a) => Object.assign({}, a, {
+        feed: a.feed.slice(-3), filesCount: a.files.length, mediaCount: a.media.length, files: undefined, media: undefined, stop: stopInfo(a),
+        continue: { supported: !RUNNING(a) && a.via !== 'subagent' },
+      }));
+      const sessions = [...st.sessions.values()].map(sessionView).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      const roles = ROLES.map((r) => ({ id: r.id, room: r.room }));
+      const { seats, layout } = O.assignSeats({ agents, sessions, roles, now, napMs: NAP, prev: lastSeats });
+      lastSeats = seats;
+      return {
+        workspace: st.workspace,
+        now: iso(),
+        agents,
+        sessions,
+        seats,
+        layout,
+        limits: JSON.parse(JSON.stringify(st.limits)),
+        handoff: { updatedAt: st.handoffAt, markdown: handoffMarkdown() },
+        timeline: st.timeline.slice(0, 50),
+        requests: [...st.requests.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 20).map((r) => Object.assign({}, r, { media: (r.media || []).slice() })),
+        roles: ROLES,
+        rosterWarnings: [],
+        ui: { lang: UI_LANG, font: MOCK_FONT },
+        bridge: {
+          workers: { running: [...st.requests.values()].filter((r) => r.status === 'running').length, max: 3, slots: [] },
+          budget: { limits: { maxExecutionsPerTask: 4, maxPremiumExecutionsPerTask: 1, maxConcurrent: 3, timeoutSeconds: 600 }, tasks: st.budget.slice(0, 20), malformedLedger: false },
+        },
+        chats: { running: [...st.chats.values()].filter((c) => c.status === 'running').length, max: 3 },
+        delegation: { claude: true, codex: false },
+        skills: { sessionStart: { claude: true, codex: true }, sessionEnd: { claude: true, codex: true } },
+        media: { maxUploadBytes: 10 * 1024 * 1024, maxAttachments: 4, types: ['*'], imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] },
+        proposals: { pending: [...proposals.values()].filter((x) => x.status === 'pending').length, items: [...proposals.values()].filter((x) => x.status === 'pending').map(summary).slice(0, 20) },
+        folders: { extra: folders.extra.map((f) => ({ display: tilde(f.path), mode: f.mode, ok: !f.missing })), count: folders.extra.length, workspace: folders.roots.map((r) => r.name + ':' + (r.mode || 'write')).join(',') },
+      };
+    }
+
+    function emit(role, engine, agentId, kind, summary, detail) {
+      const a = agentId && st.agents.get(agentId);
+      const e = { v: 1, ts: iso(), id: id(), engine, role, agentId, sessionId: (a && a.sessionId) || (detail && detail.sessionId) || null, kind, summary: O.truncate(summary || '', 140), detail: detail || {} };
+      apply(e);
+      if (h) h.onEvent(e);
+      scheduleState();
+      return e;
+    }
+    function scheduleState() {
+      if (stateTimer || stopped) return;
+      stateTimer = setTimeout(() => {
+        stateTimer = 0;
+        if (h) h.onState(snapshot());
+      }, 200);
+    }
+    function at(ms, fn) {
+      timers.push(setTimeout(() => {
+        if (!stopped) fn();
+      }, ms));
+    }
+    // the nap → walk-out transition is time-based: re-send state now and then so seats update
+    function heartbeat() {
+      at(3000, () => {
+        scheduleState();
+        heartbeat();
+      });
+    }
+
+    /* ----- media (synthetic) ----- */
+    const mediaStore = new Map();
+    const uploads = new Map();
+
+    /* round 11: allowed folders (synthetic paths under a made-up home) + pending access requests */
+    const HOME = '/Users/you';
+    const tilde = (p) => (p === HOME ? '~' : p.startsWith(HOME + '/') ? '~' + p.slice(HOME.length) : p);
+    const expand = (p) => String(p || '').trim().replace(/^~(?=\/|$)/, HOME).replace(/\/+$/, '');
+    const folders = {
+      // round 14: the folders of the mock demo-app.code-workspace (shown in VS Code); the first one is the workflow root
+      roots: [
+        { name: 'agents-workflow', path: '/mock/workspace-demo-app/agents-workflow', mode: 'write', primary: true },
+        { name: 'demo-app', path: '/mock/workspace-demo-app/demo-app', mode: 'write' },
+      ],
+      extra: q.get('mockFolders') === '0' ? [] : [
+        { path: HOME + '/Desktop/exports', mode: 'write' },
+        { path: HOME + '/Documents/specs', mode: 'read' },
+        { path: HOME + '/Desktop/old-exports', mode: 'read', missing: true },
+      ],
+    };
+    const accessReqs = new Map();
+    // same body as the server's GET /api/folders (พายุ r11)
+    // round 14 (assumed, contract-r14): ONE list — VS Code folders + office-only extra folders
+    const WS_FILE = { name: 'demo-app.code-workspace', display: 'demo-app.code-workspace' };
+    const disp = (p) => (p.startsWith('/mock/') ? p.replace('/mock/', '') : tilde(p));
+    const folderView = () => ({
+      ok: true,
+      folders: [
+        ...folders.roots.map((f) => ({ name: f.name, path: f.path, display: disp(f.path), access: f.primary ? 'write' : f.mode || 'write', inVSCode: true, builtin: !!f.primary, removable: !f.primary, source: 'workspace', ok: true })),
+        ...folders.extra.map((f) => Object.assign({ name: f.name || f.path.split('/').pop(), path: f.path, display: tilde(f.path), access: f.mode, inVSCode: false, builtin: false, removable: true, source: 'extra', ok: !f.missing }, f.missing ? { error: 'not_found' } : {})),
+      ],
+      workspaceFile: q.get('mockWsFile') === '0' ? null : Object.assign({ ok: true }, WS_FILE),
+      // round-11 fields (kept by the server too)
+      workspace: folders.roots.map((f) => ({ name: f.name, path: f.path, display: disp(f.path), mode: 'write' })),
+      extra: folders.extra.map((f) => Object.assign({ path: f.path, display: tilde(f.path), mode: f.mode, ok: !f.missing }, f.missing ? { error: 'not_found' } : {})),
+      max: 20,
+      enforcement: { claude: { read: true, write: true }, codex: { read: false, write: true, tmpWritable: true } },
+    });
+    /** the same refusals as the server (contract-r14) → error code or '' */
+    function folderRefusal(path) {
+      if (!path || !path.startsWith('/')) return 'bad_path';
+      if (path === '/') return 'forbidden_root';
+      if (path === HOME) return 'forbidden_home';
+      if (/\/\./.test(path)) return 'forbidden_hidden';
+      if (path.startsWith(HOME + '/Library') || /^\/(etc|bin|usr|System|Library|private)(\/|$)/.test(path)) return 'forbidden_system';
+      if (path === '/mock/workspace-demo-app' || path === '/mock') return 'exposes_workspace_file';
+      if (/nope|missing/i.test(path)) return 'not_found';
+      return '';
+    }
+    const allowed = (p, mode) => {
+      const x = expand(p);
+      return folders.roots.some((r) => x === r.path || x.startsWith(r.path + '/')) ||
+        folders.extra.some((f) => (x === f.path || x.startsWith(f.path + '/')) && (mode !== 'write' || f.mode === 'write'));
+    };
+    const wsChanged = () => scheduleState(); // state.folders carries the VS Code folder count → other tabs refresh
+    /** PATCH /api/folders { path, mode: 'read'|'write' } adds / changes; { path, mode: null } removes */
+    function folderPatch(body) {
+      const fail = (code, status) => { throw Object.assign(new Error(code), { status: status || 400, code }); };
+      const path = expand(body && body.path);
+      const mode = body ? body.mode : undefined;
+      if (!path || !path.startsWith('/')) fail('bad_path');
+      const root = folders.roots.find((r) => r.path === path);
+      if (mode === null) {
+        if (root && root.primary) fail('workflow_root', 400);
+        if (root) {
+          folders.roots = folders.roots.filter((r) => r !== root);
+          wsChanged();
+          return folderView();
+        }
+        if (!folders.extra.some((f) => f.path === path)) fail('not_listed', 404);
+        folders.extra = folders.extra.filter((f) => f.path !== path);
+        return folderView();
+      }
+      if (mode !== 'read' && mode !== 'write') fail('bad_mode');
+      if (root) {
+        if (!root.primary) root.mode = mode;
+        return folderView();
+      }
+      const bad = folderRefusal(path);
+      if (bad) fail(bad, bad === 'not_found' ? 404 : 400);
+      if (folders.roots.some((r) => path.startsWith(r.path + '/'))) fail('inside_workspace', 409);
+      const name = body.name != null ? String(body.name).trim().slice(0, 60) : '';
+      if (body.name != null && (!name || /[\/\\\u0000-\u001f]/.test(name))) fail('bad_name');
+      const cur = folders.extra.find((f) => f.path === path);
+      if (body.vscode && q.get('mockWsFile') === '0') fail('no_workspace_file');
+      if (body.vscode) {
+        if (folders.roots.some((r) => r.name === (name || path.split('/').pop()))) fail('name_taken', 409);
+        folders.extra = folders.extra.filter((f) => f.path !== path);
+        folders.roots.push({ name: name || path.split('/').pop(), path, mode });
+        wsChanged();
+        return folderView();
+      }
+      if (cur) Object.assign(cur, { mode }, name ? { name } : {});
+      else if (folders.extra.length >= 20) fail('too_many', 409);
+      else folders.extra.push(Object.assign({ path, mode }, name ? { name } : {}));
+      return folderView();
+    }
+    /** a small synthetic file the agent "made" (download = a blob URL in this tab) */
+    function produceFile(path, rows) {
+      const text = ['term,students,avg_score', ...rows].join('\n') + '\n';
+      const blob = new Blob([text], { type: 'text/csv' });
+      // the server's chat SSE `file` shape (พายุ r11)
+      return { path, display: 'agents-workflow/exports/' + path.split('/').pop(), name: path.split('/').pop(), bytes: blob.size, ext: 'csv', action: 'created', url: URL.createObjectURL(blob) };
+    }
+    async function produceImage(rel) {
+      if (mediaStore.has(rel)) return mediaStore.get(rel);
+      const file = O.Media ? await O.Media.synth('produced') : null;
+      const m = file ? { url: URL.createObjectURL(file), bytes: file.size } : null;
+      if (m) mediaStore.set(rel, m);
+      return m;
+    }
+    function mediaEvent(role, engine, agentId, kind, bytes, via, path) {
+      emit(role, engine, agentId, 'media', `🖼️ ${kind} image (.png)`, { media: kind, ext: 'png', bytes, via, path });
+    }
+
+    /* ----- the story: อั่งเปา delegates ----- */
+    let round = 0;
+    function delegate(ses, fast) {
+      round++;
+      const r = round;
+      const boss = ses.agentId;
+      const sid = ses.sessionId;
+      const k = fast ? 0.5 : 1;
+      const T = (ms) => Math.round(ms * k);
+      emit('angpao', ses.engine, boss, 'prompt', O.t('mk.ses.delegate'));
+      emit('angpao', ses.engine, boss, 'tool_start', 'Agent', { tool: 'Agent', file: 'phayu' });
+      const P1 = `phayu-sub-${r}`;
+      const P2 = `phayu-sub-${r}b`;
+      const TF = `taifoon-bridge-${r}`;
+      const KN = `kanom-spawn-${r}`;
+      at(T(600), () => emit('phayu', 'claude', P1, 'subagent_spawn', O.t('mk.task.api'), { sessionId: sid, parentAgentId: boss, via: 'subagent', index: 1 }));
+      at(T(1400), () => emit('phayu', 'claude', P2, 'subagent_spawn', O.t('mk.task.api2'), { sessionId: sid, parentAgentId: boss, via: 'subagent', index: 2 }));
+      at(T(1800), () => {
+        const reqId = 'req_' + String(r).padStart(3, '0');
+        emit('angpao', ses.engine, boss, 'request', O.t('mk.task.review'), { reqId, toRole: 'taifoon', toEngine: 'codex', need: 'code-review', status: 'queued' });
+        at(T(1200), () => {
+          emit('taifoon', 'codex', TF, 'subagent_spawn', O.t('mk.task.review'), { sessionId: sid, parentAgentId: boss, via: 'bridge', reqId, index: 1 });
+          const q = st.requests.get(reqId);
+          if (q) q.status = 'running';
+        });
+        at(T(26000), () => {
+          emit('taifoon', 'codex', TF, 'reply', O.t('mk.rep.review'), { reqId, toRole: 'taifoon', toEngine: 'codex', status: 'done' });
+          emit('taifoon', 'codex', TF, 'subagent_done', O.t('mk.rep.review'), { reqId, report: O.t('mk.rep.review') });
+        });
+      });
+      at(T(2600), () => emit('kanom', 'claude', KN, 'subagent_spawn', O.t('mk.task.data'), { sessionId: sid, parentAgentId: boss, via: 'spawn', index: 1 }));
+      at(T(3200), () => emit('angpao', ses.engine, boss, 'status', '', { status: 'thinking', activity: '' }));
+      // work
+      const tools = [
+        [3600, P1, 'phayu', 'claude', 'Read', 'office/lib/reducer.mjs'],
+        [5200, P1, 'phayu', 'claude', 'Edit', 'office/lib/export.mjs'],
+        [4400, P2, 'phayu', 'claude', 'Read', 'office/lib/export.mjs'],
+        [6800, P2, 'phayu', 'claude', 'Write', 'office/test/export.test.mjs'],
+        [6200, TF, 'taifoon', 'codex', 'Read', 'office/lib/export.mjs'],
+        [9800, TF, 'taifoon', 'codex', 'Bash', 'git diff --stat'],
+        [5000, KN, 'kanom', 'claude', 'Read', 'reports/weekly-usage.sql'],
+        [8600, KN, 'kanom', 'claude', 'Bash', 'node scripts/aggregate.mjs --min-group 5'],
+        [9200, P1, 'phayu', 'claude', 'Bash', 'node --test'],
+        [12000, KN, 'kanom', 'claude', 'Write', 'reports/weekly-usage.md'],
+        [12500, P2, 'phayu', 'claude', 'Bash', 'node --test test/export.test.mjs'],
+      ];
+      for (const [ms, aid, role, eng, tool, file] of tools) {
+        at(T(ms), () => {
+          emit(role, eng, aid, 'tool_start', `${tool} ${file}`, { tool, file });
+          at(T(1400), () => emit(role, eng, aid, 'tool_end', `${tool} ${file}`, { tool, file, ok: true }));
+        });
+      }
+      at(T(14000), async () => {
+        const m = await produceImage('reports/usage-chart.png');
+        if (m) mediaEvent('kanom', 'claude', KN, 'produced', m.bytes, 'spawn', 'reports/usage-chart.png');
+      });
+      at(T(17000), () => emit('phayu', 'claude', P2, 'subagent_done', O.t('mk.rep.api2'), { report: O.t('mk.rep.api2') }));
+      at(T(21000), () => emit('phayu', 'claude', P1, 'subagent_done', O.t('mk.rep.api'), { report: O.t('mk.rep.api') }));
+      at(T(23000), () => emit('angpao', ses.engine, boss, 'tool_end', 'Agent', { tool: 'Agent', ok: true }));
+      at(T(31000), () => emit('kanom', 'claude', KN, 'subagent_done', O.t('mk.rep.data'), { report: O.t('mk.rep.data') }));
+      at(T(33000), () => {
+        emit('angpao', ses.engine, boss, 'tool_start', 'Edit projects/task-log.jsonl', { tool: 'Edit', file: 'projects/task-log.jsonl' });
+        at(1500, () => emit('angpao', ses.engine, boss, 'stop', O.t('mk.ses.thanks')));
+      });
+      if (!frozen && r === 1) at(T(12000), () => emit('angpao', 'claude', null, 'limit', O.t('mk.claudeWarn'), { level: 'warn', usedPercent: 84, resetAt: iso(2 * 3600e3), source: 'statusline' }));
+      // keep the demo alive: another round once everyone has left
+      at(T(33000) + NAP + 20000, () => {
+        const s = st.sessions.get(sid);
+        if (s && s.state === 'active' && !SCENE) delegate(s, false);
+      });
+    }
+
+    /** a session's own turn (session-start / a message / session-end), streamed to the console */
+    /* ----- round 12: persona drafts + protected-path file proposals (synthetic content only) ----- */
+    const proposals = new Map();
+    function personaMd(p) {
+      return ['---', `name: ${p.name}`, `name_en: ${p.name_en}`, `role: ${p.role}`, 'office:', `  room: ${p.room}`, `  permissions: ${p.permissions}`,
+        `  sprite: ${p.sprite}`, `  accessory: ${p.accessory}`, '---', '', `# ${p.name} — ${p.role}`, '', O.t('mk.pp.body'), '',
+        '## ' + O.t('mk.pp.rulesH'), '- ' + O.t('mk.pp.rule1'), '- ' + O.t('mk.pp.rule2'), '- ' + O.t('mk.pp.rule3'), '',
+        '<script>alert(1)</script> ' + O.t('mk.pp.safe')].join('\n');
+    }
+    // the server's shapes (พายุ r12, lib/proposals.mjs): summary on the chat stream / in state, full from GET /api/proposals/:id
+    const personaView = (p) => ({ id: p.id, name: p.name, nameEn: p.name_en, role: p.role, room: p.room, permissions: p.permissions, sprite: p.sprite, accessory: p.accessory, fur: null, description: p.role, agentName: `${p.name} ${p.role}`, spriteUrl: `assets/sprites/pool/${p.sprite}.png` });
+    function personaFiles(p) {
+      const md = personaMd(p);
+      const agent = ['---', `name: ${p.name} ${p.role}`, `description: ${p.role} — ${p.name}`, 'tools: Read, Glob, Grep, WebSearch, WebFetch', '---', '', `Read persona/${p.id}.md and follow it.`].join('\n');
+      return [{ rel: `persona/${p.id}.md`, op: 'create', before: null, after: md }, { rel: `.claude/agents/${p.id}.md`, op: 'create', before: null, after: agent }];
+    }
+    const countLines = (t) => (t ? t.split('\n').filter((x, i, a) => i < a.length - 1 || x).length : 0);
+    function summary(pp) {
+      return {
+        id: pp.id, type: pp.type, action: pp.action, status: pp.status, source: pp.source, createdAt: pp.createdAt, resolvedAt: pp.resolvedAt || null,
+        by: pp.by, target: pp.target, risk: pp.risk, error: pp.error || null,
+        ...(pp.type === 'persona' ? { persona: personaView(pp.input) } : {}),
+        ...(pp.type === 'folder' ? { folder: Object.assign({}, pp.input, { workspaceFile: q.get('mockWsFile') === '0' ? null : WS_FILE.name }) } : {}),
+        files: pp.files.map((f) => ({ rel: f.rel, op: f.op, added: f.added != null ? f.added : countLines(f.after), removed: f.removed != null ? f.removed : f.before ? 0 : 0 })),
+      };
+    }
+    function full(pp) {
+      return Object.assign(summary(pp), { files: pp.files.map((f) => ({ rel: f.rel, op: f.op, added: f.added || countLines(f.after), removed: f.removed || 0, diff: f.diff || '', before: f.before, after: f.after })) });
+    }
+    function personaProposal(chatId, p) {
+      return { id: rid('pp_'), type: 'persona', action: 'add', status: 'pending', source: 'cli', createdAt: iso(), by: { sessionId: chatId, chatId, role: 'angpao', engine: 'claude' },
+        target: p.id, input: p, files: personaFiles(p), risk: { level: 'normal', reasons: [] } };
+    }
+    const SETTINGS_BEFORE = '{\n  "permissions": {\n    "allow": ["Read", "Glob", "Grep"]\n  },\n  "statusLine": { "type": "command", "command": "node office/hooks/claude-statusline.mjs" }\n}\n';
+    const SETTINGS_AFTER = '{\n  "permissions": {\n    "allow": ["Read", "Glob", "Grep"]\n  },\n  "hooks": {\n    "PostToolUse": [\n      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "node scripts/format-on-save.mjs" }] }\n    ]\n  },\n  "statusLine": { "type": "command", "command": "node office/hooks/claude-statusline.mjs" }\n}\n';
+    const BRIDGE_DIFF = ['--- a/scripts/agent_bridge.py', '+++ b/scripts/agent_bridge.py', '@@ -212,7 +212,8 @@ def run_worker(task, budget):',
+      '     started = time.monotonic()', '-    timeout = budget.get("timeoutSeconds", 600)', '+    # a long research task may need more time; keep the hard cap', '+    timeout = min(budget.get("timeoutSeconds", 600), 900)',
+      '     proc = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE)', '     try:', '         out, _ = proc.communicate(timeout=timeout)'].join('\n');
+    function fileProposal(chatId, which) {
+      const by = { sessionId: chatId, chatId, role: 'phayu', engine: 'claude', tool: 'Edit' };
+      if (which === 'settings') {
+        return { id: rid('pr_'), type: 'file', action: 'modify', status: 'pending', source: 'claude_denied', createdAt: iso(), by, target: '.claude/settings.json',
+          files: [{ rel: '.claude/settings.json', op: 'modify', before: SETTINGS_BEFORE, after: SETTINGS_AFTER, added: 5, removed: 0 }], risk: { level: 'high', reasons: ['hooks'] } };
+      }
+      return { id: rid('pr_'), type: 'file', action: 'modify', status: 'pending', source: 'claude_denied', createdAt: iso(), by, target: 'scripts/agent_bridge.py',
+        files: [{ rel: 'scripts/agent_bridge.py', op: 'modify', before: 'x', after: 'y', diff: BRIDGE_DIFF, added: 2, removed: 1 }], risk: { level: 'high', reasons: ['executable_code'] } };
+    }
+    /** round 14: "เพิ่ม <path> เข้า workspace" / "add <path> to the workspace" → อั่งเปา proposes, the owner decides */
+    function folderTurn(ses, message, hh) {
+      const m = /(?:เพิ่ม|add)\s+(\S+)\s+(?:เข้า|to)\s+(?:the\s+)?workspace/i.exec(message || '');
+      if (!m) return null;
+      const tl = [];
+      const later = (ms, fn) => tl.push(setTimeout(() => !stopped && fn(), ms));
+      const chat = st.chats.get(ses.chatId);
+      const boss = ses.agentId;
+      const path = expand(m[1]);
+      const bad = folderRefusal(path);
+      const name = path.split('/').filter(Boolean).pop() || path;
+      const input = { path, display: tilde(path), name, exists: bad !== 'not_found', isDir: true,
+        git: bad || !/site|repo|app/i.test(path) ? null : { repo: true, branch: 'main' }, vscode: true, mode: 'read' };
+      const pp = { id: rid('pf_'), type: 'folder', action: 'add', status: bad ? 'invalid' : 'pending', error: bad ? { code: bad, message: bad } : null, source: 'cli', createdAt: iso(), by: { sessionId: ses.chatId, chatId: ses.chatId, role: 'angpao', engine: ses.engine },
+        target: tilde(path), input, files: [], risk: { level: 'normal', reasons: [] }, blockedReason: bad && bad !== 'not_found' ? bad : bad === 'not_found' ? 'not_found' : '' };
+      ses.status = 'running';
+      later(150, () => {
+        if (hh) hh.start && hh.start({ chatId: ses.chatId, role: 'angpao', engine: ses.engine, mode: 'work', permissions: ROLES[0].permissions.work, cwd: 'agents-workflow', attachments: 0 });
+        emit('angpao', ses.engine, boss, 'prompt', 'console: ' + O.truncate(message, 60));
+      });
+      later(700, () => hh && hh.tool && hh.tool({ tool: 'Bash', summary: `Bash aw workspace add ${tilde(path)} --propose` }));
+      later(1300, () => {
+        proposals.set(pp.id, pp);
+        emit('angpao', ses.engine, boss, 'proposal', `folder proposal: add ${tilde(path)}`, { proposalId: pp.id, type: 'folder', action: 'created', op: 'add', target: tilde(path), code: 'proposal_created' });
+        if (hh && hh.proposal) hh.proposal(summary(pp), 'folder');
+      });
+      const reply = O.t(pp.blockedReason ? 'mk.fd.blocked' : 'mk.fd.reply', { path: tilde(path) });
+      later(1700, () => hh && hh.delta && hh.delta({ text: reply }));
+      later(2100, () => {
+        ses.status = 'done';
+        ses.updatedAt = iso();
+        if (chat) Object.assign(chat, { status: 'done', updatedAt: iso() });
+        emit('angpao', ses.engine, boss, 'stop', reply);
+        if (hh) hh.done && hh.done({ ok: true, status: 'done', exitCode: 0 });
+        scheduleState();
+      });
+      scheduleState();
+      return () => tl.forEach(clearTimeout);
+    }
+    function proposalTurn(ses, message, hh) {
+      const folder = folderTurn(ses, message, hh);
+      if (folder) return folder;
+      const wantsPersona = /persona|เพอร์โซนา/i.test(message || '') && !/^[/$]/.test(message || '');
+      const which = /settings|hook/i.test(message || '') ? 'settings' : /bridge|scripts\//i.test(message || '') ? 'bridge' : null;
+      if (!wantsPersona && !which) return null;
+      const tl = [];
+      const later = (ms, fn) => tl.push(setTimeout(() => !stopped && fn(), ms));
+      const chat = st.chats.get(ses.chatId);
+      const boss = ses.agentId;
+      ses.status = 'running';
+      later(150, () => {
+        if (hh) hh.start && hh.start({ chatId: ses.chatId, role: 'angpao', engine: ses.engine, mode: 'work', permissions: ROLES[0].permissions.work, cwd: 'agents-workflow', attachments: 0 });
+        emit('angpao', ses.engine, boss, 'prompt', 'console: ' + O.truncate(message, 60));
+      });
+      let pp = null;
+      if (wantsPersona) {
+        const p = { id: 'kanom', name: 'ขนม', name_en: 'Khanom', role: 'Data Analyst', room: 'research', permissions: 'research', sprite: 'pool-cow', accessory: 'glasses' };
+        pp = personaProposal(ses.chatId, p);
+        later(600, () => hh && hh.tool && hh.tool({ tool: 'Read', summary: 'Read persona/README.office.md' }));
+        later(1300, () => hh && hh.tool && hh.tool({ tool: 'Bash', summary: `Bash aw persona add --id ${p.id} --name "${p.name}" --role "${p.role}" --room ${p.room} --permissions ${p.permissions} --sprite ${p.sprite} --accessory ${p.accessory}` }));
+        later(2000, () => {
+          proposals.set(pp.id, pp);
+          emit('angpao', ses.engine, boss, 'proposal', `persona proposal: add ${p.id}`, { proposalId: pp.id, type: 'persona', action: 'created', op: 'add', target: p.id, code: 'proposal_created' });
+          if (hh && hh.proposal) hh.proposal(summary(pp), '');
+        });
+        later(2500, () => hh && hh.delta && hh.delta({ text: O.t('mk.pp.draft') }));
+      } else {
+        pp = fileProposal(ses.chatId, which);
+        later(600, () => hh && hh.tool && hh.tool({ tool: 'Edit', summary: 'Edit ' + pp.target }));
+        later(1300, () => {
+          proposals.set(pp.id, pp);
+          emit('phayu', ses.engine, boss, 'proposal', `file proposal created: ${pp.target}`, { proposalId: pp.id, type: 'file', action: 'created', op: pp.action, target: pp.target, risk: pp.risk.level, byRole: 'phayu', code: 'proposal_created' });
+          if (hh && hh.proposal) hh.proposal(summary(pp), '');
+        });
+        later(1800, () => hh && hh.delta && hh.delta({ text: O.t('mk.pp.refused', { path: pp.target }) }));
+      }
+      later(wantsPersona ? 2900 : 2200, () => {
+        ses.status = 'done';
+        ses.updatedAt = iso();
+        if (chat) Object.assign(chat, { status: 'done', updatedAt: iso() });
+        emit('angpao', ses.engine, boss, 'stop', wantsPersona ? O.t('mk.pp.draft') : O.t('mk.pp.refused', { path: pp.target }));
+        if (hh) hh.done && hh.done({ ok: true, status: 'done', exitCode: 0 });
+        scheduleState();
+      });
+      scheduleState();
+      return () => tl.forEach(clearTimeout);
+    }
+    const fail = (status, code) => { throw Object.assign(new Error(code), { status, code, body: { ok: false, code } }); };
+    const getProposal = (id) => proposals.get(id) || fail(404, 'unknown_proposal');
+    function editProposal(id, changes) {
+      const pp = getProposal(id);
+      if (pp.status !== 'pending') fail(409, 'resolved');
+      if (pp.type !== 'persona' || pp.action !== 'add') fail(400, 'not_editable');
+      const x = changes || {};
+      if (x.permissions && !['dev', 'qa', 'ux', 'research'].includes(x.permissions)) fail(400, 'bad_permissions');
+      Object.assign(pp.input, { name: x.name || pp.input.name, name_en: x.nameEn || pp.input.name_en, role: x.role || pp.input.role, room: x.room || pp.input.room,
+        permissions: x.permissions || pp.input.permissions, accessory: x.accessory || pp.input.accessory, sprite: x.sprite || pp.input.sprite });
+      pp.files = personaFiles(pp.input);
+      emit('user', null, null, 'proposal', `persona proposal edited: ${pp.target}`, { proposalId: id, type: 'persona', action: 'edited', op: 'add', target: pp.target });
+      return { ok: true, proposal: full(pp) };
+    }
+    function decideProposal(id, body) {
+      const pp = getProposal(id);
+      const dec = body && body.decision;
+      if (dec !== 'approve' && dec !== 'deny') fail(400, 'bad_decision');
+      if (pp.status !== 'pending' && !(pp.status === 'invalid' && dec === 'deny')) fail(409, 'resolved');
+      if (dec === 'approve' && pp.risk.level === 'high' && body.confirm !== 'high-risk') fail(428, 'confirm_high_risk');
+      if (pp.type === 'folder' && dec === 'approve') {
+        if (pp.blockedReason) fail(400, pp.blockedReason);
+        if (q.get('mockWsFile') === '0') c.vscode = false;
+        const c = (body && body.changes) || {};
+        Object.assign(pp.input, { name: c.name || pp.input.name, vscode: c.vscode !== false, mode: c.mode === 'write' ? 'write' : 'read' });
+        folderPatch({ path: pp.input.path, mode: pp.input.mode, name: pp.input.name, vscode: pp.input.vscode }); // throws the same codes as Settings
+      }
+      pp.status = dec === 'approve' ? 'applied' : 'denied';
+      pp.resolvedAt = iso();
+      let role = null;
+      if (pp.type === 'persona' && dec === 'approve') {
+        const p = pp.input;
+        role = {
+          id: p.id, name: p.name, name_en: p.name_en, en: p.name_en, job: p.role, access: p.permissions === 'qa' ? 'readonly' : 'write', room: p.room, builtin: false, match: [p.id, p.name, p.name_en],
+          sprite: { kind: 'pool', id: p.sprite }, accessory: p.accessory, source: `persona/${p.id}.md`, permissions: { work: PERM(p.permissions === 'qa' || p.permissions === 'research'), plan: PERM(true) },
+        };
+        ROLES.push(role);
+      }
+      emit('user', null, null, 'proposal', `${pp.type} proposal ${pp.status}: ${pp.target}`, { proposalId: id, type: pp.type, action: pp.status, op: pp.action, target: pp.target, risk: pp.risk.level, code: 'proposal_' + pp.status, ...(role ? { personaId: role.id } : {}) });
+      return { ok: true, proposal: summary(pp), applied: dec === 'approve' ? pp.files.map((f) => f.rel) : [], role };
+    }
+    function redraw(personaId) {
+      const r = ROLES.find((x) => x.id === personaId);
+      if (!r) fail(404, 'unknown_role');
+      if (r.builtin) fail(400, 'builtin');
+      at(2600, () => {
+        r.sprite = { kind: 'generated', id: 'pool-orange', palette: { fur: '#b07c4f', accent: '#3a7bd5' } };
+        emit('codex', 'codex', 'office-draw', 'proposal', `sprite installed: ${r.id}`, { type: 'sprite', action: 'applied', target: r.id, personaId: r.id, code: 'sprite_installed' });
+      });
+      return { ok: true, started: true, taskId: rid('task_') };
+    }
+
+    function sessionTurn(ses, message, hh) {
+      const special = proposalTurn(ses, message, hh);
+      if (special) return special;
+      const tl = [];
+      const later = (ms, fn) => tl.push(setTimeout(() => !stopped && fn(), ms));
+      const chat = st.chats.get(ses.chatId);
+      const boss = ses.agentId;
+      const isStart = /^\/session-start\b|^\$session-start\b/.test(message || '');
+      const isEnd = /^\/session-end\b|^\$session-end\b/.test(message || '');
+      if (!st.agents.has(boss)) newAgent(boss, 'angpao', ses.engine, { sessionId: ses.sessionId, via: 'session', task: ses.title, status: 'thinking' });
+      ses.status = 'running';
+      ses.updatedAt = iso();
+      if (ses.state === 'paused') Object.assign(ses, { state: 'active', resumedAt: iso() });
+      if (chat) chat.status = 'running';
+      const reply = isStart ? [O.t('mk.ses.start1'), O.t('mk.ses.start2')] : isEnd ? [O.t('mk.ses.endReply')] : [O.t('mk.ses.reply')];
+      later(150, () => {
+        if (hh) hh.start && hh.start({ chatId: ses.chatId, role: 'angpao', engine: ses.engine, mode: 'work', permissions: ROLES[0].permissions.work, cwd: 'agents-workflow', attachments: 0 });
+        emit('angpao', ses.engine, boss, 'prompt', isStart ? 'session-start' : isEnd ? 'session-end' : 'console: ' + O.truncate(message, 60));
+      });
+      const tools = isStart ? [['Read', 'WORKFLOW.md'], ['Read', '.office/context/handoff.md']] : isEnd ? [['Edit', 'projects/task-log.jsonl'], ['Write', '.office/context/handoff.md']] : [['Read', 'projects/task-log.jsonl']];
+      let t = 600;
+      for (const [tool, file] of tools) {
+        later(t, () => {
+          if (hh) hh.tool && hh.tool({ tool, summary: `${tool} ${file}` });
+          emit('angpao', ses.engine, boss, 'tool_start', `${tool} ${file}`, { tool, file });
+        });
+        t += 800;
+      }
+      for (const txt of reply) {
+        later(t, () => hh && hh.delta && hh.delta({ text: txt + '\n' }));
+        t += 900;
+      }
+      later(t, () => {
+        ses.status = 'done';
+        ses.updatedAt = iso();
+        if (chat) Object.assign(chat, { status: 'done', updatedAt: iso() });
+        emit('angpao', ses.engine, boss, 'stop', isEnd ? O.t('mk.ses.endReply') : reply[reply.length - 1]);
+        if (isEnd) finishEnd(ses);
+        if (hh) hh.done && hh.done({ ok: true, status: 'done', exitCode: 0, summary: reply[reply.length - 1] });
+        scheduleState();
+        if (isStart || (!isEnd && !isStart)) at(isStart ? 1500 : 800, () => {
+          const s = st.sessions.get(ses.sessionId);
+          if (s && s.state === 'active') delegate(s, SCENE === 'delegation');
+        });
+      });
+      scheduleState();
+      return () => tl.forEach(clearTimeout);
+    }
+    function finishEnd(ses) {
+      const team = [...st.agents.values()].filter((a) => a.sessionId === ses.sessionId && a.agentId !== ses.agentId);
+      Object.assign(ses, {
+        state: 'ended', status: 'done', endedAt: iso(), pendingEnd: null, lastError: null,
+        team: team.slice(0, 30).map((a) => ({ agentId: a.agentId, role: a.role, engine: a.engine, via: a.via, task: a.task, report: a.report, status: a.status })),
+      });
+      st.agents.delete(ses.agentId);
+      scheduleState();
+    }
+    function requestEnd(ses, policy) {
+      const running = [...st.agents.values()].filter((a) => a.sessionId === ses.sessionId && a.agentId !== ses.agentId && RUNNING(a));
+      if (running.length && !policy) {
+        return Promise.reject(Object.assign(new Error('teammates are still running'), { status: 409, code: 'teammates_running',
+          body: { code: 'teammates_running', running: running.map((a) => ({ agentId: a.agentId, role: a.role, engine: a.engine, status: a.status, task: a.task })), policies: ['wait', 'stop', 'detach'] } }));
+      }
+      if (running.length && policy === 'wait') {
+        ses.pendingEnd = { policy: 'wait', at: iso() };
+        const poll = () => at(1500, () => {
+          const still = [...st.agents.values()].some((a) => a.sessionId === ses.sessionId && a.agentId !== ses.agentId && RUNNING(a));
+          if (still) return poll();
+          sessionTurn(ses, '/session-end', null);
+        });
+        poll();
+        scheduleState();
+        return Promise.resolve({ ok: true, deferred: true, running: running.map((a) => a.agentId) });
+      }
+      if (running.length && policy === 'stop') {
+        for (const a of running) {
+          if (a.via === 'subagent') continue;
+          emit(a.role, a.engine, a.agentId, 'stop', O.t('mk.stopped'), { report: O.t('mk.stopped') });
+        }
+      }
+      if (running.length && policy === 'detach') {
+        for (const a of running) a.sessionId = null; // they finish on their own and leave
+      }
+      sessionTurn(ses, '/session-end', null);
+      return Promise.resolve({ ok: true, started: true, chatId: ses.chatId });
+    }
+
+    /* ----- Office Bus requests from the user (request dialog) ----- */
+    let reqNo = 100;
+    function busRequest(toRole, toEngine, need, task, replyText) {
+      const reqId = 'req_' + String(++reqNo).padStart(3, '0');
+      const engine = toEngine || (st.limits.claude.level === 'hit' ? 'codex' : 'claude');
+      const ses = null; // direct work from the Advanced menu is not part of any session (round 9)
+      emit('user', 'claude', 'user', 'request', task, { reqId, toRole, toEngine: engine, need, status: 'queued' });
+      const helperId = `${toRole}-${engine}-${reqNo}`;
+      const sameRole = [...st.agents.values()].filter((a) => a.role === toRole && RUNNING(a)).length;
+      at(1600, () => {
+        emit(toRole, engine, helperId, 'subagent_spawn', task, { sessionId: ses ? ses.sessionId : null, parentAgentId: ses ? ses.agentId : null, via: 'bridge', index: sameRole + 1, reqId });
+        const r = st.requests.get(reqId);
+        if (r) r.status = 'running';
+      });
+      at(3600, () => emit(toRole, engine, helperId, 'tool_start', need === 'image-generation' ? 'Generate image' : O.t('mk.doRequest'),
+        { tool: need === 'image-generation' ? 'image_gen' : 'Edit', file: need === 'image-generation' ? 'assets/banner.png' : 'office/README.md' }));
+      at(10000, async () => {
+        if (need === 'image-generation') {
+          const m = await produceImage('assets/banner.png');
+          const r = st.requests.get(reqId);
+          if (m && r) {
+            r.media = [{ path: 'assets/banner.png', bytes: m.bytes, ext: 'png' }];
+            mediaEvent(toRole, engine, helperId, 'produced', m.bytes, 'bridge', 'assets/banner.png');
+          }
+        }
+        emit(toRole, engine, helperId, 'reply', replyText, { reqId, toRole, toEngine: engine, need, status: 'done' });
+        emit(toRole, engine, helperId, 'subagent_done', O.t('mk.sentBack', { text: replyText }), { reqId, report: replyText });
+      });
+      return { reqId };
+    }
+    function doHandoff(role) {
+      const r = role || 'phayu';
+      const from = [...st.agents.values()].find((a) => a.role === r && a.engine === 'claude' && RUNNING(a));
+      const newId = `${r}-codex-h${++reqNo}`;
+      at(200, () => {
+        emit(r, 'claude', from ? from.agentId : null, 'handoff', O.t('mk.handoff', { name: O.roleName(r) }), { from: 'claude', to: 'codex', role: r });
+        if (from) emit(r, 'claude', from.agentId, 'stop', O.t('mk.continueHandoff'));
+        emit(r, 'codex', newId, 'session_start', O.t('mk.continueHandoff'), { index: 1, sessionId: from ? from.sessionId : null, via: 'console' });
+      });
+      at(2200, () => emit(r, 'codex', newId, 'tool_start', 'Read handoff', { tool: 'Read', file: '.office/context/handoff.md' }));
+      at(5200, () => emit(r, 'codex', newId, 'tool_start', O.t('mk.keepWorking'), { tool: 'Edit', file: 'office/server.mjs' }));
+      return newId;
+    }
+
+    /** ?scene=roam (round 10): everyone starts in the home room, then the task types arrive and they move */
+    function roam(ses) {
+      const sid = ses.sessionId;
+      const boss = ses.agentId;
+      const team = [
+        // [agentId, role, engine, via, index, taskKey, taskType, tool, file]
+        ['bonus-r', 'bonus', 'claude', 'subagent', 1, 'mk.task.research2', 'research', 'WebFetch', 'docs.example.com/api'],
+        ['bonus-r2', 'bonus', 'claude', 'subagent', 2, 'mk.task.research', 'research', 'WebSearch', 'csv injection'],
+        ['phayu-r1', 'phayu', 'claude', 'subagent', 1, 'mk.task.research', 'research', 'WebSearch', 'csv export library'],
+        ['phayu-r2', 'phayu', 'claude', 'subagent', 2, 'mk.task.research', 'research', 'WebSearch', 'streaming csv node'],
+        ['taifoon-r', 'taifoon', 'codex', 'bridge', 1, 'mk.task.reviewUi', 'qa', 'Read', 'office/web/export.js'],
+        ['timsum-r', 'timsum', 'claude', 'subagent', 1, 'mk.task.designExport', 'design', 'Edit', 'office/web/style.css'],
+        ['kanom-r', 'kanom', 'claude', 'spawn', 1, 'mk.task.researchData', 'research', 'WebSearch', 'small group suppression'],
+      ];
+      // the task type comes with the delegation (Agent tool input) → they walk in straight to that room …
+      team.forEach(([aid, role, eng, via, index, key, type], i) => {
+        // ขนม is asked last, once the Library is full → it works from the living room
+        at(aid === 'kanom-r' ? 13500 : 200 + i * 300, () => {
+          emit(role, eng, aid, 'subagent_spawn', O.t(key), { sessionId: sid, parentAgentId: boss, via, index });
+          const a = st.agents.get(aid);
+          if (a) a.taskType = aid === 'phayu-r1' ? 'dev' : type; // … except พายุ #1, whose brief read like dev work
+        });
+      });
+      at(2200, () => emit('angpao', ses.engine, boss, 'status', '', { status: 'thinking', activity: '' }));
+      team.forEach(([aid, role, eng, , , , , tool, file], i) => {
+        at(aid === 'kanom-r' ? 15000 : 2600 + i * 400, () => emit(role, eng, aid, 'tool_start', `${tool} ${file}`, { tool, file }));
+      });
+      // … until the live hint (most of its last tool calls are WebSearch/WebFetch) re-seats it: it picks up the
+      // laptop at its dev desk and walks to the Library
+      [10500, 11200, 11900].forEach((ms, k) => at(ms, () => emit('phayu', 'claude', 'phayu-r1', 'tool_start', `WebSearch csv library ${k + 1}`, { tool: 'WebSearch', file: `csv library ${k + 1}` })));
+      at(12200, () => {
+        const a = st.agents.get('phayu-r1');
+        if (a) a.taskType = 'research';
+        scheduleState();
+      });
+      // a repeated Codex line (r9 QA: shown once with a count in the drawer)
+      for (let k = 0; k < 4; k++) at(6000 + k * 300, () => emit('taifoon', 'codex', 'taifoon-r', 'tool_start', 'codex: exec', { tool: 'exec' }));
+    }
+
+    function startScene() {
+      heartbeat();
+      if (SCENE === 'roam') {
+        const s = [...st.sessions.values()].find((x) => x.engine === 'claude');
+        roam(s);
+        return;
+      }
+      if (SCENE === 'empty' || SCENE === 'sleeping' || SCENE === 'new-persona' || SCENE === 'add-folder') return;
+      if (SCENE === 'delegation' || SCENE === 'working' || SCENE === 'two') {
+        const s = [...st.sessions.values()].find((x) => x.engine === 'claude');
+        if (SCENE === 'working' || SCENE === 'two') {
+          // jump ahead: run the timeline fast so everyone is already at a desk
+          delegate(s, true);
+        } else at(1200, () => delegate(s, false));
+        return;
+      }
+      // default story: wait for the visitor; start a session ourselves if nobody does
+      at(9000, () => {
+        if ([...st.sessions.values()].some((s) => s.state !== 'ended')) return;
+        const s = addSession('claude', 'session-start', { status: 'running' });
+        sessionTurn(s, '/session-start', null);
+      });
+    }
+
+    return {
+      mode: 'mock',
+      start(handlers) {
+        h = handlers;
+        seed();
+        h.onStatus('mock');
+        h.onState(snapshot());
+        startScene();
+        return Promise.resolve();
+      },
+      stop() {
+        stopped = true;
+        timers.forEach(clearTimeout);
+        timers = [];
+        clearTimeout(stateTimer);
+        h = null;
+      },
+      getJSON(path) {
+        if (path === '/api/workspace') {
+          return Promise.resolve({ name: 'demo-app', root: '/mock/workspace-demo-app/agents-workflow', folders: [
+            { name: 'agents-workflow', path: '/mock/workspace-demo-app/agents-workflow' },
+            { name: O.t('mk.app'), path: '/mock/workspace-demo-app/demo-app' },
+          ] });
+        }
+        if (path === '/api/skills') {
+          const sk = (name, key, engines, userInvocable) => ({ name, description: O.t(key), engines, userInvocable: userInvocable !== false });
+          return Promise.resolve([
+            sk('codex-review', 'mk.skill.codexReview', ['codex']),
+            sk('initproject', 'mk.skill.initproject', ['claude']),
+            sk('internal-helper', 'mk.skill.internal', ['claude', 'codex'], false),
+            sk('session-end', 'mk.skill.sessionEnd', ['claude', 'codex']),
+            sk('session-start', 'mk.skill.sessionStart', ['claude', 'codex']),
+            sk('ui-ux-pro-max', 'mk.skill.uiux', ['claude']),
+          ]);
+        }
+        if (path === '/api/chats') {
+          const chats = [...st.chats.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+            .map(({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind }) => ({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind }));
+          return Promise.resolve({ chats, running: chats.filter((c) => c.status === 'running').length, max: 3 });
+        }
+        if (path === '/api/folders') return new Promise((r) => setTimeout(() => r(folderView()), 250));
+        const pm = /^\/api\/proposals\/([^/]+)$/.exec(path);
+        if (pm) {
+          const pp = proposals.get(decodeURIComponent(pm[1]));
+          if (!pp) return Promise.reject(Object.assign(new Error('unknown_proposal'), { status: 404 }));
+          return new Promise((r) => setTimeout(() => r({ ok: true, proposal: full(pp) }), 200));
+        }
+        if (path === '/api/sessions') return Promise.resolve({ sessions: [...st.sessions.values()].map((x) => Object.assign({}, x)) });
+        const am = /^\/api\/agent\/([^/]+)$/.exec(path);
+        if (am) {
+          const a = st.agents.get(decodeURIComponent(am[1]));
+          if (!a) return Promise.reject(Object.assign(new Error('unknown agent'), { status: 404 }));
+          const media = a.media.map((m) => Object.assign({}, m, { url: mediaStore.has(m.path) ? mediaStore.get(m.path).url : m.url }));
+          return Promise.resolve({ agent: Object.assign({}, a, { feed: a.feed.slice(), files: a.files.slice(), media, stop: stopInfo(a), continue: { supported: !RUNNING(a) && a.via !== 'subagent' } }) });
+        }
+        return Promise.reject(new Error('unknown endpoint'));
+      },
+      /** simulated stream: start → tool → text chunks → done (synthetic text only) */
+      streamChat(chatId, hh) {
+        const chat = st.chats.get(chatId);
+        if (!chat) {
+          setTimeout(() => hh.error && hh.error({ message: 'unknown chat' }), 50);
+          return () => {};
+        }
+        const ses = st.sessions.get(chatId);
+        if (ses) {
+          if (!chat.pending) {
+            // nothing queued (re-attach after the turn finished)
+            setTimeout(() => hh.done && hh.done({ ok: true, status: chat.status }), 100);
+            return () => {};
+          }
+          const msg = chat.pending;
+          chat.pending = null;
+          return sessionTurn(ses, msg, hh);
+        }
+        const agentId = `${chat.role}-${chat.engine}-${chat.chatId.slice(5)}`;
+        const tl = [];
+        const later = (ms, fn) => tl.push(setTimeout(fn, ms));
+        chat.timers = tl;
+        if (!st.agents.has(agentId)) newAgent(agentId, chat.role, chat.engine, { via: 'console', task: chat.title, sessionId: chat.sessionId || null });
+        chat.onDone = (d) => {
+          chat.updatedAt = iso();
+          emit(chat.role, chat.engine, agentId, 'subagent_done', 'console: ' + chat.title, { report: d && d.summary });
+          hh.done && hh.done(d);
+        };
+        const pong = /pong/i.test(chat.lastMessage || '');
+        // round 11: "read ~/Downloads …" → refused (ask the owner) until the folder is allowed; "export / file" → a file card
+        const msg = chat.lastMessage || '';
+        // a "continue" after an access card picks the same task up again
+        // r11 extra cases: "~/.ssh" → a card that can't be approved (reason hidden); "specs" → asks to upgrade read → write
+        const special = /\.ssh/i.test(msg)
+          ? { tool: 'Read', op: 'read', path: HOME + '/.ssh/config', folder: { path: HOME + '/.ssh', display: '~/.ssh' }, approvable: false, reason: 'hidden', current: null }
+          : /specs/i.test(msg) && !allowed(HOME + '/Documents/specs/x', 'write')
+            ? { tool: 'Write', op: 'write', path: HOME + '/Documents/specs/export-spec.md', folder: { path: HOME + '/Documents/specs', display: '~/Documents/specs' }, approvable: true, current: allowed(HOME + '/Documents/specs/x', 'read') ? 'read' : null }
+            : null;
+        if (special) {
+          const perm3 = (ROLES.find((r) => r.id === chat.role) || ROLES[1]).permissions[chat.mode === 'plan' ? 'plan' : 'work'];
+          later(150, () => hh.start && hh.start({ chatId, role: chat.role, engine: chat.engine, mode: chat.mode, permissions: perm3, cwd: chat.cwd }));
+          later(600, () => hh.tool && hh.tool({ tool: special.tool, summary: special.tool + ' ' + tilde(special.path) }));
+          later(1000, () => {
+            const id = rid('acc_');
+            const d = Object.assign({ id, chatId, agentId, role: chat.role, engine: chat.engine, display: tilde(special.path) }, special);
+            if (special.approvable) {
+              accessReqs.set(id, d);
+              chat.awaitingAccess = true;
+            }
+            hh.access && hh.access(d);
+          });
+          later(1500, () => hh.delta && hh.delta({ text: O.t(special.approvable ? 'mk.reply.needAccess' : 'mk.reply.blocked', { path: special.folder.display }) }));
+          later(1900, () => {
+            chat.status = 'done';
+            chat.onDone({ ok: true, status: 'done', exitCode: 0 });
+            scheduleState();
+          });
+          return () => tl.forEach(clearTimeout);
+        }
+        const wantsDownloads = /downloads|ดาวน์โหลด/i.test(msg) || !!chat.awaitingAccess;
+        chat.awaitingAccess = false;
+        if (wantsDownloads || /export|file|csv|ไฟล์|สรุป/i.test(msg) || chat.lastFiles) {
+          const perm2 = (ROLES.find((r) => r.id === chat.role) || ROLES[1]).permissions[chat.mode === 'plan' ? 'plan' : 'work'];
+          const src = HOME + '/Downloads/term-scores.csv';
+          later(150, () => {
+            hh.start && hh.start({ chatId, role: chat.role, engine: chat.engine, mode: chat.mode, permissions: perm2, cwd: chat.cwd, attachments: chat.lastAttachments || 0 });
+            emit(chat.role, chat.engine, agentId, 'prompt', 'console: ' + chat.title, { index: 1 });
+          });
+          if (wantsDownloads && !allowed(src, 'read')) {
+            later(700, () => hh.tool && hh.tool({ tool: 'Read', summary: 'Read ~/Downloads/term-scores.csv' }));
+            later(1200, () => {
+              // the server's chat SSE `access_request` shape (พายุ r11)
+              const id = rid('acc_');
+              const d = { id, chatId, agentId, role: chat.role, engine: chat.engine, tool: 'Read', op: 'read', path: src, display: tilde(src),
+                folder: { path: HOME + '/Downloads', display: '~/Downloads' }, approvable: true, current: null };
+              accessReqs.set(id, d);
+              chat.awaitingAccess = true;
+              hh.access && hh.access(d);
+              emit(chat.role, chat.engine, agentId, 'status', O.t('mk.acc.waiting'), { status: 'waiting' });
+            });
+            later(1700, () => hh.delta && hh.delta({ text: O.t('mk.reply.needAccess', { path: '~/Downloads' }) }));
+            later(2100, () => {
+              chat.status = 'done';
+              chat.onDone({ ok: true, status: 'done', exitCode: 0, summary: O.t('mk.reply.needAccess', { path: '~/Downloads' }) });
+              scheduleState();
+            });
+            return () => tl.forEach(clearTimeout);
+          }
+          if (wantsDownloads) later(600, () => hh.tool && hh.tool({ tool: 'Read', summary: 'Read ~/Downloads/term-scores.csv' }));
+          later(1100, () => hh.tool && hh.tool({ tool: 'Write', summary: 'Write exports/term-summary.csv' }));
+          later(1700, () => {
+            const f = produceFile('/mock/workspace-demo-app/agents-workflow/exports/term-summary.csv', ['2569-1,128,71.4', '2569-2,131,73.0']);
+            hh.file && hh.file(f);
+            emit(chat.role, chat.engine, agentId, 'tool_start', 'Write exports/term-summary.csv', { tool: 'Write', file: 'exports/term-summary.csv' });
+          });
+          later(2300, () => hh.delta && hh.delta({ text: O.t('mk.reply.file') }));
+          later(2800, () => {
+            chat.status = 'done';
+            chat.onDone({ ok: true, status: 'done', exitCode: 0, summary: O.t('mk.reply.file') });
+            scheduleState();
+          });
+          return () => tl.forEach(clearTimeout);
+        }
+        const makesImage = !pong && (chat.role === 'timsum' || /image|banner|draw|รูป|แบนเนอร์|วาด/i.test(chat.lastMessage || ''));
+        let reply = pong ? ['pong'] : chat.role === 'bonus'
+          ? [O.t('mk.reply.bonus.1'), O.t('mk.reply.bonus.2'), O.t('mk.reply.bonus.3')]
+          : [O.t('mk.reply.1'), O.t('mk.reply.2'), O.t('mk.reply.3')];
+        if (makesImage) reply = [O.t('mk.reply.1'), O.t('mk.reply.image')];
+        if (chat.lastAttachments) reply = [O.t('mk.reply.sawImage')].concat(makesImage ? [O.t('mk.reply.image')] : []);
+        const perm = (ROLES.find((r) => r.id === chat.role) || ROLES[1]).permissions[chat.mode === 'plan' ? 'plan' : 'work'];
+        later(150, () => {
+          hh.start && hh.start({ chatId, role: chat.role, engine: chat.engine, mode: chat.mode, permissions: perm, cwd: chat.cwd, attachments: chat.lastAttachments || 0 });
+          if (chat.lastAttachments) mediaEvent(chat.role, chat.engine, agentId, 'attached', chat.lastAttachmentBytes || 0, 'console');
+          emit(chat.role, chat.engine, agentId, 'prompt', 'console: ' + chat.title, { index: 1 });
+        });
+        let t = 700;
+        if (!pong) {
+          later(t, () => {
+            const tool = chat.role === 'bonus' ? { tool: 'WebSearch', summary: 'WebSearch SSE vs WebSocket localhost' } : { tool: 'Read', summary: 'Read office/web/style.css' };
+            hh.tool && hh.tool(tool);
+            emit(chat.role, chat.engine, agentId, 'tool_start', tool.summary, { tool: tool.tool, file: tool.summary.split(' ').slice(1).join(' ') });
+          });
+          t += 900;
+        }
+        reply.forEach((txt) => {
+          later(t, () => hh.delta && hh.delta({ text: txt }));
+          t += 900;
+        });
+        if (makesImage) {
+          later(t - 600, () => {
+            hh.tool && hh.tool({ tool: 'Write', summary: 'Write assets/banner-mock.png' });
+            emit(chat.role, chat.engine, agentId, 'tool_start', 'Write assets/banner-mock.png', { tool: 'Write', file: 'assets/banner-mock.png' });
+          });
+          later(t - 200, async () => {
+            const m = await produceImage('assets/banner-mock.png');
+            if (!m || chat.status !== 'running') return;
+            hh.media && hh.media({ path: 'assets/banner-mock.png', url: m.url, kind: 'produced', bytes: m.bytes });
+            mediaEvent(chat.role, chat.engine, agentId, 'produced', m.bytes, 'console', 'assets/banner-mock.png');
+          });
+          t += 400;
+        }
+        later(t, () => {
+          chat.status = 'done';
+          chat.onDone({ ok: true, status: 'done', exitCode: 0, summary: reply[reply.length - 1] });
+          scheduleState();
+        });
+        return () => tl.forEach(clearTimeout);
+      },
+      upload(file) {
+        return new Promise((resolve, reject) => {
+          if (file.size > 10 * 1024 * 1024) return reject(Object.assign(new Error('too big'), { status: 413 }));
+          if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+            // round 11: any other file type is kept as-is and passed to the agent by path (.office/uploads/…)
+            return setTimeout(() => {
+              const uid = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+              uploads.set(uid, { url: '', bytes: file.size, kind: 'file' });
+              resolve({ ok: true, id: uid, url: '', kind: 'file', ext: (/\.([a-z0-9]+)$/i.exec(file.name) || [])[1] || '', name: file.name, mime: file.type || 'application/octet-stream', bytes: file.size });
+            }, 400);
+          }
+          const img = new Image();
+          const url = URL.createObjectURL(file);
+          const done = (w, hgt) => setTimeout(() => {
+            const uid = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+            uploads.set(uid, { url, bytes: file.size });
+            resolve({ ok: true, id: uid, url, name: file.name, mime: file.type, bytes: file.size, w, h: hgt });
+          }, 500);
+          img.onload = () => done(img.naturalWidth, img.naturalHeight);
+          img.onerror = () => done(undefined, undefined);
+          img.src = url;
+        });
+      },
+      deleteUpload(uid) {
+        const u = uploads.get(uid);
+        if (u) URL.revokeObjectURL(u.url);
+        return Promise.resolve({ ok: true, deleted: uploads.delete(uid) });
+      },
+      sign(items) {
+        return this.post('/api/media/sign', { items });
+      },
+      /** PATCH /api/sessions/:id {title} — rename (round 9); PATCH /api/folders {op, path, mode} (round 11) */
+      /** DELETE /api/folders { path } (round 14) — removes from the .code-workspace and the team's access */
+      del(path, body) {
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            if (path !== '/api/folders') return reject(Object.assign(new Error('unknown endpoint'), { status: 404 }));
+            try {
+              const p = expand(body && body.path);
+              resolve(Object.assign(folderPatch({ path: p, mode: null }), { removed: { path: p, display: tilde(p) } }));
+            } catch (e) {
+              reject(e);
+            }
+          }, 250);
+        });
+      },
+      patch(path, body) {
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            if (/^\/api\/proposals\/[^/]+$/.test(path)) {
+              try {
+                return resolve(editProposal(decodeURIComponent(path.split('/')[3]), body && body.changes));
+              } catch (e) {
+                return reject(e);
+              }
+            }
+            if (path === '/api/folders') {
+              try {
+                return resolve(folderPatch(body));
+              } catch (e) {
+                return reject(e);
+              }
+            }
+            const m = /^\/api\/sessions?\/([^/]+)$/.exec(path);
+            const ses = m && st.sessions.get(decodeURIComponent(m[1]));
+            if (!ses) return reject(Object.assign(new Error('unknown session'), { status: 404 }));
+            const t = String((body && body.title) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+            ses.title = t || 'session-start';
+            ses.titleSource = t ? 'user' : 'default';
+            ses.updatedAt = iso();
+            const chat = st.chats.get(ses.chatId);
+            if (chat) chat.title = t;
+            scheduleState();
+            resolve({ ok: true, sessionId: ses.sessionId, title: ses.title, titleSource: ses.titleSource });
+          }, 150);
+        });
+      },
+      post(path, body) {
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            try {
+              const sm = /^\/api\/session\/([^/]+)\/(resume|pause|end)$/.exec(path);
+              const ag = /^\/api\/agent\/([^/]+)\/stop$/.exec(path);
+              if (sm) {
+                const ses = st.sessions.get(decodeURIComponent(sm[1]));
+                if (!ses) return reject(new Error('unknown session'));
+                if (ses.state === 'ended') return reject(Object.assign(new Error('this session has ended'), { status: 409 }));
+                if (sm[2] === 'resume') {
+                  if (ses.state === 'paused') Object.assign(ses, { state: 'active', resumedAt: iso(), updatedAt: iso() });
+                  if (!st.agents.has(ses.agentId)) newAgent(ses.agentId, 'angpao', ses.engine, { sessionId: ses.sessionId, via: 'session', status: 'idle', task: ses.title });
+                  scheduleState();
+                  return resolve({ ok: true, state: ses.state });
+                }
+                if (sm[2] === 'pause') {
+                  ses.state = 'paused';
+                  scheduleState();
+                  return resolve({ ok: true, state: 'paused' });
+                }
+                return requestEnd(ses, body && body.policy).then(resolve, reject);
+              }
+              if (ag) {
+                const a = st.agents.get(decodeURIComponent(ag[1]));
+                if (!a) return reject(new Error('unknown agent'));
+                const s = stopInfo(a);
+                if (!s.supported) return reject(Object.assign(new Error(s.reason), { status: 409 }));
+                emit(a.role, a.engine, a.agentId, 'stop', O.t('mk.stopped'), { report: O.t('mk.stopped') });
+                return resolve({ ok: true, stopped: true });
+              }
+              if (path === '/api/session') {
+                // new session (contract A): the server creates the อั่งเปา chat and runs session-start itself
+                const engine = (body && body.engine) === 'codex' ? 'codex' : 'claude';
+                if (st.limits[engine] && st.limits[engine].level === 'hit') return reject(new Error(engine + ' is at its usage limit'));
+                const ses = addSession(engine, 'session-start', { status: 'running' });
+                const chat = st.chats.get(ses.chatId);
+                chat.pending = '/session-start';
+                newAgent(ses.agentId, 'angpao', engine, { sessionId: ses.sessionId, via: 'session', status: 'thinking', task: ses.title });
+                scheduleState();
+                return resolve({ ok: true, chatId: ses.chatId, sessionId: ses.sessionId, agentId: ses.agentId, skill: 'session-start', sessionKey: chat.sessionKey, kind: 'session' });
+              }
+              if (path === '/api/handoff') {
+                const role = (body && body.role) || 'phayu';
+                const agentId = doHandoff(role);
+                const chat = { chatId: rid('chat_'), sessionKey: 'thr-' + Math.random().toString(36).slice(2, 8), role, engine: 'codex', mode: 'work', title: O.t('mk.continueHandoff'), status: 'running', updatedAt: iso(), cwd: 'agents-workflow', lastMessage: '(handoff)' };
+                st.chats.set(chat.chatId, chat);
+                resolve({ ok: true, role, agentId, chatId: chat.chatId, sessionKey: chat.sessionKey });
+              } else if (path === '/api/request') {
+                if (!body || !body.toRole || !body.task) return reject(new Error(O.t('mk.incomplete')));
+                const r = busRequest(body.toRole, body.toEngine, body.need, O.truncate(body.task, 140), O.t('mk.fromYou'));
+                resolve({ ok: true, reqId: r.reqId });
+              } else if (path === '/api/chat') {
+                const att = (body && Array.isArray(body.attachments) ? body.attachments : []).filter((x) => uploads.has(x));
+                if (body && Array.isArray(body.attachments) && body.attachments.length > 4) return reject(new Error('at most 4 images per message'));
+                if (!body || (!body.message && !att.length)) return reject(new Error('message is required'));
+                const lim = st.limits[body.engine];
+                if (lim && lim.level === 'hit') return reject(new Error(body.engine + ' is at its usage limit'));
+                let chat = body.chatId && st.chats.get(body.chatId);
+                if (chat && chat.status === 'running') return reject(new Error('this chat is still running'));
+                if (body.role === 'angpao') {
+                  // อั่งเปา = a session (new one, or a turn in an existing one)
+                  let ses = chat ? st.sessions.get(chat.chatId) : null;
+                  if (ses && ses.state === 'ended') return reject(Object.assign(new Error('this session has ended — start a new session'), { status: 409 }));
+                  if (!ses) {
+                    ses = addSession(body.engine, O.truncate(body.message || 'session', 60), { status: 'running' });
+                    chat = st.chats.get(ses.chatId);
+                  }
+                  chat.pending = body.message || '';
+                  // like the server (round 9): the first real message names the session
+                  if (/^[/$]?session-start/.test(ses.title || '') && body.message && !/^[/$]/.test(body.message)) ses.title = chat.title = O.truncate(body.message.replace(/\s+/g, ' ').trim(), 60);
+                  chat.status = 'running';
+                  ses.status = 'running';
+                  if (ses.state === 'paused') Object.assign(ses, { state: 'active', resumedAt: iso() });
+                  if (!st.agents.has(ses.agentId)) newAgent(ses.agentId, 'angpao', ses.engine, { sessionId: ses.sessionId, via: 'session', status: 'thinking', task: ses.title });
+                  else st.agents.get(ses.agentId).status = 'thinking';
+                  scheduleState();
+                  return resolve({ ok: true, chatId: chat.chatId, sessionKey: chat.sessionKey, agentId: ses.agentId, sessionId: ses.sessionId });
+                }
+                if (!chat) {
+                  const ses = null; // a direct chat (Advanced) is not part of any session (round 9)
+                  chat = { chatId: rid('chat_'), sessionKey: 'ses-' + Math.random().toString(36).slice(2, 8), role: body.role, engine: body.engine, mode: body.mode, title: O.truncate(body.message || '🖼️', 60), status: 'running', updatedAt: iso(), cwd: 'agents-workflow', kind: 'direct', sessionId: ses ? ses.sessionId : null };
+                  st.chats.set(chat.chatId, chat);
+                }
+                chat.status = 'running';
+                chat.lastMessage = body.message || '';
+                chat.lastAttachments = att.filter((x) => uploads.get(x).kind !== 'file').length;
+                chat.lastFiles = att.filter((x) => uploads.get(x).kind === 'file').length;
+                chat.lastAttachmentBytes = att.reduce((n, x) => n + uploads.get(x).bytes, 0);
+                chat.updatedAt = iso();
+                scheduleState();
+                resolve({ ok: true, chatId: chat.chatId, sessionKey: chat.sessionKey, agentId: `${chat.role}-${chat.engine}-${chat.chatId.slice(5)}` });
+              } else if (/^\/api\/chat\/[^/]+\/stop$/.test(path)) {
+                const chat = st.chats.get(decodeURIComponent(path.split('/')[3]));
+                if (chat && chat.timers) chat.timers.forEach(clearTimeout);
+                if (chat && chat.status === 'running') {
+                  chat.status = 'stopped';
+                  if (chat.onDone) chat.onDone({ ok: false, status: 'stopped', exitCode: null });
+                }
+                resolve({ ok: true, stopped: true });
+              } else if (path === '/api/media/sign') {
+                const items = (body && Array.isArray(body.items) ? body.items : []).map((it) => {
+                  if (it.path && mediaStore.has(it.path)) return { path: it.path, url: mediaStore.get(it.path).url, bytes: mediaStore.get(it.path).bytes };
+                  if (it.uploadId && uploads.has(it.uploadId)) return { uploadId: it.uploadId, url: uploads.get(it.uploadId).url };
+                  return Object.assign({}, it, { error: 'not found' });
+                });
+                resolve({ ok: true, items });
+              } else if (path === '/api/folders/check') {
+                const p = expand(body && body.path);
+                const bad = !p || !/^[/~]/.test(String(body && body.path).trim()) ? 'bad_path' : folderRefusal(p);
+                const listed = [...folders.roots, ...folders.extra].find((f) => f.path === p);
+                resolve({ ok: true, check: { input: body && body.path, path: p, display: tilde(p), exists: bad !== 'not_found', isDir: true, ok: !bad && !listed,
+                  suggestedName: p.split('/').filter(Boolean).pop() || '', git: bad || !/site|repo|app/i.test(p) ? null : { repo: true, branch: 'main' },
+                  listed: listed ? { inVSCode: folders.roots.includes(listed), access: listed.mode || 'write', source: folders.roots.includes(listed) ? 'workspace' : 'extra' } : null,
+                  error: bad ? { code: bad, message: bad, th: '' } : null } });
+              } else if (path === '/api/folders') {
+                const p = expand(body && body.path);
+                if ([...folders.roots, ...folders.extra].some((f) => f.path === p)) return reject(Object.assign(new Error('already_listed'), { status: 400, code: 'already_listed' }));
+                try {
+                  resolve(Object.assign(folderPatch({ path: body.path, mode: body.mode || 'read', name: body.name, vscode: body.vscode !== false }), { added: { path: p, display: tilde(p) } }));
+                } catch (e) {
+                  reject(e);
+                }
+              } else if (/^\/api\/proposals\/[^/]+$/.test(path)) {
+                resolve(decideProposal(decodeURIComponent(path.split('/')[3]), body));
+              } else if (/^\/api\/persona\/[^/]+\/draw$/.test(path)) {
+                resolve(redraw(decodeURIComponent(path.split('/')[3])));
+              } else if (/^\/api\/access\/[^/]+$/.test(path)) {
+                const d = accessReqs.get(decodeURIComponent(path.split('/')[3]));
+                if (!d) return reject(Object.assign(new Error('unknown_request'), { status: 404, code: 'unknown_request' }));
+                accessReqs.delete(d.id);
+                const dec = body && body.decision;
+                if (dec === 'read' || dec === 'write') folderPatch({ path: d.folder.path, mode: dec });
+                resolve({ ok: true, decision: dec, folders: folderView() });
+              } else if (path === '/api/files/save') {
+                const to = expand(body && body.folder);
+                const f = folders.extra.find((x) => x.path === to && x.mode === 'write');
+                if (!f) return reject(Object.assign(new Error('bad_folder'), { status: 403, code: 'bad_folder' }));
+                const name = String((body && body.path) || '').split('/').pop();
+                resolve({ ok: true, savedTo: { path: to + '/' + name, display: tilde(to + '/' + name) } });
+              } else if (path === '/api/limit') {
+                emit('user', body.engine, null, 'limit', O.t('mk.setLimit', { engine: body.engine, level: body.level }), { level: body.level, usedPercent: null, source: 'manual' });
+                resolve({ ok: true });
+              } else reject(new Error('unknown endpoint'));
+            } catch (err) {
+              reject(err);
+            }
+          }, 350);
+        });
+      },
+    };
+  };
+})();

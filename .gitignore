@@ -12,3 +12,13 @@ Thumbs.db
 
 # Workspace state created by running the template locally
 .upgrade-backup-*/
+
+# Virtual Office runtime data (if the office is run from the template itself)
+.office/
+
+# Fonts are never committed or published (bring-your-own font lives in <workspace>/.office/fonts/)
+*.ttf
+*.otf
+*.ttc
+*.woff
+*.woff2

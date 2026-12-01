@@ -1,0 +1,368 @@
+// Follow Codex JSONL rollouts and publish their redacted Office events. Console thread ownership
+// comes from chats.json, written on thread.started. Inherited notify env never assigns ownership.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { officePaths, readJson, writeJson, isInside } from './paths.mjs';
+import { appendEvent, tailEvents, validCodexId } from './events.mjs';
+import { fromCodexRateLimits, recordLimit, textLooksLimited } from './limits.mjs';
+import { shortCommand, execInputSummary } from './redact.mjs';
+import { matchRoleId, roster } from './team.mjs';
+import { codexNotifyDir, codexOwnersDir } from './codex-ingest.mjs';
+
+const RECENT_MS = 6 * 3600 * 1000;
+const HELPER = 'unassigned';
+const CALLS = new Set(['function_call', 'custom_tool_call', 'local_shell_call']);
+const RESULTS = new Set(['function_call_output', 'custom_tool_call_output']);
+const TERMINAL = new Map([['completed', 0], ['errored', 1], ['failed', 1], ['shutdown', 1], ['cancelled', 1]]);
+const turnKey = (threadId, turnId) => `${threadId}.${turnId}`;
+const entries = (dir) => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+const json = (value) => {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+};
+
+export const codexSessionsDir = (env = process.env) => path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+
+const recentRollouts = (base) => {
+  const out = [];
+  for (let back = 0; back < 2; back++) {
+    const day = new Date();
+    day.setDate(day.getDate() - back);
+    const dir = path.join(base, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+    for (const f of entries(dir)) if (f.isFile() && f.name.startsWith('rollout-') && f.name.endsWith('.jsonl')) out.push(path.join(dir, f.name));
+  }
+  return out;
+};
+
+const archivedRollouts = function* (dir) {
+  for (const f of entries(dir)) {
+    const file = path.join(dir, f.name);
+    if (f.isDirectory()) yield* archivedRollouts(file);
+    else if (f.isFile() && f.name.startsWith('rollout-') && f.name.endsWith('.jsonl')) yield file;
+  }
+};
+
+const readMeta = (file) => {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 4 * 1024 * 1024));
+    const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+    const end = buf.indexOf(10, 0);
+    if (end < 0 || end >= bytes) return null;
+    const meta = json(buf.toString('utf8', 0, end));
+    return meta?.type === 'session_meta' ? { ...meta.payload, timestamp: meta.payload?.timestamp || meta.timestamp } : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onEvent = () => {} } = {}) => {
+  const p = officePaths(root);
+  const stateFile = path.join(p.cache, 'codex-watch.json');
+  const notifyDir = codexNotifyDir(root);
+  const saved = readJson(stateFile, {}) || {};
+  const state = saved.version === 2 ? saved : { version: 2, threads: {}, stops: {} };
+  let dirty = false;
+  // Recover a Stop appended before an interruption that prevented the cursor checkpoint.
+  for (const ev of tailEvents(root).events) {
+    if (ev.engine === 'codex' && ev.kind === 'stop' && validCodexId(ev.sessionId) && validCodexId(ev.detail?.turnId)) {
+      const key = turnKey(ev.sessionId, ev.detail.turnId);
+      if (!state.stops[key]) {
+        state.stops[key] = true;
+        dirty = true;
+      }
+    }
+  }
+  const files = new Map();
+  const ignored = new Set();
+  const lastArchiveLookup = new Map();
+
+  const rememberFile = (file, { recent = false } = {}) => {
+    if (ignored.has(file)) return;
+    try {
+      if (recent && Date.now() - fs.statSync(file).mtimeMs > RECENT_MS) return;
+      const meta = readMeta(file);
+      if (!validCodexId(meta?.id)) return;
+      const child = meta.source?.subagent?.thread_spawn;
+      // Keep structural metadata only. In particular, session_meta can carry base instructions.
+      files.set(meta.id, {
+        file, cwd: meta.cwd, ts: meta.timestamp, parent: child?.parent_thread_id,
+        agentPath: [child?.agent_path, meta.agent_path].find((value) => typeof value === 'string'),
+        agentRole: child?.agent_role || meta.agent_role,
+      });
+      ignored.add(file);
+    } catch {
+      // A partially written or removed file can be retried on the next tick.
+    }
+  };
+
+  const emit = (threadId, owner, partial) => {
+    const ev = appendEvent({
+      engine: 'codex', role: owner.role, agentId: owner.agentId, sessionId: threadId,
+      officeSessionId: owner.officeSessionId, ...partial,
+      detail: { ...(owner.parentAgentId ? { parentAgentId: owner.parentAgentId } : {}), ...partial.detail },
+    }, root);
+    onEvent(ev);
+  };
+
+  const stop = (threadId, owner, { turnId, ts, report, source }) => {
+    if (!validCodexId(turnId)) return;
+    const key = turnKey(threadId, turnId);
+    if (state.stops[key]) return;
+    emit(threadId, owner, {
+      ts, kind: 'stop', summary: report || 'codex turn complete',
+      detail: { turnId, source, ...(report ? { report } : { code: 'codex_turn_complete' }) },
+    });
+    state.stops[key] = true;
+    dirty = true;
+  };
+
+  const done = (threadId, owner, f, { ts, exitCode, report }) => {
+    if (!owner.parentAgentId || f.done || (f.startedAt && Date.parse(ts) < Date.parse(f.startedAt))) return;
+    emit(threadId, owner, {
+      ts, kind: 'subagent_done', summary: report || (exitCode ? 'Codex helper failed' : 'Codex helper finished'),
+      detail: { via: 'subagent', exitCode, report },
+    });
+    f.done = true;
+    dirty = true;
+  };
+
+  const spawnRole = (args) => {
+    const role = matchRoleId(root, args?.task_name) || matchRoleId(root, args?.role);
+    if (role) return role;
+    const prompt = args?.message ?? args?.prompt;
+    if (typeof prompt !== 'string') return null;
+    const roles = new Set();
+    for (const [, marker] of prompt.matchAll(/^[ \t]*(?:[-*][ \t]+)?(?:role|role_id|office_role)[ \t]*[:=][ \t]*([^\r\n]+)$/gim)) {
+      const name = marker.trim().replace(/^[`'"]|[`'"]$/g, '').toLowerCase();
+      const id = matchRoleId(root, name);
+      const definition = roster(root).roles.find((r) => r.id === id);
+      if (definition && [definition.id, definition.name, definition.name_en, ...definition.match].some((alias) => alias.trim().toLowerCase() === name)) roles.add(id);
+    }
+    return roles.size === 1 ? [...roles][0] : null;
+  };
+
+  const handleLine = (threadId, owner, f, o) => {
+    const pl = o?.payload || {};
+    const ts = o?.timestamp;
+    if (o?.type === 'event_msg') {
+      if (pl.type === 'user_message' && pl.message) emit(threadId, owner, { ts, kind: 'prompt', summary: pl.message });
+      else if (pl.type === 'task_started') {
+        f.startedAt = ts;
+        f.turnId = pl.turn_id;
+        f.done = false;
+        emit(threadId, owner, { ts, kind: 'status', summary: 'codex เริ่ม turn', detail: { code: 'codex_turn_start', turnId: pl.turn_id } });
+      } else if (pl.type === 'task_complete') {
+        const report = pl.last_agent_message;
+        stop(threadId, owner, { ts, turnId: pl.turn_id || f.turnId, report, source: 'rollout' });
+        done(threadId, owner, f, { ts, exitCode: 0, report });
+      } else if (pl.type === 'token_count' && pl.rate_limits) {
+        const ev = recordLimit(fromCodexRateLimits(pl.rate_limits), { ...owner, sessionId: threadId }, root);
+        if (ev) onEvent(ev);
+      } else if ((pl.type === 'error' || pl.type === 'stream_error') && textLooksLimited(pl.message)) {
+        const ev = recordLimit({ engine: 'codex', level: 'hit', usedPercent: null, resetAt: null, source: 'transcript' }, { ...owner, sessionId: threadId }, root);
+        if (ev) onEvent(ev);
+      }
+      return;
+    }
+    if (o?.type !== 'response_item') return;
+    if (CALLS.has(pl.type)) {
+      const tool = pl.name || pl.type;
+      const args = json(pl.arguments);
+      const cmd = pl.action?.command || args?.cmd || args?.command;
+      const command = cmd ? shortCommand(cmd) : tool === 'exec' ? execInputSummary(pl.input) : '';
+      const summary = command ? `${tool}: ${command}` : tool;
+      const detail = { tool, command: command || undefined, callId: pl.call_id };
+      if (validCodexId(pl.call_id)) f.calls[pl.call_id] = { detail, summary, ...(tool === 'spawn_agent' ? { role: spawnRole(args) } : {}) };
+      emit(threadId, owner, { ts, kind: 'tool_start', summary, detail });
+    } else if (RESULTS.has(pl.type)) {
+      const call = Object.hasOwn(f.calls, pl.call_id) ? f.calls[pl.call_id] : null;
+      if (!call) return;
+      delete f.calls[pl.call_id];
+      const result = json(pl.output);
+      const output = typeof pl.output === 'string' ? pl.output : pl.output?.output || '';
+      const exit = /^(?:Process )?exit(?:ed with)? code\s*[: ]\s*(-?\d+)/im.exec(output);
+      const ok = !pl.is_error && !result?.is_error && !result?.error &&
+        (exit ? Number(exit[1]) === 0 : result?.exit_code == null || result.exit_code === 0);
+      emit(threadId, owner, { ts, kind: 'tool_end', summary: call.summary, detail: { ...call.detail, ok } });
+      if (call.detail.tool === 'spawn_agent' && ok) {
+        for (const key of [result?.agent_id, result?.thread_id, result?.agent_path]) {
+          if (validCodexId(key) || /^\/root\/[\w/-]+$/.test(key || '')) f.children[key] = call.role;
+        }
+      } else if (call.detail.tool === 'wait_agent' && !result?.timed_out && result?.status && typeof result.status === 'object') {
+        for (const [id, status] of Object.entries(result.status)) {
+          const label = typeof status === 'string' ? status.toLowerCase() : Object.keys(status || {}).find((x) => TERMINAL.has(x.toLowerCase()))?.toLowerCase();
+          if (TERMINAL.has(label) && (validCodexId(id) || /^\/root\/[\w/-]+$/.test(id))) {
+            f.completed ||= {};
+            f.completed[id] = { ts, exitCode: TERMINAL.get(label) };
+          }
+        }
+      }
+    } else if (pl.type === 'web_search_call') {
+      emit(threadId, owner, { ts, kind: 'tool_start', summary: 'WebSearch', detail: { tool: 'WebSearch' } });
+    }
+  };
+
+  const scan = (threadId, owner, { rollouts }) => {
+    const meta = files.get(threadId);
+    if (!meta) return;
+    let f = state.threads[threadId];
+    if (!f) {
+      const old = saved.files?.[meta.file];
+      // Preserve old cursors; the old watcher recorded stops without a turn id.
+      f = state.threads[threadId] = { file: meta.file, offset: old?.mine ? old.offset : 0, calls: {}, children: {} };
+      if (owner.parentAgentId) {
+        emit(threadId, owner, { ts: meta.ts, kind: 'subagent_spawn', summary: 'Codex helper started', detail: { via: 'subagent' } });
+      } else if (!old?.mine) emit(threadId, owner, { ts: meta.ts, kind: 'session_start', summary: 'codex session' });
+      dirty = true;
+    }
+    if (!rollouts || fs.statSync(meta.file).size <= f.offset) return;
+    const fd = fs.openSync(meta.file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size <= f.offset) return;
+      const buf = Buffer.alloc(size - f.offset);
+      const read = fs.readSync(fd, buf, 0, buf.length, f.offset);
+      const end = buf.lastIndexOf(10, read - 1);
+      if (!read || end < 0) return;
+      const lines = buf.toString('utf8', 0, end).split('\n');
+      if (f.offset === 0) lines.shift();
+      for (const line of lines) handleLine(threadId, owner, f, json(line));
+      f.offset += end + 1;
+      dirty = true;
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+
+  for (const f of Object.values(state.threads)) {
+    if (f.file) rememberFile(f.file);
+  }
+
+  const tick = ({ rollouts = true } = {}) => {
+    const owners = new Map();
+    for (const chat of Object.values(readJson(p.chats, {}))) {
+      if (chat.engine !== 'codex' || !chat.agentId || !validCodexId(chat.sessionKey)) continue;
+      owners.set(chat.sessionKey, { agentId: chat.agentId, role: chat.role, officeSessionId: chat.sessionId || (chat.kind === 'session' ? chat.chatId : null) });
+    }
+    for (const f of entries(codexOwnersDir(root))) {
+      const id = path.basename(f.name, '.json');
+      if (!f.isFile() || !f.name.endsWith('.json') || !validCodexId(id) || owners.has(id)) continue;
+      const owner = readJson(path.join(codexOwnersDir(root), f.name), null);
+      if (owner?.agentId) owners.set(id, owner);
+    }
+    const notifications = entries(notifyDir).filter((f) => f.isFile() && f.name.endsWith('.json')).map((f) => {
+      const file = path.join(notifyDir, f.name);
+      return { file, note: readJson(file, null) };
+    });
+    if (rollouts || notifications.length) {
+      for (const file of recentRollouts(sessionsDir)) rememberFile(file, { recent: true });
+      const wanted = new Set([...(rollouts ? owners.keys() : []), ...notifications.map(({ note }) => note?.threadId)]);
+      for (const meta of files.values()) if (meta.parent) wanted.add(meta.parent);
+      for (const id of wanted) {
+        if (!validCodexId(id) || files.has(id) || Date.now() - (lastArchiveLookup.get(id) || 0) < 30_000) wanted.delete(id);
+      }
+      if (wanted.size) {
+        for (const file of archivedRollouts(sessionsDir)) {
+          for (const id of wanted) {
+            if (!file.endsWith(`-${id}.jsonl`)) continue;
+            rememberFile(file);
+            if (files.has(id)) wanted.delete(id);
+            break;
+          }
+          if (!wanted.size) break;
+        }
+        for (const id of wanted) lastArchiveLookup.set(id, Date.now());
+      }
+    }
+    for (const [id, f] of Object.entries(state.threads)) {
+      if (f.external && !owners.has(id)) owners.set(id, { agentId: `codex-${id}`, role: HELPER });
+    }
+    for (const { note } of notifications) {
+      const meta = files.get(note?.threadId);
+      if (note?.external && meta && !meta.parent && typeof meta.cwd === 'string' && isInside(meta.cwd, root) && !owners.has(note.threadId)) {
+        owners.set(note.threadId, { agentId: `codex-${note.threadId}`, role: HELPER });
+      }
+    }
+
+    const seen = new Set();
+    const resolved = new Map();
+    const follow = (id) => {
+      if (seen.has(id)) return resolved.get(id);
+      seen.add(id);
+      const meta = files.get(id);
+      let owner = owners.get(id);
+      if (meta?.parent) {
+        const parent = follow(meta.parent);
+        if (!parent) return null;
+        const children = state.threads[meta.parent]?.children || {};
+        const match = [id, meta.agentPath].find((key) => Object.hasOwn(children, key) && children[key]);
+        const role = (match && children[match]) ||
+          matchRoleId(root, meta.agentPath?.split('/').at(-1)) || matchRoleId(root, meta.agentRole) || HELPER;
+        owner = { agentId: `codex-${id}`, role, parentAgentId: parent.agentId, officeSessionId: parent.officeSessionId };
+      }
+      if (!owner) return null;
+      resolved.set(id, owner);
+      try {
+        scan(id, owner, { rollouts });
+      } catch {
+        // A missing or broken file must not stop ingestion of other threads.
+      }
+      return owner;
+    };
+
+    for (const id of rollouts ? new Set([...owners.keys(), ...files.keys()]) : notifications.map(({ note }) => note?.threadId)) follow(id);
+    for (const [id, owner] of resolved) {
+      const meta = files.get(id);
+      const f = state.threads[id];
+      const pending = state.threads[meta?.parent]?.completed;
+      if (!f || !pending) continue;
+      for (const target of new Set([id, meta.agentPath])) {
+        if (!Object.hasOwn(pending, target)) continue;
+        done(id, owner, f, pending[target]);
+        delete pending[target];
+        dirty = true;
+      }
+    }
+    for (const { file, note } of notifications) {
+      const id = note?.threadId;
+      const owner = resolved.get(id);
+      if (owner) {
+        stop(id, owner, { ...note, source: 'notify' });
+        const f = state.threads[id];
+        if (f && note.external && !owner.parentAgentId && owner.agentId === `codex-${id}` && !f.external) {
+          f.external = true;
+          dirty = true;
+        }
+        // A delayed notify for a previous turn must not finish a reused native helper.
+        if (f && (!f.turnId || f.turnId === note.turnId)) done(id, owner, f, { ...note, exitCode: 0 });
+      } else if (note && Date.now() - Date.parse(note.ts) < RECENT_MS) continue;
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        // A queued duplicate is harmless.
+      }
+    }
+    if (dirty) {
+      try {
+        writeJson(stateFile, state);
+        dirty = false;
+      } catch {
+        // Retry the checkpoint next tick.
+      }
+    }
+  };
+
+  return { tick };
+};
