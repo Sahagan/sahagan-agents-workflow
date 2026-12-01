@@ -22,6 +22,20 @@ import { readEvents } from '../lib/events.mjs';
 import { reduce } from '../lib/reducer.mjs';
 import { mediaConfig } from '../lib/media.mjs';
 import { accessRoots } from '../lib/folders.mjs';
+import { stateDirFor, mintBridgeGrant } from '../lib/fullaccess.mjs';
+import { fullTurnChat } from '../lib/fullturn.mjs';
+
+// v1.7.0: a call from inside a RUNNING FULL console turn (found among this process's own ancestors in the server-private
+// state folder — never from env, flags or the packet) gets a one-shot grant for exactly this packet → the bridge worker
+// inherits Full access. Anything else (standard turns, a Codex sandbox where `ps` is refused, Windows) → null = standard.
+export const fullGrantFor = (root, packetFile, { stateDir = stateDirFor(root), pid = process.pid, info } = {}) => {
+  try {
+    const chatId = fullTurnChat(root, { stateDir, pid, info });
+    return chatId ? mintBridgeGrant(stateDir, packetFile, chatId) : null;
+  } catch {
+    return null;
+  }
+};
 
 const usage = (root) => `usage:
   aw ask --to <role>[@claude|@codex] --task "…" [--own <relpath>]… [--source <path>]… [--accept "…"]…
@@ -103,7 +117,9 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
   if (!args.json) console.error(`🐱 ${packet.taskId} → ${toRole}@${provider} (${profile}) · packet ${rel}${dryRun ? ' · dry-run' : ''}`);
   let res;
   try {
-    res = await dispatch({ root, packetFile: file, provider, profile, wait, dryRun, env });
+    const fullGrant = dryRun ? null : fullGrantFor(root, file);
+    if (fullGrant && !args.json) console.error('⚠️  Full access inherited from this chat (the user turned it on)');
+    res = await dispatch({ root, packetFile: file, provider, profile, wait, dryRun, env, fullGrant });
   } catch (err) {
     if (!temp) fs.rmSync(file, { force: true }); // nothing was dispatched: drop the raw task text
     throw err;

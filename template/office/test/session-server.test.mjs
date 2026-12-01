@@ -33,9 +33,10 @@ test('sessions end to end: new session runs session-start; teammates scoped; end
   fs.writeFileSync(path.join(root, 'persona', 'kanom.md'), '---\nname: Kanom\noffice:\n  id: kanom\n  name: ขนม\n  name_en: Khanom\n  match: [Data, Analyst]\n  room: hotdesk\n---\nsynthetic persona\n');
   const prompts = path.join(root, 'prompts.txt');
   const bin = fakeBin({
-    claude: `require('fs').appendFileSync(${JSON.stringify(prompts)}, input.slice(0, 40).replace(/\\n/g, ' ') + '\\n');
+    // v1.7.0: a standard Claude turn gets the skill expanded by the office ("# Skill /name" + SKILL.md, persona in front)
+    claude: `require('fs').appendFileSync(${JSON.stringify(prompts)}, ((input.match(/# Skill \\/[a-z-]+/) || [])[0] || input.slice(0, 40)).replace(/\\n/g, ' ') + '\\n');
       const sid = process.argv[process.argv.indexOf('--session-id') + 1] || 'resumed';
-      const fail = process.env.FAKE_END_FAIL === '1' && input.startsWith('/session-end');
+      const fail = process.env.FAKE_END_FAIL === '1' && input.includes('# Skill /session-end');
       [{type:'system',subtype:'init',session_id:sid},{type:'assistant',message:{content:[{type:'text',text:'ok'}]}},{type:'result',subtype: fail ? 'error_during_execution' : 'success',is_error:fail,result:'ok',session_id:sid}].forEach(o => console.log(JSON.stringify(o)));
       process.exit(fail ? 1 : 0);`,
   });
@@ -65,7 +66,7 @@ test('sessions end to end: new session runs session-start; teammates scoped; end
     const sid = ns.body.chatId;
     assert.equal(ns.body.sessionId, sid);
     await waitFor(async () => (await state()).sessions.find((s) => s.sessionId === sid && s.status === 'done'));
-    assert.match(fs.readFileSync(prompts, 'utf8'), /^\/session-start/m);
+    assert.match(fs.readFileSync(prompts, 'utf8'), /^# Skill \/session-start/m);
     let st = await state();
     assert.equal(st.sessions[0].state, 'active');
     const head = st.seats.find((s) => s.key === `session:${sid}`);
@@ -167,6 +168,44 @@ test('sessions end to end: new session runs session-start; teammates scoped; end
     assert.equal(direct.body.kind, 'direct');
     assert.equal((await req(port, 'POST', '/api/chat', { token, body: { role: 'phayu', engine: 'claude', message: 'x', sessionId: 'chat_unknown1' } })).status, 400);
     await waitFor(async () => (await state()).chats.running === 0);
+
+    // ---- v1.7.0 (field report): Stop on a session stops what it started; a stuck session can be force-ended
+    const hand = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
+    const hand2 = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
+    try {
+      const t = new Date().toISOString();
+      const ev2 = (o) => `${JSON.stringify({ v: 1, ts: t, id: `evt_${Math.random().toString(36).slice(2)}`, engine: 'claude', sessionId: null, summary: '', detail: {}, ...o })}\n`;
+      fs.writeFileSync(path.join(root, '.office', 'agents.json'), JSON.stringify({
+        'handoff-angpao-claude-x': { agentId: 'handoff-angpao-claude-x', role: 'angpao', engine: 'claude', pid: hand.pid, status: 'running', sessionId: s2, startedAt: t },
+        'tm-ask': { agentId: 'tm-ask', role: 'phayu', engine: 'claude', pid: hand2.pid, status: 'running', sessionId: s2, startedAt: t },
+      }));
+      fs.appendFileSync(path.join(root, '.office', 'events.jsonl'),
+        ev2({ kind: 'subagent_spawn', role: 'angpao', agentId: 'handoff-angpao-claude-x', officeSessionId: s2, summary: 'handoff claude→claude', detail: { via: 'spawn' } }) +
+        ev2({ kind: 'subagent_spawn', role: 'phayu', agentId: 'tm-ask', officeSessionId: s2, summary: 'work', detail: { via: 'spawn' } }));
+      await waitFor(async () => (await state()).sessions.find((s) => s.sessionId === s2).runningCount === 2);
+      // Stop on the session (no turn running) → its children are stopped anyway
+      const stop = await req(port, 'POST', `/api/chat/${s2}/stop`, { token, body: {} });
+      assert.equal(stop.status, 200);
+      assert.deepEqual(stop.body.children.map((c) => [c.agentId, c.stopped]).sort(), [['handoff-angpao-claude-x', true], ['tm-ask', true]]);
+      await waitFor(() => hand.signalCode !== null && hand2.signalCode !== null);
+      // force end: confirm required; then ended without any skill turn, the cats leave
+      fs.writeFileSync(path.join(root, '.office', 'agents.json'), JSON.stringify({}));
+      const turnsBefore = fs.readFileSync(prompts, 'utf8').split('\n').length;
+      const noConfirm = await req(port, 'POST', `/api/session/${s2}/end`, { token, body: { force: true } });
+      assert.deepEqual([noConfirm.status, noConfirm.body.code], [400, 'confirm_required']);
+      const forced = await req(port, 'POST', `/api/session/${s2}/end`, { token, body: { force: true, confirm: true } });
+      assert.equal(forced.status, 200, JSON.stringify(forced.body));
+      assert.deepEqual([forced.body.forced, forced.body.state], [true, 'ended']);
+      const after = await state();
+      const ended = after.sessions.find((s) => s.sessionId === s2);
+      assert.deepEqual([ended.state, ended.lastError], ['ended', null]);
+      assert.equal(after.seats.find((s) => s.key === `session:${s2}`), undefined, 'อั่งเปา walked out');
+      assert.equal(fs.readFileSync(prompts, 'utf8').split('\n').length, turnsBefore, 'no session-end skill turn ran');
+      assert.equal((await req(port, 'POST', `/api/session/${s2}/end`, { token, body: { force: true, confirm: true } })).status, 409, 'already ended');
+    } finally {
+      hand.kill('SIGKILL');
+      hand2.kill('SIGKILL');
+    }
   } finally {
     delete process.env.FAKE_END_FAIL;
     try {

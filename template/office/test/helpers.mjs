@@ -35,11 +35,21 @@ const LOGIN_OK = `const [c1, c2] = process.argv.slice(2);
 if (c1 === 'auth' && c2 === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' })); process.exit(0); }
 if (c1 === 'login' && c2 === 'status') { console.error('Logged in using ChatGPT'); process.exit(0); }
 `;
+// v1.7.0: `claude -p --input-format stream-json` (every console turn) keeps stdin open. Like the real CLI (2.1.333) the fake
+// handles one user line at a time, echoes it as a replay (--replay-user-messages) and runs the body for it, then waits for
+// the next line until stdin ends. `input` keeps its old meaning: the plain text, or the raw JSON line when it has images.
+const STREAM_JSON_FAKE = `const SJ=process.argv.includes('--input-format')&&process.argv[process.argv.indexOf('--input-format')+1]==='stream-json';
+const REPLAY=process.argv.includes('--replay-user-messages');
+const sjLoop=(run)=>{let buf='';process.stdin.on('data',(c)=>{buf+=c;let i;while((i=buf.indexOf('\\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+1);let o;try{o=JSON.parse(line);}catch{continue;}
+if(o.type==='control_request'){console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:o.request_id}}));if(globalThis.onInterrupt)globalThis.onInterrupt();continue;}
+if(o.type!=='user')continue;const ct=o.message&&o.message.content;const img=Array.isArray(ct)&&ct.some((x)=>x.type!=='text');
+if(REPLAY)console.log(JSON.stringify({type:'user',isReplay:true,message:o.message}));run(img?line+'\\n':Array.isArray(ct)?ct.map((x)=>x.text||'').join(''):String(ct));}});};
+`;
 export const fakeBin = (scripts, { login = true } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-bin-'));
   for (const [name, body] of Object.entries(scripts)) {
     const file = path.join(dir, name);
-    fs.writeFileSync(file, `#!${process.execPath}\n${login ? LOGIN_OK : ''}let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>{${body}});\n`);
+    fs.writeFileSync(file, `#!${process.execPath}\n${login ? LOGIN_OK : ''}${STREAM_JSON_FAKE}const run=(input)=>{${body}};\nif (SJ) sjLoop(run); else {let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>run(input));}\n`);
     fs.chmodSync(file, 0o755);
   }
   return dir;
@@ -54,7 +64,8 @@ export const withPath = (dir) => {
   };
 };
 
-export const rm = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+// retries: a hook process may still be writing its last file when a test cleans up (ENOTEMPTY flake under parallel load)
+export const rm = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 
 export const ev = (kind, extra = {}) => ({
   v: 1,

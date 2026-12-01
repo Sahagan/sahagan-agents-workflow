@@ -1856,3 +1856,128 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .fo-row[data-confirm="true"] { grid-template-areas: "ico main" "conf conf"; }
   .fo-row .fo-confirm { grid-area: conf; }
 }
+
+/* ---------------- v1.7.0: Full access (badge · picker · dialog) · messages sent while a chat works ----------------
+ * r16 UX pass: amber = "set to Full", red = "a Full turn is running right now"; both keep the pixel 2px black edge.
+ * --full-bg is a fixed amber (not --warn, which drops to #b07800 in light theme → 4.4:1 with dark text). */
+:root {
+  --full-bg: #f6c445; --full-fg: #241a00; --full-edge: #000;
+  --full-live-bg: var(--danger-bg); --full-live-fg: #fff;
+  --q-pending-bg: var(--surface-2); --q-pending-edge: var(--border-strong);
+}
+/* header badge */
+.cs-full-badge {
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0;
+  padding: 2px 6px; border: 2px solid var(--full-edge); border-radius: 2px;
+  background: var(--full-bg); color: var(--full-fg); font-size: 0.75rem; line-height: 1.3;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+.cs-full-badge[hidden] { display: none; }
+.cs-full-badge strong { letter-spacing: 0.04em; white-space: nowrap; }
+.cs-full-main { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; } /* icon + label never split */
+.cs-full-badge[data-live="true"] { background: var(--full-live-bg); color: var(--full-live-fg); }
+.cs-full-badge .risk-ico { display: inline-flex; }
+.cs-full-sub { font-weight: 600; }
+.cs-full-sub::before { content: "· "; }
+.cs-full-badge { flex: none; max-width: 100%; }
+/* phone: the badge gets its own row under the title so it never collides with the running-chats counter */
+@media (max-width: 480px) {
+  .cs-head { flex-wrap: wrap; }
+  .cs-head .cs-titles { flex: 1 1 0; }
+  .cs-head .cs-running { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cs-head #csClose { order: 4; }
+  .cs-full-badge { order: 5; flex: 0 1 auto; margin-left: calc(40px + var(--space-2)); }
+}
+
+/* access picker: one pill (icon + select), quiet for Standard, amber for Full */
+.cs-accmode {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 0 0 var(--space-2);
+  background: var(--bg-2); color: var(--text-muted);
+  border: 2px solid var(--border-strong); border-radius: var(--radius);
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.cs-accmode:hover { border-color: var(--text-muted); }
+.cs-accmode:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.cs-accmode-ico { display: inline-flex; }
+.cs-accmode select {
+  min-height: 40px; padding: 0 var(--space-2) 0 2px; font-size: 0.85rem; font-weight: 700; cursor: pointer;
+  background: transparent; color: var(--text); border: 0; border-radius: 0;
+}
+.cs-accmode select:focus-visible { outline: none; } /* the pill shows focus (focus-within) */
+.cs-accmode select option { background: var(--surface); color: var(--text); font-weight: 400; }
+.cs-accmode[data-access="full"] { background: var(--full-bg); color: var(--full-fg); border-color: var(--full-edge); box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45); }
+.cs-accmode[data-access="full"] select { color: var(--full-fg); }
+.cs-perm[data-full="true"] { border-left-color: var(--full-bg); }
+.cs-perm-full {
+  display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; padding: 6px var(--space-2);
+  font-size: 0.8rem; line-height: 1.5; font-weight: 600;
+  color: var(--risk-fg); background: var(--risk-bg); border-left: 3px solid var(--hit); border-radius: 2px;
+}
+
+/* the one-time risk dialog: a thin hazard stripe + icon tile, risks as pixel bullets, the plan-mode line as a reassurance */
+.fa-dialog { border-top: 0; }
+.fa-dialog .dialog-body { position: relative; padding-top: calc(var(--space-4) + 8px); }
+.fa-dialog .dialog-body::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 8px;
+  background: repeating-linear-gradient(-45deg, var(--full-bg) 0 8px, #241a00 8px 16px);
+  border-bottom: 2px solid #000;
+}
+.fa-head { display: flex; align-items: center; gap: var(--space-3); }
+.fa-ico {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px;
+  background: var(--full-bg); color: var(--full-fg); border: 2px solid #000; border-radius: 2px; box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+.fa-lead { margin: 0; font-weight: 600; }
+.fa-risks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fa-risks li { position: relative; padding-left: 18px; line-height: 1.5; }
+.fa-risks li::before { content: ""; position: absolute; left: 2px; top: 0.55em; width: 8px; height: 8px; background: var(--full-bg); border: 1px solid #000; }
+.fa-risks li.fa-safe { color: var(--text-muted); }
+.fa-risks li.fa-safe::before { background: var(--ok); }
+.fa-next { margin: 0; font-size: 0.85rem; }
+
+/* composer while a turn runs */
+.cs-queue-hint { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 0.78rem; color: var(--text-muted); }
+.cs-queue-hint[hidden] { display: none; }
+.cs-queue-ico { display: inline-flex; margin-top: 3px; color: var(--st-working); }
+#csInput[data-running="true"] { border-color: var(--st-working); }
+.cs-send-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+/* running: turn controls on the left, the two ways to send on the right — on their own row */
+.cs-send-row[data-running="true"] { flex: 1 1 100%; }
+.cs-turn { display: inline-flex; gap: var(--space-1); margin-right: auto; }
+.cs-turn:not(:has(> :not([hidden]))) { display: none; }
+.cs-turn-btn { padding: 0 var(--space-2); color: var(--text-muted); border-color: var(--border); }
+.cs-turn-btn:hover { color: var(--text); }
+.cs-turn-btn .btn-ico { display: inline-flex; }
+.cs-stop { color: var(--hit); }
+.cs-stop:hover { color: var(--hit); border-color: var(--hit); }
+#csInterruptSend[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+
+/* messages sent while the chat works: an outlined "pending" bubble that turns into a normal one when delivered */
+.cs-q-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 0.78rem; }
+.cs-q-state { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.cs-q-ico { display: inline-flex; }
+.cs-q-tag { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; border: 1px solid currentColor; padding: 0 4px; border-radius: 2px; }
+.cs-q-acts { display: inline-flex; gap: 4px; margin-left: auto; }
+.cs-q-btn {
+  min-height: 32px; padding: 0 10px; font: inherit; font-weight: 700; cursor: pointer;
+  background: transparent; color: inherit; border: 2px solid currentColor; border-radius: 2px;
+}
+.cs-q-btn:hover { background: var(--surface-3); }
+.cs-q-btn.is-primary { background: var(--cta-bg); color: var(--cta-fg); border-color: #000; }
+.cs-q-btn.is-primary:hover { background: var(--cta-bg-hover); }
+.cs-q-btn:disabled { opacity: 0.6; cursor: wait; }
+.cs-q-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .cs-q-btn { min-height: 44px; } }
+.cs-q[data-qstate="queued"], .cs-q[data-qstate="sending"], .cs-q[data-qstate="uncertain"], .cs-q[data-qstate="cancelled"] {
+  background: var(--q-pending-bg); color: var(--text); border: 2px dashed var(--q-pending-edge);
+}
+.cs-q[data-qstate="sending"] { border-style: solid; }
+.cs-q[data-qstate="sending"] .cs-q-ico { color: var(--st-working); }
+.cs-q[data-qstate="queued"] .cs-q-state { color: var(--text-muted); }
+.cs-q[data-qstate="delivered"] .cs-q-meta { font-weight: 600; }
+.cs-q[data-qstate="uncertain"] { border-style: solid; border-color: var(--warn); box-shadow: inset 4px 0 0 var(--warn); }
+.cs-q[data-qstate="cancelled"] { background: transparent; color: var(--text-faint); border-color: var(--border); }
+.cs-q[data-qstate="cancelled"] > p:not(.cs-user-sub) { text-decoration: line-through; }
+.cs-q .cs-user-sub { opacity: 1; }
+.cs-note-soft { align-self: stretch; border-color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .cs-accmode { transition: none; } }

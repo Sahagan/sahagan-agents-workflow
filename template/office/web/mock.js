@@ -325,6 +325,8 @@
           budget: { limits: { maxExecutionsPerTask: 4, maxPremiumExecutionsPerTask: 1, maxConcurrent: 3, timeoutSeconds: 600 }, tasks: st.budget.slice(0, 20), malformedLedger: false },
         },
         chats: { running: [...st.chats.values()].filter((c) => c.status === 'running').length, max: 3 },
+        // v1.7.0: agents whose running console turn has Full access (cat warning marker)
+        fullAccess: { agents: [...st.chats.values()].filter((c) => c.status === 'running' && c.access === 'full').map((c) => `${c.role}-${c.engine}-${c.chatId.slice(5)}`) },
         delegation: { claude: true, codex: false },
         skills: { sessionStart: { claude: true, codex: true }, sessionEnd: { claude: true, codex: true } },
         media: { maxUploadBytes: 10 * 1024 * 1024, maxAttachments: 4, types: ['*'], imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] },
@@ -965,7 +967,8 @@
         }
         if (path === '/api/chats') {
           const chats = [...st.chats.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
-            .map(({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind }) => ({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind }));
+            .map(({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind, access, queue }) => ({ chatId, sessionKey, role, engine, mode, title, status, updatedAt, cwd, kind,
+              access: access || 'standard', turnAccess: status === 'running' ? (mode === 'plan' ? 'standard' : access || 'standard') : null, queue: (queue || []).filter((q) => q.state === 'queued').map((q) => Object.assign({}, q)) }));
           return Promise.resolve({ chats, running: chats.filter((c) => c.status === 'running').length, max: 3 });
         }
         if (path === '/api/folders') return new Promise((r) => setTimeout(() => r(folderView()), 250));
@@ -1231,6 +1234,15 @@
                   scheduleState();
                   return resolve({ ok: true, state: 'paused' });
                 }
+                if (body && body.force) {
+                  // force end: no session-end skill — stop the team, อั่งเปา leaves
+                  if (body.confirm !== true) return reject(Object.assign(new Error('confirm required'), { status: 400, code: 'confirm_required', body: { code: 'confirm_required' } }));
+                  const stopped = [...st.agents.values()].filter((a) => a.sessionId === ses.sessionId && a.agentId !== ses.agentId && RUNNING(a));
+                  for (const a of stopped) if (a.via !== 'subagent') emit(a.role, a.engine, a.agentId, 'stop', O.t('mk.stopped'), { report: O.t('mk.stopped') });
+                  finishEnd(ses);
+                  ses.forcedEnd = true;
+                  return resolve({ ok: true, sessionId: ses.sessionId, state: 'ended', forced: true, stopped: stopped.map((a) => a.agentId) });
+                }
                 return requestEnd(ses, body && body.policy).then(resolve, reject);
               }
               if (ag) {
@@ -1269,7 +1281,13 @@
                 const lim = st.limits[body.engine];
                 if (lim && lim.level === 'hit') return reject(new Error(body.engine + ' is at its usage limit'));
                 let chat = body.chatId && st.chats.get(body.chatId);
-                if (chat && chat.status === 'running') return reject(new Error('this chat is still running'));
+                // v1.7.0: a message to a working chat waits for the next turn (the mock never delivers mid-turn)
+                if (chat && chat.status === 'running') {
+                  const q = { id: rid('msg_'), state: 'queued', text: body.message || '', interrupt: body.interrupt === true, attachments: att.length, at: iso() };
+                  (chat.queue = chat.queue || []).push(q);
+                  return resolve({ ok: true, chatId: chat.chatId, sessionKey: chat.sessionKey, queued: true, message: Object.assign({}, q), delivery: body.interrupt === true ? 'after_interrupt' : 'next_turn' });
+                }
+                if (!chat && body.access === 'full' && body.confirmFull !== true) return reject(Object.assign(new Error('turning on Full access needs confirmFull: true'), { status: 400, code: 'confirm_required' }));
                 if (body.role === 'angpao') {
                   // อั่งเปา = a session (new one, or a turn in an existing one)
                   let ses = chat ? st.sessions.get(chat.chatId) : null;
@@ -1291,7 +1309,7 @@
                 }
                 if (!chat) {
                   const ses = null; // a direct chat (Advanced) is not part of any session (round 9)
-                  chat = { chatId: rid('chat_'), sessionKey: 'ses-' + Math.random().toString(36).slice(2, 8), role: body.role, engine: body.engine, mode: body.mode, title: O.truncate(body.message || '🖼️', 60), status: 'running', updatedAt: iso(), cwd: 'agents-workflow', kind: 'direct', sessionId: ses ? ses.sessionId : null };
+                  chat = { chatId: rid('chat_'), sessionKey: 'ses-' + Math.random().toString(36).slice(2, 8), role: body.role, engine: body.engine, mode: body.mode, title: O.truncate(body.message || '🖼️', 60), status: 'running', updatedAt: iso(), cwd: 'agents-workflow', kind: 'direct', sessionId: ses ? ses.sessionId : null, access: body.access === 'full' ? 'full' : 'standard' };
                   st.chats.set(chat.chatId, chat);
                 }
                 chat.status = 'running';
@@ -1302,6 +1320,28 @@
                 chat.updatedAt = iso();
                 scheduleState();
                 resolve({ ok: true, chatId: chat.chatId, sessionKey: chat.sessionKey, agentId: `${chat.role}-${chat.engine}-${chat.chatId.slice(5)}` });
+              } else if (/^\/api\/chat\/[^/]+\/access$/.test(path)) {
+                const chat = st.chats.get(decodeURIComponent(path.split('/')[3]));
+                if (!chat) return reject(Object.assign(new Error('unknown chat'), { status: 404 }));
+                if (body.access === 'full' && body.confirm !== true) return reject(Object.assign(new Error('turning on Full access needs confirm: true'), { status: 400, code: 'confirm_required' }));
+                chat.access = body.access === 'full' ? 'full' : 'standard';
+                resolve({ ok: true, chatId: chat.chatId, access: chat.access, applies: chat.status === 'running' ? 'next_turn' : 'now' });
+              } else if (/^\/api\/chat\/[^/]+\/queue\/[^/]+\/cancel$/.test(path)) {
+                const chat = st.chats.get(decodeURIComponent(path.split('/')[3]));
+                const q = chat && (chat.queue || []).find((x) => x.id === decodeURIComponent(path.split('/')[5]));
+                if (!q) return reject(Object.assign(new Error('unknown message'), { status: 404 }));
+                if (q.state !== 'queued' && q.state !== 'uncertain') return reject(Object.assign(new Error('already delivered'), { status: 409, code: 'not_cancellable' }));
+                q.state = 'cancelled';
+                resolve({ ok: true, message: Object.assign({}, q) });
+              } else if (/^\/api\/chat\/[^/]+\/(interrupt|queue\/send)$/.test(path)) {
+                // the mock has no real turn to interrupt / resume: an interrupt behaves like a stop, a send-now does nothing
+                const chat = st.chats.get(decodeURIComponent(path.split('/')[3]));
+                if (/interrupt$/.test(path) && chat && chat.status === 'running') {
+                  if (chat.timers) chat.timers.forEach(clearTimeout);
+                  chat.status = 'stopped';
+                  if (chat.onDone) chat.onDone({ ok: false, status: 'stopped', exitCode: null, interrupted: true });
+                }
+                resolve({ ok: true, chatId: chat ? chat.chatId : null, interrupted: !!chat, started: false });
               } else if (/^\/api\/chat\/[^/]+\/stop$/.test(path)) {
                 const chat = st.chats.get(decodeURIComponent(path.split('/')[3]));
                 if (chat && chat.timers) chat.timers.forEach(clearTimeout);

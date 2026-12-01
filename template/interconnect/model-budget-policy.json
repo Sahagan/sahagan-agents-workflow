@@ -14,7 +14,7 @@
     "maxExecutionsPerTask": 4,
     "maxPremiumExecutionsPerTask": 1,
     "maxPromptCharacters": 24000,
-    "timeoutSeconds": 600,
+    "timeoutSeconds": 1800,
     "maxConcurrentCliWorkflows": 1
   }
 }

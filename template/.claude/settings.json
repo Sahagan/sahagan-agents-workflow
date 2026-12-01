@@ -1,16 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(claude:*)",
-      "Bash(codex:*)",
       "Bash(python3:*)",
       "Bash(python:*)",
       "Bash(git:*)",
       "Bash(npm:*)",
       "Bash(npx:*)",
       "Bash(node:*)",
-      "Bash(sh:*)",
-      "Bash(bash:*)",
       "Bash(tsc:*)",
       "Bash(eslint:*)",
       "Bash(wait:*)",

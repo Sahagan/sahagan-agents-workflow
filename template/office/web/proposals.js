@@ -118,9 +118,27 @@
       decision: stateOf(x) === 'pending' || invalid ? null : stateOf(x), full: true,
     };
   }
+  /** handoff proposal — an agent in a Standard session ran `aw handoff continue --to <engine>`; nothing was started:
+   *  { id, type: 'handoff', action: 'continue', status, by: {sessionId, chatId, agentId, role, engine}, target: '<role>@<engine>',
+   *  handoff: { to: claude|codex, role }, risk, files: [] } → approve opens the continuation chat ({ continued: { chatId, … } }) */
+  function normHandoff(x) {
+    const by = x.by || {};
+    const h = x.handoff && typeof x.handoff === 'object' ? x.handoff : {};
+    const tgt = str(x.target, 120).split('@');
+    const to = h.to || tgt[1];
+    const invalid = stateOf(x) === 'invalid';
+    return {
+      id: x.id || x.proposalId, kind: 'handoff', chatId: x.chatId || by.chatId || by.sessionId || null, role: x.role || by.role || x.from || 'angpao',
+      to: to === 'codex' ? 'codex' : 'claude', toRole: str(h.role || tgt[0] || x.role || by.role || 'angpao', 40),
+      approvable: !invalid && x.approvable !== false,
+      error: x.error && typeof x.error === 'object' ? x.error : null,
+      decision: stateOf(x) === 'pending' || invalid ? null : stateOf(x), full: true,
+    };
+  }
   function norm(raw, kindHint) {
     const x = raw || {};
     const k = x.type || x.kind || kindHint || '';
+    if (/handoff/.test(k) || (x.handoff && typeof x.handoff === 'object')) return normHandoff(x);
     if (/persona/.test(k) || x.persona || x.draft) return normPersona(x);
     if (/folder|workspace/.test(k) || x.folder) return normFolder(x);
     return normFile(x);
@@ -696,6 +714,57 @@
     return card;
   }
 
+  /* ---------------- handoff card: "continue as <role> on <engine>?" ---------------- */
+  function handoffCard(d, o) {
+    const by = O.roleName(d.role || 'angpao');
+    const card = el('div', { class: 'pp-card', role: 'group', dataset: { kind: 'handoff' } });
+    const paint = () => {
+      O.clear(card);
+      const st = decided.get(d.id) || (d.decision ? { decision: d.decision } : { decision: 'pending' });
+      const blocked = st.decision === 'pending' && !d.approvable;
+      const v = { by, role: O.roleName(d.toRole), engine: O.engineLabel(d.to) };
+      card.dataset.state = blocked ? 'blocked' : st.decision;
+      card.setAttribute('aria-label', O.t('pp.h.title', v));
+      card.append(el('p', { class: 'pp-head' },
+        el('span', { class: 'pp-ico', 'aria-hidden': 'true' }, O.icon('start', 16)),
+        el('span', { class: 'pp-title' }, el('strong', { text: O.t('pp.h.title', v) })),
+        el('span', { class: 'pp-status', dataset: { state: card.dataset.state }, text: O.t('pp.state.' + card.dataset.state) })));
+      if (blocked) {
+        const m = d.error ? (O.getLang() === 'th' && d.error.th) || d.error.message || d.error.code : '';
+        card.append(el('p', { class: 'pp-warn-line pp-invalid', role: 'alert' }, O.icon('error', 12), el('span', { text: O.t('pp.h.invalid', { msg: m || '—' }) })));
+      }
+      if (st.decision === 'pending') {
+        card.append(el('p', { class: 'pp-sub', text: O.t('pp.h.body', v) }));
+        const err = el('p', { class: 'form-error pp-err', role: 'alert', hidden: true });
+        const go = el('button', { type: 'button', class: 'btn btn-sm btn-primary', dataset: { act: 'approve' } }, O.icon('start', 12), el('span', { text: O.t('pp.h.approve') }));
+        const deny = el('button', { type: 'button', class: 'btn btn-sm btn-ghost', dataset: { act: 'deny' } }, el('span', { text: O.t('pp.h.deny') }));
+        go.addEventListener('click', () => decide(d, 'approve', card, err, paint, o));
+        deny.addEventListener('click', () => decide(d, 'deny', card, err, paint, o));
+        card.append(el('div', { class: 'pp-actions' }, blocked ? null : go, deny), err,
+          el('p', { class: 'pp-note' }, el('span', { class: 'pdpa-icon', 'aria-hidden': 'true' }, O.icon('shield', 12)), el('span', { text: O.t('pp.h.note') })));
+        return;
+      }
+      const ok = st.decision === 'approved';
+      const k = ok ? 'pp.h.done' : st.decision === 'denied' ? 'pp.h.denied' : st.decision === 'expired' ? 'pp.expired' : st.decision === 'superseded' ? 'pp.superseded' : 'pp.failed';
+      card.append(el('p', { class: 'pp-done', role: 'status' }, O.icon(ok ? 'check' : 'close', 12), el('span', { text: O.t(k, Object.assign({ msg: st.error || '' }, v)) })));
+      const c = st.continued;
+      if (ok && c && c.chatId && O.Console && O.Console.openDirect) {
+        const open = el('button', { type: 'button', class: 'btn btn-sm btn-primary pp-go' }, O.icon('chat', 12), el('span', { text: O.t('pp.h.open', v) }));
+        open.addEventListener('click', () => openContinued(d, c, open));
+        card.append(el('div', { class: 'pp-actions' }, open));
+      }
+    };
+    paint();
+    if (d.id) painters.set(d.id, paint);
+    return card;
+  }
+  /** the continuation chat the server opened → show it in the console */
+  function openContinued(d, c, from) {
+    if (!(c && c.chatId && O.Console && O.Console.openDirect)) return false;
+    O.Console.openDirect(c.role || d.toRole, c.engine || d.to, { chatId: c.chatId, sessionId: c.sessionId || null }, from || document.activeElement);
+    return true;
+  }
+
   /* ---------------- decide ---------------- */
   async function decide(d, decision, card, err, paint, o) {
     card.querySelectorAll('button,input').forEach((b) => (b.disabled = true));
@@ -707,8 +776,13 @@
       const sp = r && r.proposal ? r.proposal : null;
       const persona = sp && sp.persona ? normPersona(sp).persona : r && r.persona ? normPersona({ persona: r.persona }).persona : null;
       const st = (sp && stateOf(sp)) || (decision === 'approve' ? 'approved' : 'denied');
-      decided.set(d.id, { decision: st === 'pending' ? (decision === 'approve' ? 'approved' : 'denied') : st, persona: persona || undefined });
+      const continued = d.kind === 'handoff' && r && r.continued && typeof r.continued === 'object' ? r.continued : undefined;
+      decided.set(d.id, { decision: st === 'pending' ? (decision === 'approve' ? 'approved' : 'denied') : st, persona: persona || undefined, continued });
       if (decision === 'approve' && d.kind === 'folder' && O.Folders && O.Folders.load) O.Folders.load(true);
+      if (decision === 'approve' && d.kind === 'handoff') {
+        const v = { role: O.roleName((continued && continued.role) || d.toRole), engine: O.engineLabel((continued && continued.engine) || d.to) };
+        if (O.Panel) O.Panel.toast(O.t('pp.h.toast', v), 'ok');
+      }
       if (decision === 'approve' && d.kind === 'persona' && d.action !== 'remove') {
         const pid = (persona && persona.id) || d.persona.id;
         if (O.Scene && O.Scene.welcome && pid) O.Scene.welcome(pid);
@@ -738,6 +812,9 @@
     if (focusTo === card) card.tabIndex = -1;
     focusTo.focus();
     if (o.onDecided) o.onDecided(d, decision);
+    // handoff approved: the server already opened the continuation chat → switch the console to it
+    const after = decided.get(d.id);
+    if (decision === 'approve' && d.kind === 'handoff' && after && after.decision === 'approved' && after.continued) openContinued(d, after.continued, focusTo);
   }
 
   /* ---------------- public ---------------- */
@@ -745,7 +822,7 @@
     const o = opts || {};
     const d = norm(raw, kindHint);
     if (o.onAskRevise) d.onAskRevise = o.onAskRevise;
-    const c = d.kind === 'persona' ? personaCard(d, o) : d.kind === 'folder' ? folderCard(d, o) : fileCard(d, o);
+    const c = d.kind === 'persona' ? personaCard(d, o) : d.kind === 'folder' ? folderCard(d, o) : d.kind === 'handoff' ? handoffCard(d, o) : fileCard(d, o);
     if (d.id) c.dataset.pid = d.id;
     if (!d.full && d.id) refresh(d, painters.get(d.id));
     return c;
@@ -763,7 +840,7 @@
     if (p) p();
   }
   /** an office event that belongs here → normalized payload (or null) */
-  const TYPES = { persona_proposal: 'persona', file_proposal: 'file', protected_request: 'file', folder_proposal: 'folder', workspace_proposal: 'folder', proposal: '' };
+  const TYPES = { persona_proposal: 'persona', file_proposal: 'file', protected_request: 'file', folder_proposal: 'folder', workspace_proposal: 'folder', handoff_proposal: 'handoff', proposal: '' };
   function fromEvent(e) {
     if (!e || !Object.prototype.hasOwnProperty.call(TYPES, e.type)) return null;
     const d = Object.assign({ role: e.role }, e.data || {}, e.proposal || {});

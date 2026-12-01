@@ -182,7 +182,8 @@
       sign(items) {
         return this.post('/api/media/sign', { items });
       },
-      /** SSE for one console turn: start / delta / tool / media / access / file / error / done. Returns a close() function. */
+      /** SSE for one console turn (or several, when h.keepOpen(doneData) says so): start / delta / tool / media / access /
+       *  access_mode / file / queue / error / done. Returns a close() function. */
       streamChat(chatId, h) {
         const token = O.getToken() || '';
         const es = new EventSource('/api/chat/' + encodeURIComponent(chatId) + '/stream?token=' + encodeURIComponent(token));
@@ -207,6 +208,10 @@
         on('media', (d) => h.media && h.media(d));
         // round 11: a refused path outside the allowed folders, and a file the agent created/edited
         on('access', (d) => h.access && h.access(d));
+        // v1.7.0: the human switched this chat's access mode { access: standard|full, applies: now|next_turn }
+        on('access_mode', (d) => h.accessMode && h.accessMode(d));
+        // v1.7.0: a message sent while the chat works { id, state, text, interrupt, attachments, at }
+        on('queue', (d) => h.queue && h.queue(d));
         on('access_request', (d) => h.access && h.access(d));
         on('access_resolved', (d) => h.accessResolved && h.accessResolved(d));
         on('file', (d) => h.file && h.file(d));
@@ -217,13 +222,16 @@
         on('protected_request', (d) => h.proposal && h.proposal(d, 'file'));
         // round 14: "เพิ่ม <path> เข้า workspace" — อั่งเปา proposes, only the owner approves
         on('folder_proposal', (d) => h.proposal && h.proposal(d, 'folder'));
+        // `aw handoff continue --to <engine>` in a Standard session: nothing started, the owner decides
+        on('handoff_proposal', (d) => h.proposal && h.proposal(d, 'handoff'));
         on('proposal_resolved', (d) => h.proposalResolved && h.proposalResolved(d));
         on('error', (d) => {
           // a server-sent `event: error` carries data; a transport error does not
           if (d && d.message) h.error && h.error(d);
         });
         on('done', (d) => {
-          close();
+          // v1.7.0: queued messages run as the next turn on the same stream — the caller may keep it open
+          if (!(h.keepOpen && h.keepOpen(d))) close();
           h.done && h.done(d);
         });
         es.onerror = () => {
@@ -231,7 +239,7 @@
           if (es.readyState === EventSource.CLOSED) {
             closed = true;
             h.error && h.error({ message: O.t('err.streamLost') });
-            h.done && h.done({ ok: false, status: 'error' });
+            h.done && h.done({ ok: false, status: 'error', lost: true });
           }
         };
         return close;

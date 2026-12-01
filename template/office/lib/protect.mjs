@@ -39,6 +39,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findGitDirs } from './gitguard.mjs';
+import { stateBaseDir } from './fullaccess.mjs';
 
 // Inside the agents-workflow root only (the code and config the office / bridge run). `persona/` (round 13, r12 ⚠️):
 // a persona body becomes the system prompt of that teammate, so a direct write becomes a proposal card (aw persona add
@@ -83,6 +84,9 @@ export const protectedPaths = (root, writeRoots = []) => {
   for (const r of [root, ...writeRoots].filter(Boolean)) for (const n of PROTECTED_IN_EVERY_ROOT) add(path.join(r, n));
   // round 15: the existing .code-workspace files next to the workflow root (the one that defines the writable folders)
   if (root) for (const f of siblingWorkspaceFiles(root)) add(f);
+  // v1.7.0: the server-private state (full-access records, the human's queued messages, bridge grants — lib/fullaccess.mjs).
+  // Normally outside every writable root anyway; this keeps it unwritable if the user ever allows a folder above it.
+  if (root) add(stateBaseDir());
   return out;
 };
 
@@ -157,6 +161,9 @@ export const codexProfile = ({ writeRoots, protect, tmpWritable, nested = true }
   if (nested) entries.push(...nestedGitReadOnly(writeRoots).map((p) => [p, 'read']), ...codexNestedDeny(writeRoots));
   const tmp = tmpWritable ? 'write' : 'read'; // 'none' would also hide them from reads
   entries.push([':slash_tmp', tmp], [':tmpdir', tmp]);
+  // r16 QA ⚠️2: the server-private state (full-access records, the human's queued messages, bridge grant nonces) is not
+  // even readable by a standard Codex turn (was "read" via the protected list)
+  entries.push([stateBaseDir(), 'none']);
   const seen = new Map();
   for (const [k, v] of entries) seen.set(k, v); // later (more specific) entries win on duplicates
   return `{${[...seen].map(([k, v]) => `${tomlKey(k)}=${tomlKey(v)}`).join(',')}}`;

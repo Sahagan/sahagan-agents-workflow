@@ -1,6 +1,8 @@
 /* Agent Office — Office Console ("talk to the team"): talk to one role on one engine from the browser.
  * Uses POST /api/chat, GET /api/chat/:id/stream (SSE), POST /api/chat/:id/stop, GET /api/chats,
- * GET /api/workspace, POST /api/handoff. Message bodies live in this tab's memory only. */
+ * GET /api/workspace, POST /api/handoff. Message bodies live in this tab's memory only.
+ * v1.7.0: per-chat access (POST /api/chat/:id/access, Full access needs a confirm) and messages sent while a chat works
+ * (queued → sending → delivered; POST /api/chat/:id/interrupt, /queue/:msg/cancel, /queue/send). */
 (function () {
   'use strict';
   const O = (window.Office = window.Office || {});
@@ -14,9 +16,10 @@
   let chatList = [];
   const transcripts = new Map(); // chatId → [{type, text|tool|summary}]
   const handedOff = new Map(); // chatId → new chatId
-  const sel = { role: 'angpao', engine: 'claude', mode: 'work', cwd: '' }; // the console's main target is อั่งเปา
-  let current = null; // {chatId, sessionKey, role, engine, status}
+  const sel = { role: 'angpao', engine: 'claude', mode: 'work', cwd: '', access: 'standard' }; // the console's main target is อั่งเปา
+  let current = null; // {chatId, sessionKey, role, engine, status, access, turnAccess, turnMode}
   let closeStream = null;
+  let streamChatId = null; // the chat whose stream is open (it may stay open between turns while messages wait)
   let streamingNode = null;
   let streamingText = '';
 
@@ -121,7 +124,7 @@
   function renderSetupSummary() {
     const p = permissionsFor(sel.role, sel.mode);
     const folder = $('csFolder').selectedOptions[0];
-    $('csSetupText').textContent = [O.roleName(sel.role), O.engineLabel(sel.engine), sel.mode === 'plan' ? O.t('cs.mode.plan') : O.t('cs.mode.work'), folder ? folder.textContent : '', p.access === 'readonly' ? O.t('cs.readonly') : O.t('cs.writable')].filter(Boolean).join(' · ');
+    $('csSetupText').textContent = [O.roleName(sel.role), O.engineLabel(sel.engine), sel.mode === 'plan' ? O.t('cs.mode.plan') : O.t('cs.mode.work'), folder ? folder.textContent : '', p.access === 'readonly' ? O.t('cs.readonly') : O.t('cs.writable'), chatAccess() === 'full' ? O.t('cs.access.full') : ''].filter(Boolean).join(' · ');
   }
   /** round 14 (QA r12c): one-line residual-risk reminder wherever an agent can write */
   const riskLine = () => el('p', { class: 'risk-line' }, el('span', { class: 'risk-ico', 'aria-hidden': 'true' }, O.icon('warn', 12)), el('span', { text: O.t('risk.line') }));
@@ -139,8 +142,102 @@
           ...String(p.claudeTools || '').split(',').filter(Boolean).map((t) => el('li', { class: 'tag', title: t, text: toolLabel(t) })))
         : el('p', { class: 'cs-perm-codex' }, 'Codex sandbox: ', el('code', { text: p.codexSandbox })),
       el('p', { class: 'cs-perm-note', text: O.t(sel.engine === 'codex' ? 'cs.perm.note.codex' : 'cs.perm.note.claude') }),
-      ro ? null : riskLine());
+      chatAccess() === 'full' ? null : el('p', { class: 'cs-perm-note', text: O.t('fa.std.hint') }),
+      ro || (chatAccess() === 'full' && sel.mode !== 'plan') ? null : riskLine(),
+      chatAccess() === 'full' ? el('p', { class: 'cs-perm-full' }, el('span', { class: 'risk-ico', 'aria-hidden': 'true' }, O.icon('warn', 12)), el('span', { text: O.t(sel.mode === 'plan' ? 'fa.perm.plan' : 'fa.perm') })) : null);
+    box.dataset.full = String(chatAccess() === 'full');
     renderSetupSummary();
+  }
+
+  /* ---------------- v1.7.0: access mode (Standard | Full access) ---------------- */
+  const store = O.safeStorage('sessionStorage');
+  const FULL_ACK = 'office.fullAccessAck';
+  /** the access the next turn gets: the open chat's setting, or the picker for a new chat */
+  const chatAccess = () => (current && current.chatId ? current.access || 'standard' : sel.access);
+  /** the risk dialog, once per browser session (sessionStorage; a blocked storage just asks again) */
+  function confirmFullOnce() {
+    let acked = false;
+    try {
+      acked = store.get(FULL_ACK) === '1';
+    } catch (e) {
+      acked = false;
+    }
+    if (acked) return Promise.resolve(true);
+    const d = $('fullDialog');
+    const remember = (ok) => {
+      if (!ok) return false;
+      try {
+        store.set(FULL_ACK, '1');
+      } catch (e) { /* ignore */ }
+      return true;
+    };
+    if (!d || typeof d.showModal !== 'function') return Promise.resolve(remember(window.confirm(O.t('fa.dlg.title') + '\n\n' + O.t('fa.dlg.lead'))));
+    return new Promise((resolve) => {
+      d.returnValue = '';
+      d.addEventListener('close', () => resolve(remember(d.returnValue === 'ok')), { once: true });
+      d.showModal();
+      $('faCancel').focus();
+    });
+  }
+  async function pickAccess(value) {
+    const want = value === 'full' ? 'full' : 'standard';
+    if (want === chatAccess()) return renderAccess();
+    if (want === 'full' && !(await confirmFullOnce())) return renderAccess(); // Cancel keeps standard
+    if (!current || !current.chatId) {
+      sel.access = want; // sent with the first message of the new chat
+      renderAccess();
+      renderPermissions();
+      return;
+    }
+    const chat = current;
+    const s = $('csAccess');
+    s.disabled = true;
+    showError('');
+    try {
+      const r = await source.post('/api/chat/' + encodeURIComponent(chat.chatId) + '/access', { access: want, confirm: true });
+      chat.access = r.access === 'full' ? 'full' : 'standard';
+      const item = { type: 'start', k: chat.access === 'full' ? 'fa.set.full' : 'fa.set.std', v: { when: r.applies === 'next_turn' ? '@fa.when.next' : '@fa.when.now' } };
+      log(chat.chatId, item);
+      if (current === chat) {
+        $('csLog').append(renderItem(item));
+        scrollEnd();
+      }
+    } catch (err) {
+      // 400 confirm_required · 409 state_unsafe → the server's message says why
+      showError(O.t('fa.setFail', { msg: O.errMsg(err) }));
+    } finally {
+      s.disabled = false;
+      renderAccess();
+      renderPermissions();
+    }
+  }
+  /** the picker + the always-visible header badge (setting vs. what the running / last turn really got) */
+  function renderAccess() {
+    const a = chatAccess();
+    const s = $('csAccess');
+    s.value = a;
+    s.dataset.access = a;
+    // the picker pill: quiet shield for Standard, amber warning for Full (colour is never the only signal)
+    const pill = s.closest('.cs-accmode');
+    if (pill && pill.dataset.access !== a) {
+      pill.dataset.access = a;
+      O.clear(pill.querySelector('.cs-accmode-ico')).append(O.icon(a === 'full' ? 'warn' : 'shield', 14));
+    }
+    const running = !!(current && current.status === 'running');
+    const turn = current ? current.turnAccess || null : null;
+    const badge = O.clear($('csFullBadge'));
+    const show = a === 'full' || (running && turn === 'full');
+    badge.hidden = !show;
+    if (!show) return;
+    let sub = '';
+    if (running) {
+      if (turn === 'full') sub = a === 'full' ? '' : 'fa.sub.endsAfter';
+      else sub = current.turnMode === 'plan' ? 'fa.sub.plan' : 'fa.sub.next';
+    } else if (sel.mode === 'plan') sub = 'fa.sub.plan';
+    badge.dataset.live = String(running && turn === 'full'); // the turn running right now has no sandbox
+    badge.title = O.t('fa.badgeTitle');
+    badge.append(el('span', { class: 'cs-full-main' }, el('span', { class: 'risk-ico', 'aria-hidden': 'true' }, O.icon('warn', 12)), el('strong', { text: O.t('fa.badge') })));
+    if (sub) badge.append(el('span', { class: 'cs-full-sub', text: O.t(sub) }));
   }
 
   /* ---------------- workspace folders ---------------- */
@@ -174,7 +271,24 @@
     } catch (e) {
       chatList = [];
     }
+    syncCurrent();
     renderChatList();
+  }
+  /** v1.7.0: the open chat's access, turn access and waiting messages from GET /api/chats (also after a reload) */
+  function syncCurrent() {
+    if (!current || !current.chatId) return;
+    const c = chatList.find((x) => x.chatId === current.chatId);
+    if (!c) return;
+    if (c.access) current.access = c.access;
+    if (c.turnAccess !== undefined) current.turnAccess = c.turnAccess || null;
+    if (c.steer !== undefined) current.steer = c.steer || null;
+    for (const q of Array.isArray(c.queue) ? c.queue : []) upsertQueued(c.chatId, q);
+    // a queued message started a turn while this tab was not listening → follow it
+    if (c.status === 'running' && current.status !== 'running' && !(closeStream && streamChatId === current.chatId) && source && source.streamChat) {
+      current.status = 'running';
+      attach(current.chatId);
+    }
+    renderAccess();
   }
   const chatStatus = (st) => (O.t('cs.st.' + st) !== 'cs.st.' + st ? O.t('cs.st.' + st) : st);
   function renderChatList() {
@@ -200,7 +314,8 @@
     sel.role = c.role;
     sel.engine = c.engine;
     sel.mode = c.mode || 'work';
-    setCurrent({ chatId: c.chatId, sessionKey: c.sessionKey, role: c.role, engine: c.engine, status: c.status });
+    setCurrent({ chatId: c.chatId, sessionKey: c.sessionKey, role: c.role, engine: c.engine, status: c.status, access: c.access || 'standard', turnAccess: c.turnAccess || null, steer: c.steer || null });
+    for (const q of Array.isArray(c.queue) ? c.queue : []) upsertQueued(c.chatId, q);
     $('csHistoryBox').open = false;
     renderPickers();
     renderPermissions();
@@ -215,7 +330,10 @@
     current = c;
     // fold the setup away while a conversation is on screen (the summary line still shows it)
     if (c && !was) $('csSetup').open = false;
-    if (!c) $('csSetup').open = true;
+    if (!c) {
+      $('csSetup').open = true;
+      sel.access = 'standard'; // every new chat starts Standard
+    }
     renderControls();
   }
   function log(chatId, item) {
@@ -255,12 +373,15 @@
       const imgs = it.images && it.images.length ? it.images : null;
       const files = it.files && it.files.length ? it.files : null;
       const n = (imgs ? imgs.length : 0) + (files ? files.length : 0);
-      return el('div', { class: 'cs-msg cs-user' + (n ? ' has-media' : '') },
+      const na = n || it.qatt || 0; // a queued entry from the server only knows how many files it carries
+      return el('div', { class: 'cs-msg cs-user' + (n ? ' has-media' : '') + (it.qid ? ' cs-q' : ''), dataset: it.qid ? { qid: it.qid, qstate: it.qstate || 'queued' } : null },
         imgs ? el('div', { class: 'cs-thumbs' }, ...imgs.map((m) => O.Media.thumb(m))) : null,
         files ? el('div', { class: 'fi-chips' }, ...files.map((f) => O.Folders.chip(f))) : null,
         it.text ? el('p', { text: it.text }) : null,
-        n ? el('p', { class: 'cs-user-sub', text: n === 1 ? O.t('cs.attached1') : O.t('cs.attachedN', { n }) }) : null);
+        na ? el('p', { class: 'cs-user-sub', text: na === 1 ? O.t('cs.attached1') : O.t('cs.attachedN', { n: na }) }) : null,
+        it.qid ? queueMeta(it) : null);
     }
+    if (it.type === 'note') return el('p', { class: 'cs-note cs-note-soft', role: 'status', text: sysText(it) });
     if (it.type === 'media') {
       return el('div', { class: 'cs-media', dataset: { engine: it.engine || '' } },
         el('p', { class: 'cs-media-from' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaFrom', { name: O.roleName(it.role) }) })),
@@ -303,6 +424,125 @@
     if (it.type === 'error') return el('p', { class: 'cs-err', role: 'alert', text: sysText(it) });
     return el('p', { text: it.text || '' });
   }
+  /* ---------------- v1.7.0: messages sent while the chat works ---------------- */
+  const runningChat = (chatId) => !!(current && current.chatId === chatId && current.status === 'running');
+  function queueStatus(it) {
+    const st = it.qstate || 'queued';
+    if (st !== 'queued') return O.t('cs.q.' + st) !== 'cs.q.' + st ? O.t('cs.q.' + st) : st;
+    if (!runningChat(it.chatId)) return O.t('cs.q.queuedIdle');
+    if (it.interrupt || it.delivery === 'after_interrupt') return O.t('cs.q.queuedInt');
+    return O.t('cs.q.queuedNext');
+  }
+  const Q_ICON = { queued: 'clock', sending: 'send', delivered: 'check', cancelled: 'close', uncertain: 'warn' };
+  function queueMeta(it) {
+    const st = it.qstate || 'queued';
+    const btn = (key, fn, cls) => {
+      const b = el('button', { type: 'button', class: 'cs-q-btn' + (cls ? ' ' + cls : ''), text: O.t(key) });
+      b.addEventListener('click', () => {
+        b.disabled = true;
+        fn().finally(() => {
+          b.disabled = false;
+          // the bubble was redrawn (cancelled / sent) → focus would fall to <body>; keep it in the composer
+          if (!b.isConnected && (!document.activeElement || document.activeElement === document.body)) $('csInput').focus();
+        });
+      });
+      return b;
+    };
+    const acts = [];
+    if (st === 'queued' && !runningChat(it.chatId)) acts.push(btn('cs.q.sendNow', () => sendQueuedNow(it.chatId, null), 'is-primary'));
+    if (st === 'uncertain') acts.push(btn('cs.q.sendAgain', () => sendQueuedNow(it.chatId, it.qid), 'is-primary'));
+    if (st === 'queued') acts.push(btn('cs.q.cancel', () => cancelQueued(it.chatId, it.qid)));
+    if (st === 'uncertain') acts.push(btn('cs.q.discard', () => cancelQueued(it.chatId, it.qid)));
+    return el('div', { class: 'cs-q-meta' },
+      it.interrupt ? el('span', { class: 'cs-q-tag', text: O.t('cs.q.interruptTag') }) : null,
+      el('span', { class: 'cs-q-state' }, el('span', { class: 'cs-q-ico', 'aria-hidden': 'true' }, O.icon(Q_ICON[st] || 'clock', 10)), el('span', { text: queueStatus(it) })),
+      acts.length ? el('span', { class: 'cs-q-acts' }, ...acts) : null);
+  }
+  /** add or update a queued message bubble (POST reply, SSE 'queue', GET /api/chats) — one bubble per message id */
+  function upsertQueued(chatId, q, extra) {
+    if (!q || !q.id) return;
+    if (!transcripts.has(chatId)) transcripts.set(chatId, []);
+    const list = transcripts.get(chatId);
+    let it = list.find((x) => x.qid === q.id);
+    const isNew = !it;
+    if (isNew) {
+      if (q.state === 'cancelled' && !extra) return; // never shown here and already gone
+      it = { type: 'user', text: q.text || '', images: [], files: [], qid: q.id, chatId };
+      list.push(it);
+    }
+    if (q.state) it.qstate = q.state;
+    if (q.interrupt !== undefined) it.interrupt = !!q.interrupt;
+    if (typeof q.attachments === 'number') it.qatt = q.attachments;
+    if (!it.text && q.text) it.text = q.text;
+    if (extra) {
+      if (extra.images && extra.images.length) it.images = extra.images;
+      if (extra.files && extra.files.length) it.files = extra.files;
+      if (extra.delivery) it.delivery = extra.delivery;
+      if (it.images.length || it.files.length) it.qatt = 0;
+    }
+    if (!current || current.chatId !== chatId) return;
+    const node = findQNode(q.id);
+    if (node) node.replaceWith(renderItem(it));
+    else if (isNew) {
+      streamingNode = null;
+      $('csLog').append(renderItem(it));
+      scrollEnd();
+    }
+  }
+  function findQNode(id) {
+    for (const n of $('csLog').querySelectorAll('[data-qid]')) if (n.dataset.qid === id) return n;
+    return null;
+  }
+  /** redraw the open chat's queued bubbles (running ↔ idle changes their buttons) */
+  function refreshQueue() {
+    if (!current) return;
+    for (const it of transcripts.get(current.chatId) || []) {
+      if (!it.qid) continue;
+      const node = findQNode(it.qid);
+      if (node) node.replaceWith(renderItem(it));
+    }
+  }
+  async function cancelQueued(chatId, id) {
+    if (!source) return;
+    try {
+      const r = await source.post('/api/chat/' + encodeURIComponent(chatId) + '/queue/' + encodeURIComponent(id) + '/cancel', {});
+      upsertQueued(chatId, r.message || { id, state: 'cancelled' });
+    } catch (err) {
+      // 409 not_cancellable: it is already on its way
+      showError(O.t('cs.q.fail', { msg: O.errMsg(err) }));
+      loadChats();
+    }
+  }
+  /** "Send now" (waiting after a restart / a Stop) or "Send again" (an uncertain one: messageId) */
+  async function sendQueuedNow(chatId, id) {
+    if (!source) return;
+    showError('');
+    try {
+      const r = await source.post('/api/chat/' + encodeURIComponent(chatId) + '/queue/send', id ? { messageId: id } : {});
+      if (r.started && current && current.chatId === chatId) {
+        current.status = 'running';
+        if (!(closeStream && streamChatId === chatId)) attach(chatId);
+        else renderControls();
+        refreshQueue();
+      }
+      loadChats();
+    } catch (err) {
+      showError(O.t('cs.q.fail', { msg: O.errMsg(err) }));
+    }
+  }
+  async function interruptOnly() {
+    if (!current || !current.chatId || !source) return;
+    const b = $('csInterrupt');
+    b.disabled = true;
+    try {
+      await source.post('/api/chat/' + encodeURIComponent(current.chatId) + '/interrupt', {});
+    } catch (err) {
+      showError(O.t('cs.interruptFail', { msg: O.errMsg(err) }));
+    } finally {
+      b.disabled = false;
+    }
+  }
+
   let stick = true; // the reader is at the bottom of the log → keep following new content
   function scrollEnd() {
     const box = $('csLog');
@@ -325,8 +565,22 @@
   /* ---------------- controls ---------------- */
   function renderControls() {
     const running = !!(current && current.status === 'running');
-    $('csSend').hidden = running;
+    // v1.7.0: the composer stays usable while the chat works — Send queues / steers, Interrupt & send stops the turn first
+    $('csSend').hidden = false;
     $('csStop').hidden = !running;
+    $('csInterrupt').hidden = !running;
+    $('csInterruptSend').hidden = !running;
+    $('csQueueHint').hidden = !running;
+    // r16c: only a standard Claude turn reads messages live (stream-json input); a full-access Claude turn (plain input, so
+    // the claude.ai connectors load) and Codex run them as the next turn. The server reports it per turn (steer).
+    const liveSteer = !!(current && current.engine === 'claude' && (current.steer ? current.steer === 'live' : current.turnAccess !== 'full'));
+    const hint = liveSteer ? 'cs.q.hint.claude' : current && current.engine === 'claude' ? 'cs.q.hint.full' : 'cs.q.hint.codex';
+    $('csQueueHintText').textContent = running ? O.t(hint) : '';
+    // r16 UX: while a turn runs the box is for steering notes, not a new task
+    $('csInput').placeholder = running ? O.t(liveSteer ? 'cs.inputPh.steer' : 'cs.inputPh.queue') : O.t('cs.inputPh');
+    $('csInput').dataset.running = String(running);
+    $('csSendRow').dataset.running = String(running);
+    renderInterruptSend();
     $('csInput').disabled = false;
     const canHandoff = current && current.engine === 'claude' && current.chatId && !running && !handedOff.has(current.chatId);
     $('csHandoff').hidden = !canHandoff;
@@ -334,6 +588,14 @@
     $('csNew').disabled = running;
     $('csState').textContent = running ? O.t('cs.replying', { name: O.roleName(current.role) }) : current ? O.t('cs.chatState', { id: current.chatId.slice(-6), engine: O.engineLabel(current.engine) }) : O.t('cs.new');
     renderFolders();
+    renderAccess();
+  }
+  /** "Interrupt & send" only makes sense with something to send — say so instead of silently doing nothing */
+  function renderInterruptSend() {
+    const b = $('csInterruptSend');
+    const has = !!$('csInput').value.trim() || pending.some((a) => a.status === 'ready');
+    b.setAttribute('aria-disabled', String(!has));
+    b.title = has ? O.t('cs.interruptSendTitle') : O.t('cs.interruptSendEmpty');
   }
   function showError(msg) {
     const p = $('csError');
@@ -341,7 +603,8 @@
     p.hidden = !msg;
   }
 
-  async function send() {
+  async function send(opts) {
+    const interrupt = !!(opts && opts.interrupt);
     const input = $('csInput');
     const message = input.value.trim();
     if (pending.some((a) => a.status === 'uploading')) {
@@ -369,7 +632,11 @@
     };
     // round 9: an Advanced direct chat is not part of any session — never send sessionId
     if (ready.length) body.attachments = ready.map((a) => a.id);
+    // v1.7.0: a new chat carries the picked access (Full only after the confirm); a running chat may be interrupted
+    if (!current && sel.access === 'full') Object.assign(body, { access: 'full', confirmFull: true });
+    if (interrupt && current && current.status === 'running') body.interrupt = true;
     $('csSend').disabled = true;
+    $('csInterruptSend').disabled = true;
     try {
       const r = await source.post('/api/chat', body);
       input.value = '';
@@ -381,17 +648,28 @@
       for (const a of pending) if (a.status !== 'ready' && a.preview) URL.revokeObjectURL(a.preview);
       pending.length = 0;
       renderTray();
+      // v1.7.0: the chat was working → the message waits in its queue (or goes straight into the running Claude turn)
+      if (r.queued && r.message && current && current.chatId === r.chatId) {
+        upsertQueued(r.chatId, r.message, { images, files, delivery: r.delivery });
+        current.status = 'running';
+        if (!(closeStream && streamChatId === r.chatId)) attach(r.chatId);
+        else renderControls();
+        loadChats();
+        return r;
+      }
       const userItem = { type: 'user', text: message, images, files };
       log(r.chatId, userItem);
       if (!current || current.chatId !== r.chatId) {
-        setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey, role: sel.role, engine: sel.engine, status: 'running' });
+        setCurrent({ chatId: r.chatId, sessionKey: r.sessionKey, role: sel.role, engine: sel.engine, status: 'running', access: body.access === 'full' ? 'full' : 'standard', turnAccess: r.access || null });
         renderTranscript();
       } else {
         $('csLog').append(renderItem(userItem));
         scrollEnd();
       }
       current.status = 'running';
-      attach(r.chatId);
+      // a stream kept open between turns already carries this turn
+      if (!(closeStream && streamChatId === r.chatId)) attach(r.chatId);
+      else renderControls();
       loadChats();
       return r;
     } catch (err) {
@@ -399,6 +677,7 @@
       throw err;
     } finally {
       $('csSend').disabled = false;
+      $('csInterruptSend').disabled = false;
     }
   }
   /** send text as if typed (session start / end); keeps whatever the user had in the box */
@@ -422,19 +701,37 @@
   function attach(chatId) {
     if (closeStream) closeStream();
     const chat = current;
+    streamChatId = chatId;
     renderControls();
     streamingNode = null;
     if (O.Scene) O.Scene.setChatBusy(chat.role, true);
     let gotText = false;
-    closeStream = source.streamChat(chatId, {
+    let inTurn = true; // attach() is called for a running chat; between kept-open turns this is false
+    let kept = false;
+    let myClose = null;
+    myClose = closeStream = source.streamChat(chatId, {
       start(d) {
         const p = d.permissions || {};
+        const wasIdle = !inTurn || chat.status !== 'running';
+        inTurn = true;
+        gotText = false;
+        chat.status = 'running';
+        chat.turnAccess = d.access === 'full' ? 'full' : d.access ? 'standard' : chat.turnAccess || null;
+        chat.turnMode = d.mode || chat.turnMode;
+        chat.steer = d.steer === 'live' ? 'live' : 'queue'; // r16c: the server says whether this turn steers live or queues
+        if (wasIdle && O.Scene) O.Scene.setChatBusy(chat.role, true);
         // stored as key + vars so the line re-renders in the other language after a switch
-        const item = { type: 'start', k: 'cs.start', v: { engine: O.engineLabel(d.engine || chat.engine), mode: d.mode === 'plan' ? '@cs.modePlan' : '@cs.modeWork', cwd: d.cwd ? ' · ' + d.cwd : '', access: p.access ? (p.access === 'readonly' ? '@cs.readonly' : '@cs.writable') : '' }, sep: ['access'] };
+        // (a turn that carries queued messages has fromQueue + text: those bubbles are already in the log)
+        const item = { type: 'start', k: 'cs.start', v: { engine: O.engineLabel(d.engine || chat.engine), mode: d.mode === 'plan' ? '@cs.modePlan' : '@cs.modeWork', cwd: d.cwd ? ' · ' + d.cwd : '', access: p.access ? (p.access === 'readonly' ? '@cs.readonly' : '@cs.writable') : '', full: d.access === 'full' ? '@fa.startTag' : '' }, sep: ['access', 'full'] };
         log(chatId, item);
+        if (current === chat) {
+          renderControls();
+          refreshQueue();
+        }
         // the first writable turn of a chat carries the residual-risk line once
         const list = transcripts.get(chatId) || [];
-        const risk = p.access && p.access !== 'readonly' && !list.some((x) => x.type === 'risk') ? { type: 'risk' } : null;
+        // (a Full access turn has no sandbox: its start line carries the FULL ACCESS tag instead of the sandbox reminder)
+        const risk = p.access && p.access !== 'readonly' && d.access !== 'full' && !list.some((x) => x.type === 'risk') ? { type: 'risk' } : null;
         if (risk) log(chatId, risk);
         if (current && current.chatId === chatId) {
           $('csLog').append(renderItem(item));
@@ -517,24 +814,60 @@
         }
       },
       error(d) {
-        const item = d.message ? { type: 'error', text: d.message } : { type: 'error', k: 'cs.error' };
+        // v1.7.0: a queued message could not start yet (e.g. all chat slots busy) — a soft note, it retries by itself
+        const item = d.code === 'queue_blocked' ? { type: 'note', k: 'cs.q.blocked' }
+          : d.message ? { type: 'error', text: d.message } : { type: 'error', k: 'cs.error' };
         log(chatId, item);
-        if (current && current.chatId === chatId) $('csLog').append(renderItem(item));
+        if (current && current.chatId === chatId) {
+          streamingNode = null;
+          $('csLog').append(renderItem(item));
+          scrollEnd();
+        }
+      },
+      /** v1.7.0: a message sent while the chat works changed state (queued / sending / delivered / cancelled / uncertain) */
+      queue(d) {
+        upsertQueued(chatId, d);
+      },
+      /** v1.7.0: the chat's access was switched (here or in another tab) */
+      accessMode(d) {
+        chat.access = d.access === 'full' ? 'full' : 'standard';
+        if (current === chat) {
+          renderAccess();
+          renderPermissions();
+        }
+      },
+      /** keep listening after 'done' while messages wait to run as the next turn (a hard Stop keeps them waiting) */
+      keepOpen(d) {
+        const hardStop = d.status === 'stopped' && !d.interrupted;
+        kept = !hardStop && (transcripts.get(chatId) || []).some((x) => x.qid && (x.qstate === 'queued' || x.qstate === 'sending'));
+        return kept;
       },
       done(d) {
-        closeStream = null;
+        if (d.lost || !kept) {
+          if (closeStream === myClose) {
+            closeStream = null;
+            streamChatId = null;
+          }
+        }
+        if (!inTurn) return; // the kept-open stream dropped between turns
+        inTurn = false;
         const ok = !!d.ok;
         const status = d.status || (ok ? 'done' : 'error');
         const item = ok ? { type: 'done', ok, k: gotText ? 'cs.doneOk' : 'cs.doneEmpty' }
-          : status === 'stopped' ? { type: 'done', ok, k: 'cs.stopped' }
-            : { type: 'done', ok, k: 'cs.failed', v: { code: d.exitCode != null ? ' (exit ' + d.exitCode + ')' : '' } };
+          : d.interrupted ? { type: 'done', ok, k: 'cs.interrupted' }
+            : status === 'stopped' ? { type: 'done', ok, k: 'cs.stopped' }
+              : { type: 'done', ok, k: 'cs.failed', v: { code: d.exitCode != null ? ' (exit ' + d.exitCode + ')' : '' } };
         log(chatId, item);
-        if (chat) chat.status = status;
+        if (chat) {
+          chat.status = status;
+          if (d.access) chat.turnAccess = d.access === 'full' ? 'full' : 'standard';
+        }
         if (current && current.chatId === chatId) {
           streamingNode = null;
           $('csLog').append(renderItem(item));
           scrollEnd();
           renderControls();
+          refreshQueue();
         }
         if (O.Scene) {
           O.Scene.setChatBusy(chat.role, false);
@@ -692,6 +1025,7 @@
     const uploading = pending.some((a) => a.status === 'uploading');
     $('csSend').setAttribute('aria-disabled', String(uploading));
     $('csSend').title = uploading ? O.t('cs.attachWait') : '';
+    renderInterruptSend();
   }
   function pickFiles() {
     if (pending.length >= mediaCfg().max) {
@@ -766,6 +1100,23 @@
       });
       $('csSend').addEventListener('click', () => send().catch(() => {}));
       $('csStop').addEventListener('click', stop);
+      $('csInterrupt').addEventListener('click', interruptOnly);
+      $('csInterruptSend').addEventListener('click', () => {
+        if (!$('csInput').value.trim() && !pending.some((a) => a.status === 'ready')) {
+          $('csInput').focus();
+          return;
+        }
+        send({ interrupt: true }).catch(() => {});
+      });
+      $('csAccess').addEventListener('change', (e) => {
+        pickAccess(e.target.value).catch(() => renderAccess());
+      });
+      O.clear(document.querySelector('#csAccess').closest('label').querySelector('.cs-accmode-ico')).append(O.icon('shield', 14));
+      O.clear($('csInterrupt').querySelector('.btn-ico')).append(O.icon('bolt', 12));
+      O.clear($('csStop').querySelector('.btn-ico')).append(O.icon('stop', 12));
+      O.clear(document.querySelector('#csQueueHint .cs-queue-ico')).append(O.icon('chat', 12));
+      O.clear($('faIco')).append(O.icon('warn', 20));
+      $('csInput').addEventListener('input', renderInterruptSend);
       $('csHandoff').addEventListener('click', handoff);
       $('csNew').addEventListener('click', () => {
         setCurrent(null);
@@ -827,6 +1178,7 @@
       document.querySelectorAll('input[name="csMode"]').forEach((i) => i.addEventListener('change', () => {
         sel.mode = i.value;
         renderPermissions();
+        renderAccess(); // plan always wins: a plan turn stays read-only even with Full access
       }));
       $('csFolder').addEventListener('change', (e) => {
         sel.cwd = e.target.value;

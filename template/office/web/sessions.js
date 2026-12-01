@@ -256,7 +256,17 @@
         closeMenu();
         askEnd(s, $('sbPicker'));
       });
-      li.append(el('div', { class: 'sb-row-actions', role: 'group', 'aria-label': t }, talkB, renB, endB));
+      // the session-end skill failed → offer ending without it (same confirm flow in the End dialog)
+      let forceB = null;
+      if (s.lastError === 'session_end_failed') {
+        forceB = el('button', { type: 'button', class: 'btn btn-sm btn-danger', 'aria-label': O.t('end.forceAria', { title: t }) }, el('span', { class: 'btn-icon', 'aria-hidden': 'true' }, O.icon('warn', 12)), el('span', { text: O.t('end.force') }));
+        forceB.disabled = !canPost();
+        forceB.addEventListener('click', () => {
+          closeMenu();
+          askEnd(s, $('sbPicker'), { force: true });
+        });
+      }
+      li.append(el('div', { class: 'sb-row-actions', role: 'group', 'aria-label': t }, talkB, renB, endB, forceB));
     }
     return li;
   }
@@ -355,10 +365,28 @@
   /* end (contract G + round 9): the dialog always names the session and lists its team;
    * when teammates are still running it also asks how (default = wait) */
   let endReturn = null;
-  function askEnd(s, from) {
+  let forceArmed = false;
+  /** a stuck or failed session can be ended without running the session-end skill (POST { force, confirm }) */
+  const endStuck = (s) => !!(s && (s.lastError || s.status === 'running' || s.pendingEnd));
+  function paintForce(s, show) {
+    const b = $('endForce');
+    b.hidden = !show;
+    b.disabled = !canPost();
+    b.textContent = O.t(forceArmed ? 'end.forceYes' : 'end.force');
+    b.setAttribute('aria-describedby', forceArmed ? 'endForceWarn' : 'endBody');
+    const failed = s && s.lastError === 'session_end_failed';
+    // armed → the warning; stuck → a short hint; failed → the body already explains it
+    $('endForceWarn').hidden = !show || (!forceArmed && failed);
+    $('endForceText').textContent = O.t(forceArmed ? 'end.forceWarn' : 'end.forceHint');
+    O.clear($('endForceIco')).append(O.icon('warn', 12));
+  }
+  /** opts.force: opened from the switcher's "end without the skill" — the force button is shown and focused */
+  function askEnd(s, from, opts) {
     s = s || current();
     if (!s) return;
+    const force = !!(opts && opts.force);
     endFor = s;
+    forceArmed = false;
     endReturn = from || document.activeElement;
     loadTeams(() => {
       if ($('endDialog').open && endFor === s) fillEndTeam(s);
@@ -368,14 +396,45 @@
     $('endTitle').textContent = O.t('end.titleNamed', { title: title(s) });
     $('endMeta').textContent = [O.engineLabel(s.engine), O.t('ses.started', { when: when(s.createdAt || s.updatedAt) }), O.t('ses.state.' + s.state)].join(' · ');
     fillEndTeam(s);
-    $('endBody').textContent = running ? O.t('end.running', { n: running }) : O.t('end.sure');
+    const failed = s.lastError === 'session_end_failed';
+    $('endBody').textContent = failed ? O.t('end.forceFailed') : running ? O.t('end.running', { n: running }) : O.t('end.sure');
     $('endOpts').hidden = !running;
-    $('endConfirm').textContent = O.t('ses.endThis');
+    $('endConfirm').textContent = O.t(failed ? 'end.retry' : 'ses.endThis');
     document.querySelector('input[name="endPolicy"][value="wait"]').checked = true;
     $('endError').hidden = true;
+    paintForce(s, force || endStuck(s));
     const d = $('endDialog');
     if (typeof d.showModal === 'function') d.showModal();
     else d.setAttribute('open', '');
+    if (force) $('endForce').focus();
+  }
+  /** first click arms (the button becomes "Yes, end it now" + a warning line); the second click ends */
+  async function forceEnd() {
+    const s = endFor;
+    if (!s) return;
+    if (!forceArmed) {
+      forceArmed = true;
+      paintForce(s, true);
+      $('endForce').focus();
+      return;
+    }
+    $('endForce').disabled = true;
+    $('endConfirm').disabled = true;
+    $('endError').hidden = true;
+    try {
+      await source.post('/api/session/' + encodeURIComponent(s.sessionId) + '/end', { force: true, confirm: true });
+      Object.assign(s, { state: 'ended', pendingEnd: null, lastError: null, forcedEnd: true });
+      $('endDialog').close();
+      if (O.Drawer && O.Drawer.isOpen()) O.Drawer.close();
+      render(true);
+      if (O.Panel) O.Panel.toast(O.t('end.forced'), 'ok');
+    } catch (err) {
+      $('endError').textContent = O.t('end.fail', { msg: O.errMsg(err) });
+      $('endError').hidden = false;
+    } finally {
+      $('endForce').disabled = !canPost();
+      $('endConfirm').disabled = false;
+    }
   }
   function fillEndTeam(s) {
     const team = teamOf(s);
@@ -530,7 +589,9 @@
       });
       $('endForm').addEventListener('submit', confirmEnd);
       $('endCancel').addEventListener('click', () => $('endDialog').close());
+      $('endForce').addEventListener('click', forceEnd);
       $('endDialog').addEventListener('close', () => {
+        forceArmed = false;
         if (endReturn && document.body.contains(endReturn) && !endReturn.closest('[hidden]')) endReturn.focus();
         endReturn = null;
       });

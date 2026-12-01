@@ -181,17 +181,19 @@ test('attachment argv per engine (snapshots): codex --image before --json, claud
     assert.ok(!cIn.includes('--add-dir'));
     const big = [{ file: '/w/.office/uploads/cc.png', mime: 'image/png', bytes: CLAUDE_INLINE_MAX + 1 }];
     const cBig = chatCommand({ engine: 'claude', role: 'phayu', root, newSessionId: 'u-3', attachments: big });
-    assert.ok(!cBig.includes('--input-format'));
+    // v1.7.0: every console turn reads stream-json (stdin stays open for mid-turn messages), with or without images
+    assert.equal(cBig[cBig.indexOf('--input-format') + 1], 'stream-json');
     assert.equal(cBig[cBig.indexOf('--add-dir') + 1], '/w/.office/uploads');
     const cNone = chatCommand({ engine: 'claude', role: 'phayu', root, newSessionId: 'u-4' });
-    assert.ok(!cNone.includes('--input-format') && !cNone.includes('--add-dir'), 'no attachments → unchanged argv');
+    assert.ok(cNone.includes('--input-format') && cNone.includes('--replay-user-messages') && !cNone.includes('--add-dir'), 'no attachments → no --add-dir');
 
     const stdin = JSON.parse(claudeStdin('hello', a.slice(0, 1), () => PNG));
     assert.equal(stdin.type, 'user');
     assert.deepEqual(stdin.message.content[0], { type: 'text', text: 'hello' });
     assert.deepEqual(stdin.message.content[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') } });
-    const byPath = claudeStdin('hello', big, () => PNG);
-    assert.match(byPath, /^hello\n\n\[Attached file — open with the Read tool .*cc\.png\]$/);
+    const byPath = JSON.parse(claudeStdin('hello', big, () => PNG));
+    assert.equal(byPath.message.content.length, 1, 'a big image goes by path, not inline');
+    assert.match(byPath.message.content[0].text, /^hello\n\n\[Attached file — open with the Read tool .*cc\.png\]$/);
   } finally {
     rm(root);
   }

@@ -407,7 +407,7 @@ test('engines: only the orchestrator gets the persona Bash rules; write roles ar
     assert.ok(rules.includes('Bash(aw persona:*)'));
     assert.ok(rules.includes('Bash(node office/bin/persona.mjs:*)'));
     assert.ok(rules.includes(`Bash(node ${path.join(root, 'office', 'bin', 'persona.mjs')}:*)`));
-    assert.ok(!rules.some((r) => /Bash\((?!aw ask|aw persona|aw workspace|node [^)]*(ask|persona|workspace)\.mjs)/.test(r)));
+    assert.ok(!rules.some((r) => /Bash\((?!aw ask|aw persona|aw workspace|aw handoff|node [^)]*(ask|persona|workspace|handoff)\.mjs)/.test(r)));
     assert.match(permissionsFor('angpao', 'work', 'orchestrator', root).claudeAllowed, /Bash\(aw persona:\*\)/);
     assert.doesNotMatch(permissionsFor('angpao', 'plan', 'orchestrator', root).claudeAllowed, /persona/);
     assert.doesNotMatch(permissionsFor('phayu', 'work', 'dev', root).claudeAllowed, /Bash/);

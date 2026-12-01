@@ -223,6 +223,7 @@
     lowWall(g, 0, 122, 324, [[50, 70], [170, 190], [270, 290]]);
     vWall(g, 320, 0, 96);
     vWall(g, 320, 122, 198);
+    for (const x of SCONCES) sconce(g, x);
 
     // whiteboard (dev)
     R(g, 112, 3, 40, 15, '#8e96a8');
@@ -620,6 +621,11 @@
       R(g, 357, y - 4, 8, 2, '#3d6bd6');
       R(g, 356, y - 6, 9, 2, '#2f9e6a');
       R(g, 360, y + 2, 6, 3, '#fffaf0');
+      // brass desk lamp (r16: the reading table gets its own light)
+      R(g, 366, y - 1, 5, 2, '#3a2a1a');
+      R(g, 368, y - 6, 1, 5, '#c9a24a');
+      R(g, 365, y - 9, 7, 3, '#d9a46a');
+      R(g, 366, y - 10, 5, 1, '#f2c98a');
       paws(g, this, env, 350, y);
     },
   };
@@ -635,6 +641,74 @@
       R(g, 377, 191, 2, 2, '#3a1a20');
     },
   };
+  /* ---------- light fixtures (r16 "lights in every room") ----------
+   * Drawn with y: -1 so they paint under every cat and desk (a lamp never hides a cat or a seat); each one has a
+   * matching pool in buildLights(). Placed in aisles / corners clear of seats, monitors and walking lanes. */
+  const LAMP = { cord: '#3a3a44', shade: '#f2e3b3', shadeHi: '#fff4d0', rim: '#c9b37a', bulb: '#fff6d0', metal: '#4a4a55', base: '#3a3a44' };
+  /** ceiling pendant: a cord dropping from above, a 7×3 shade, a 3px bulb below (x = centre) */
+  function pendant(x, y0, len, shade) {
+    const sh = shade || LAMP;
+    return {
+      y: -1,
+      fixture: { kind: 'pendant', box: [x - 3, y0, x + 3, y0 + len + 3] },
+      draw(g) {
+        R(g, x, y0, 1, len, LAMP.cord);
+        R(g, x - 3, y0 + len, 7, 3, sh.shade);
+        R(g, x - 2, y0 + len, 5, 1, sh.shadeHi);
+        R(g, x - 3, y0 + len + 2, 7, 1, sh.rim);
+        R(g, x - 1, y0 + len + 3, 3, 1, LAMP.bulb);
+      },
+    };
+  }
+  /** small standing lamp: base on the floor at yBase, shade 6 above a pole (x = centre) */
+  function standLamp(x, yBase, h) {
+    return {
+      y: -1,
+      fixture: { kind: 'floor', box: [x - 4, yBase - h - 6, x + 3, yBase - 1] },
+      draw(g) {
+        R(g, x - 3, yBase - 2, 6, 2, LAMP.base);
+        R(g, x - 1, yBase - h, 2, h - 2, LAMP.metal);
+        R(g, x - 4, yBase - h - 5, 8, 5, LAMP.shade);
+        R(g, x - 3, yBase - h - 6, 6, 1, LAMP.shadeHi);
+        R(g, x - 4, yBase - h - 1, 8, 1, LAMP.rim);
+      },
+    };
+  }
+  /** library side table with a reading lamp (next to the armchair) */
+  const sideTable = {
+    y: -1,
+    fixture: { kind: 'desk', box: [339, 177, 349, 194] },
+    draw(g) {
+      R(g, 339, 186, 11, 3, '#6e3e22');
+      R(g, 339, 186, 11, 1, '#8a5230');
+      R(g, 340, 189, 2, 6, '#4e2a16');
+      R(g, 347, 189, 2, 6, '#4e2a16');
+      R(g, 343, 182, 2, 4, '#c9a24a');
+      R(g, 340, 178, 8, 4, '#d9a46a');
+      R(g, 341, 177, 6, 1, '#f2c98a');
+    },
+  };
+  const FIXTURES = [
+    pendant(91, 42, 6), // head: over the meeting table (short drop: clears the standing spot behind it)
+    standLamp(6, 90, 18), // head: corner floor lamp (left of the walk to the desk)
+    pendant(141, 22, 9), // dev: over the left aisle
+    pendant(177, 22, 9), // dev: over the right aisle
+    pendant(268, 22, 9), // qa lab: over the centre aisle
+    pendant(60, 128, 9), // design studio: over the aisle
+    standLamp(111, 196, 20), // design studio: corner floor lamp
+    pendant(172, 128, 9), // lounge: over the rug
+    pendant(296, 126, 7), // entrance: beside the mailbox
+    sideTable, // library: reading lamp by the armchair
+  ];
+  // corridor wall sconces on the low partition's face (static → painted into the background)
+  const SCONCES = [20, 128, 188, 246, 300];
+  function sconce(g, x) {
+    R(g, x, 93, 3, 1, '#5a3d26');
+    R(g, x, 94, 3, 3, '#fff1c0');
+    R(g, x + 1, 94, 1, 1, '#ffffff');
+    R(g, x, 97, 3, 1, '#5a3d26');
+  }
+
   const ladder = {
     y: 41,
     draw(g) {
@@ -690,6 +764,7 @@
     { y: 196, draw: (g) => plant(g, 306, 196) },
     frontWall,
     frontDoor,
+    ...FIXTURES,
   ];
   const SCREENS = FURNITURE.filter((f) => f.screen).map((f) => f.screen);
 
@@ -845,37 +920,88 @@
   }
 
   /* ---------- night lightmap ---------- */
+  const WARM = 'rgba(255,196,120,';
+  const COOL = 'rgba(120,210,255,';
+  const WHITE = 'rgba(205,225,255,'; // cool-white ceiling light (dev / QA)
+  /** fixed room lights (every room has at least one — see test/r16-lights.test.mjs); each `room` names ROOMS */
+  const ROOM_LIGHTS = [
+    // head office: desk lamp (always on at night), meeting-table pendant, corner floor lamp
+    { room: 'head', x: 31, y: 44, r: 22, c: WARM, a: 0.5 },
+    { room: 'head', x: 91, y: 74, r: 28, c: WARM, a: 0.5 },
+    { room: 'head', x: 91, y: 52, r: 5, c: WARM, a: 0.7 },
+    { room: 'head', x: 6, y: 76, r: 22, c: WARM, a: 0.45 },
+    { room: 'head', x: 6, y: 69, r: 5, c: WARM, a: 0.7 },
+    // dev: two aisle pendants
+    { room: 'dev', x: 141, y: 50, r: 30, c: WHITE, a: 0.42 },
+    { room: 'dev', x: 177, y: 50, r: 30, c: WHITE, a: 0.42 },
+    { room: 'dev', x: 141, y: 34, r: 5, c: WHITE, a: 0.7 },
+    { room: 'dev', x: 177, y: 34, r: 5, c: WHITE, a: 0.7 },
+    // QA lab: dashboard glow + centre pendant
+    { room: 'qa', x: 253, y: 14, r: 24, c: 'rgba(90,240,170,', a: 0.35 },
+    { room: 'qa', x: 268, y: 58, r: 40, c: WHITE, a: 0.45 },
+    { room: 'qa', x: 268, y: 34, r: 5, c: WHITE, a: 0.7 },
+    // design studio: aisle pendant + corner floor lamp
+    { room: 'design', x: 60, y: 162, r: 40, c: WARM, a: 0.48 },
+    { room: 'design', x: 60, y: 140, r: 5, c: WARM, a: 0.7 },
+    { room: 'design', x: 111, y: 182, r: 22, c: WARM, a: 0.45 },
+    { room: 'design', x: 111, y: 174, r: 5, c: WARM, a: 0.7 },
+    // lounge: the floor lamp + a pendant over the rug
+    { room: 'lounge', x: 131, y: 146, r: 40, c: WARM, a: 0.6 },
+    { room: 'lounge', x: 172, y: 172, r: 32, c: WARM, a: 0.45 },
+    { room: 'lounge', x: 172, y: 140, r: 5, c: WARM, a: 0.7 },
+    // entrance: door lantern + pendant by the mailbox
+    { room: 'entrance', x: 280, y: 188, r: 22, c: WARM, a: 0.4 },
+    { room: 'entrance', x: 288, y: 158, r: 30, c: WARM, a: 0.45 },
+    { room: 'entrance', x: 296, y: 136, r: 5, c: WARM, a: 0.7 },
+    // library: banker's lamp, globe, reading-table lamp, armchair side lamp
+    { room: 'library', x: 340, y: 64, r: 26, c: 'rgba(170,255,190,', a: 0.45 },
+    { room: 'library', x: 377, y: 122, r: 14, c: COOL, a: 0.3 },
+    { room: 'library', x: 366, y: 148, r: 28, c: WARM, a: 0.5 },
+    { room: 'library', x: 344, y: 184, r: 28, c: WARM, a: 0.48 },
+    // corridor: wall sconces
+    ...SCONCES.map((x) => ({ room: 'corridor', x: x + 1, y: 104, r: 22, c: WARM, a: 0.34 })),
+  ];
   function buildLights(env) {
-    const L = [];
-    const warm = 'rgba(255,196,120,';
-    const cool = 'rgba(120,210,255,';
+    const L = ROOM_LIGHTS.slice();
     for (const [key, occ] of env.seats) {
       const s = SPOT_BY_KEY[key];
       if (!s || s.kind !== 'desk') continue;
-      L.push({ x: s.pos.x, y: s.pos.y - 4, r: 26, c: warm, a: 0.55 });
-      if (occ.status === 'working') L.push({ x: s.pos.x - 12, y: s.pos.y - 12, r: 12, c: cool, a: 0.45 });
+      L.push({ x: s.pos.x, y: s.pos.y - 4, r: 26, c: WARM, a: 0.55 });
+      if (occ.status === 'working') L.push({ x: s.pos.x - 12, y: s.pos.y - 12, r: 12, c: COOL, a: 0.45 });
     }
-    L.push({ x: 131, y: 146, r: 40, c: warm, a: 0.6 });
-    L.push({ x: 253, y: 14, r: 24, c: 'rgba(90,240,170,', a: 0.35 });
-    L.push({ x: 280, y: 188, r: 22, c: warm, a: 0.4 });
-    L.push({ x: 340, y: 64, r: 26, c: 'rgba(170,255,190,', a: 0.45 });
-    L.push({ x: 377, y: 122, r: 14, c: cool, a: 0.3 });
-    if (env.seats.get('head0')) L.push({ x: 31, y: 44, r: 22, c: warm, a: 0.5 });
+    // hot-desk annex rows: a string of fairy lights per row (painted in paintAnnex)
+    for (let r = 0; r < extraRows; r++) {
+      const y = BASE_H + 18 + r * ANNEX_ROW;
+      for (const x of [40, 120, 200]) L.push({ room: 'annex', x, y, r: 30, c: WARM, a: 0.42 });
+    }
     return L;
   }
+  /** the light pools only change when the map size or the occupied / working desks change → redraw the
+   *  lightmap then, not every frame (r16) */
+  let lightSig = '';
+  function lightSignature(env, lg) {
+    let s = lg.canvas.width + 'x' + lg.canvas.height + ':' + extraRows;
+    for (const [key, occ] of env.seats) if (SPOT_BY_KEY[key] && SPOT_BY_KEY[key].kind === 'desk') s += '|' + key + (occ.status === 'working' ? '*' : '');
+    return s;
+  }
   function applyLightmap(g, lg, env) {
-    lg.globalCompositeOperation = 'source-over';
-    lg.fillStyle = '#4b5186';
-    lg.fillRect(0, 0, W, H);
-    lg.globalCompositeOperation = 'lighter';
-    for (const l of buildLights(env)) {
-      // stepped discs → pixel-art light pools
-      for (let i = 3; i >= 1; i--) {
-        lg.fillStyle = l.c + (l.a / 3).toFixed(3) + ')';
-        lg.beginPath();
-        lg.arc(l.x, l.y, (l.r * i) / 3, 0, Math.PI * 2);
-        lg.fill();
+    const sig = lightSignature(env, lg);
+    if (sig !== lightSig) {
+      lightSig = sig;
+      lg.globalCompositeOperation = 'source-over';
+      lg.fillStyle = '#4b5186';
+      lg.fillRect(0, 0, W, H);
+      lg.globalCompositeOperation = 'lighter';
+      for (const l of buildLights(env)) {
+        // stepped discs → pixel-art light pools
+        for (let i = 3; i >= 1; i--) {
+          lg.fillStyle = l.c + (l.a / 3).toFixed(3) + ')';
+          lg.beginPath();
+          lg.arc(l.x, l.y, (l.r * i) / 3, 0, Math.PI * 2);
+          lg.fill();
+        }
       }
+      lg.globalCompositeOperation = 'source-over';
     }
     g.globalCompositeOperation = 'multiply';
     g.drawImage(lg.canvas, 0, 0);
@@ -956,11 +1082,24 @@
       R(g, s.pos.x - 7, s.pos.y - 3, 14, 1, '#e86a90');
       R(g, s.pos.x - 6, s.pos.y + 4, 12, 2, '#6e4628');
     }
+    // r16: a string of fairy lights across the top of each row (lit by the row's pools at night)
+    const bulbs = ['#ffd166', '#ff9fb2', '#9fe8ff', '#b8f5a0'];
+    for (let r = 0; r < extraRows; r++) {
+      const y = y0 + 4 + r * ANNEX_ROW;
+      for (let x = 4; x < 234; x += 2) R(g, x, y + (Math.abs(((x - 4) % 26) - 13) < 6 ? 1 : 0), 2, 1, '#4a3a2e');
+      for (let x = 10, i = 0; x < 230; x += 13, i++) R(g, x, y + 2, 2, 2, bulbs[i % bulbs.length]);
+    }
   }
 
   const api = (O.World = {
     W, H, BASE_H, LANE, ROOMS, SEATS, OVERFLOW, VISITOR, LOUNGE, LIVING0, MEETING, DOOR, MAILBOX, SPOT_BY_KEY, FURNITURE,
     pathBetween, paintBackground, drawEmissive, applyLightmap, drawSunbeams, setRows, spotFor,
     extraRows: () => extraRows,
+    /** r16: the night light pools for an env (tests) and a cache reset for a resized lightmap canvas */
+    lights: (env) => buildLights(env),
+    FIXTURES,
+    invalidateLights: () => {
+      lightSig = '';
+    },
   });
 })();

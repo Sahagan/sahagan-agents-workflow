@@ -7,6 +7,7 @@
 //   ended   — the session-end skill turn finished successfully; read-only history from then on
 //
 // A failed session-end turn leaves the session active with lastError "session_end_failed" (error badge).
+// v1.7.0: force_end (the human's "End without running the skill") ends it anyway — no skill turn runs.
 export const PAUSE_AFTER_MS = 15 * 60 * 1000;
 export const STATES = ['active', 'paused', 'ended'];
 export const START_SKILL = 'session-start';
@@ -40,6 +41,7 @@ export const effectiveState = (chat, now = Date.now()) => {
 //   turn_end   {ok, skill}  a console turn finished
 //   pause | resume          explicit (UI tab closed / session picked)
 //   boot                    the server started: no turn can still be running
+//   force_end               the human ended it without the session-end skill (stuck / session_end_failed)
 export const transition = (chat, event, now = Date.now(), data = {}) => {
   const cur = effectiveState(chat, now);
   if (cur === null) return {};
@@ -48,6 +50,7 @@ export const transition = (chat, event, now = Date.now(), data = {}) => {
       if (cur === 'ended') throw new SessionError(409, 'session_ended', 'this session has ended — start a new session (it reads the handoff)');
       return { state: 'active', ...(cur === 'paused' ? { resumedAt: iso(now) } : {}), ...(data.skill === END_SKILL ? { lastError: null } : {}) };
     case 'turn_end':
+      if (cur === 'ended') return {}; // force-ended while the turn was still closing: it stays ended
       if (data.skill === END_SKILL) {
         return data.ok ? { state: 'ended', endedAt: iso(now), lastError: null, pendingEnd: null } : { state: 'active', lastError: 'session_end_failed', pendingEnd: null };
       }
@@ -58,6 +61,9 @@ export const transition = (chat, event, now = Date.now(), data = {}) => {
     case 'resume':
       if (cur === 'ended') throw new SessionError(409, 'session_ended', 'this session has ended — start a new session');
       return cur === 'paused' ? { state: 'active', resumedAt: iso(now), updatedAt: iso(now) } : { state: 'active' };
+    case 'force_end':
+      if (cur === 'ended') throw new SessionError(409, 'session_ended', 'this session has already ended');
+      return { state: 'ended', endedAt: iso(now), lastError: null, pendingEnd: null, forcedEnd: true };
     case 'boot':
       return cur === 'ended' ? {} : { state: 'paused' };
     default:

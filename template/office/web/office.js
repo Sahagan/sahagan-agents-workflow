@@ -311,6 +311,7 @@
     scene.low.height = Wd.H * PX;
     scene.light.canvas.width = Wd.W;
     scene.light.canvas.height = Wd.H;
+    if (Wd.invalidateLights) Wd.invalidateLights(); // a resized canvas is blank → repaint the cached lightmap
     scene.bg.width = Wd.W * PX;
     scene.bg.height = Wd.H * PX;
     const bg = scene.bg.getContext('2d');
@@ -324,6 +325,8 @@
   function setOffice(st) {
     if (!st) return;
     scene.lastState = st;
+    // v1.7.0: agents whose running console turn has Full access → a warning marker on that cat
+    scene.fullAgents = new Set(st.fullAccess && Array.isArray(st.fullAccess.agents) ? st.fullAccess.agents : []);
     const agents = Array.isArray(st.agents) ? st.agents : [];
     const sessions = Array.isArray(st.sessions) ? st.sessions : [];
     scene.sessions = sessions;
@@ -808,6 +811,24 @@
     return SH.frameAt(SH.fxAnim(name), t0 || 0, t, scene.reduced);
   }
 
+  /** v1.7.0: Full access warning — a 9×8 black-outlined amber triangle with a dark "!" left of the cat's head
+   *  (r16 UX: outlined so it reads on every floor, day and night; static — no blink). Unit scale, cheap. */
+  const FULL_ROWS = [[4, 4], [3, 5], [3, 5], [2, 6], [2, 6], [1, 7], [1, 7], [0, 8]];
+  function drawFullMarker(g, x, y) {
+    FULL_ROWS.forEach(([a, b], r) => {
+      g.fillStyle = '#000000';
+      g.fillRect(x + a, y + r, b - a + 1, 1);
+      if (r > 0 && r < 7 && b - a > 1) {
+        g.fillStyle = '#f6c445';
+        g.fillRect(x + a + 1, y + r, b - a - 1, 1);
+      }
+    });
+    g.fillStyle = '#241a00';
+    g.fillRect(x + 4, y + 2, 1, 3);
+    g.fillRect(x + 4, y + 6, 1, 1);
+  }
+  const isFullCat = (c) => !!(scene.fullAgents && scene.fullAgents.size && (scene.fullAgents.has(c.id) || scene.fullAgents.has(c.agent.agentId)));
+
   function drawOverlays(g, t) {
     for (const c of scene.ents.values()) {
       if (c.hidden) continue;
@@ -822,6 +843,7 @@
       const ib = !c.agent.resident && ((c.agent.index && c.agent.index > 1) || (c.agent.index === 1 && roleCount(c.role) > 1)) ? S.index[Math.min(9, c.agent.index || 1)] : null;
       const atDesk = c.atDesk();
       let by = top - 6;
+      let tagLeft = cx - 4; // left edge of the head tag (the Full access marker sits clear of it)
       if (engine) {
         // at a desk the engine badge is the desk nameplate (unit scale); elsewhere a half-size tag above the head
         const badge = S.badges[engine] || S.badges.claude;
@@ -831,6 +853,7 @@
         const gw = atDesk ? bw : bw + (ib ? iw + 1 : 0);
         const bx = cx - gw / 2;
         by = atDesk ? Math.round(c.y) + 1 : top - 5;
+        if (!atDesk) tagLeft = bx;
         let drawn = false;
         if (c.flip && !scene.reduced) {
           const p = (t - c.flip.t0) / 800;
@@ -849,6 +872,7 @@
           else if (!drawn) g.drawImage(ib, bx + bw + 0.5, by, iw, ib.height * k);
         }
       }
+      if (isFullCat(c)) drawFullMarker(g, Math.floor(Math.min(cx - 13, tagLeft - 10)), top - 5);
       // hover / keyboard focus marker
       if (scene.follow === c.id && !c.walking(t)) {
         // followed cat: a soft pulsing floor ring
@@ -1296,7 +1320,9 @@
     const a = c.agent;
     if (poseText(c)) return O.t('scene.focus.agent', { who: O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : ''), engine: O.engineLabel(c.engine()), status: poseText(c), activity: '' });
     if (a.resident) return O.t('scene.focus.resident', { name: O.roleName(a.role), job: (O.ROLES[a.role] || {}).job || '' });
-    return O.t('scene.focus.agent', { who: O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : ''), engine: O.engineLabel(c.engine()), status: O.STATUS[a.status] || a.status, activity: a.activity ? ' — ' + a.activity : '' });
+    const text = O.t('scene.focus.agent', { who: O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : ''), engine: O.engineLabel(c.engine()), status: O.STATUS[a.status] || a.status, activity: a.activity ? ' — ' + a.activity : '' });
+    // the canvas marker is visual only — screen-reader users hear the same warning
+    return isFullCat(c) ? text + ' · ' + O.t('fa.badge') : text;
   }
   function catInfo(c) {
     return { id: c.id, agentId: c.agent.agentId, sessionId: (c.seat && c.seat.sessionId) || c.agent.sessionId || null, pose: c.pose, seat: c.seat };

@@ -24,6 +24,7 @@ import { appendEvent, SESSION_ID_RE, validCodexId } from '../lib/events.mjs';
 import { scrubApiEnv, checkSubscriptionLogin, resolveArgv } from '../lib/engines.mjs';
 import { scanLogForLimit, claudeLimitFromLog, recordLimit } from '../lib/limits.mjs';
 import { codexOwnersDir } from '../lib/codex-ingest.mjs';
+import { killTree } from '../lib/killtree.mjs';
 
 const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'console-turn'] });
 const cmd = args.rest;
@@ -118,10 +119,36 @@ try {
   process.exit(127);
 }
 if (args.tee) {
+  // r16 QA ⚠️6: when whoever reads us is gone (the office server crashed → EPIPE), the CLI must not keep running
+  // unattended (it was re-parented and ran on). Stop its tree and leave; the log keeps what was written.
+  let orphaned = false;
+  const parentGone = () => {
+    if (orphaned) return;
+    orphaned = true;
+    killTree(child.pid, { signal: 'SIGTERM', group: false });
+    setTimeout(() => killTree(child.pid, { signal: 'SIGKILL', group: false }), 3000).unref();
+  };
+  process.stdout.on('error', parentGone);
+  process.stderr.on('error', parentGone);
+  // r16c ⚠️2: a quiet turn writes nothing for minutes, so EPIPE alone noticed a dead server only at the next write. Poll
+  // the parent too: re-parented (ppid changed — POSIX) or the pid no longer exists (Windows keeps the old ppid).
+  const parentPid = process.ppid;
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err.code === 'EPERM';
+    }
+  };
+  const PARENT_POLL_MS = Number(process.env.OFFICE_PARENT_POLL_MS) > 0 ? Number(process.env.OFFICE_PARENT_POLL_MS) : 2000;
+  setInterval(() => {
+    if (process.ppid !== parentPid || !alive(parentPid)) parentGone();
+  }, PARENT_POLL_MS).unref();
   for (const [stream, out] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
     stream.on('data', (chunk) => {
       fs.writeSync(log, chunk);
-      out.write(chunk);
+      if (!orphaned) out.write(chunk);
     });
   }
 }
@@ -155,6 +182,8 @@ if (!consoleTurn) appendEvent({ ...base, kind: 'subagent_spawn', summary: task |
 if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
 
 const forward = (sig) => () => {
+  // win32: a "signal" ends only that one process → end the CLI's whole tree instead
+  if (process.platform === 'win32') return void killTree(child.pid);
   try {
     child.kill(sig);
   } catch {

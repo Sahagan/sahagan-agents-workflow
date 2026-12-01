@@ -2,6 +2,7 @@
 // and the pinned workspace inside an office session. Synthetic folders and files only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { stateBaseDir } from '../lib/fullaccess.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,7 +62,8 @@ test('protected paths: workflow code/config + agent/editor/VCS config of every w
   assert.deepEqual(claudeDenyRules(['/w/aw/office']), ['Edit(//w/aw/office)', 'Edit(//w/aw/office/**)', 'Write(//w/aw/office)', 'Write(//w/aw/office/**)']);
   assert.deepEqual(claudeDenyRules(['/a,b/office']), [], 'unwritable rule path: no deny rule (its root has no allow rule either)');
   const prof = codexProfile({ writeRoots: ['/w/aw'], protect: ['/w/aw/office'], tmpWritable: false, nested: false }); // nested entries: r13-nested.test.mjs
-  assert.equal(prof, '{"/"="read","/w/aw"="write","/w/aw/office"="read",":slash_tmp"="read",":tmpdir"="read"}');
+  // r16 QA ⚠️2: the server-private state folder is not even readable ("none")
+  assert.equal(prof, `{"/"="read","/w/aw"="write","/w/aw/office"="read",":slash_tmp"="read",":tmpdir"="read",${JSON.stringify(stateBaseDir())}="none"}`);
 });
 
 test('Claude write turns: --disallowedTools covers every protected path; read-only turns have no Edit/Write at all', () => {

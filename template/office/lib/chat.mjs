@@ -15,10 +15,10 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { CODE_DIR, officePaths, readJson, writeJson, randomId, ENGINES, isInside, workspaceInfo } from './paths.mjs';
 import { isRole, roleIds, kindOf, ORCHESTRATOR } from './team.mjs';
-import { transition, effectiveState, SessionError, defaultTitle } from './sessions.mjs';
+import { transition, effectiveState, SessionError, defaultTitle, END_SKILL } from './sessions.mjs';
 import { summarize, shortCommand } from './redact.mjs';
-import { parseSkillCommand, hasSkill, turnPrompt } from './skills.mjs';
-import { buildContext, chatCommand, claudeStdin, codexPrompt, checkSubscriptionLoginAsync, scrubApiEnv, permissionsFor } from './engines.mjs';
+import { parseSkillCommand, hasSkill, turnPrompt, skillBody } from './skills.mjs';
+import { buildContext, chatCommand, claudeStdin, stdinFor, isStreamJsonInput, checkSubscriptionLoginAsync, scrubApiEnv, permissionsFor } from './engines.mjs';
 import { appendEvent } from './events.mjs';
 import { fromClaudeRateLimitEvent, recordLimit } from './limits.mjs';
 import { findUpload, mediaConfig, resolveProduced, imagePathsInText, allowedRoots, toMediaRel, resolveDownload, IMAGE_EXT_RE } from './media.mjs';
@@ -27,6 +27,25 @@ import { createAccessTracker, ACCESS_NOTE } from './access.mjs';
 import { protectedPaths } from './protect.mjs';
 import { findGitDirs, checkAfterTurn } from './gitguard.mjs';
 import { writeGitProposal } from './proposals.mjs';
+import { createStateStore, stateDirFor, stateDirUnsafe, normalizeAccess, reconcileDelivery, MESSAGE_ID_RE, psInfo } from './fullaccess.mjs';
+import { killTree, stopTree } from './killtree.mjs';
+
+// v1.7.0 — Full access + messages sent while a chat works (office/README.md "Access modes", "Steering").
+//  - access: 'standard' (default) | 'full', per chat, set ONLY by the human (setAccess, token-checked API). Stored in the
+//    server-private state folder (lib/fullaccess.mjs), never in .office/. Plan mode always wins (read-only). The policy
+//    actually dispatched is sent with every 'start' event (the badge shows that, not the wish).
+//  - a message sent while a turn runs is queued durably (state folder) and delivered exactly once:
+//      Claude STANDARD: written to the open stdin as another stream-json user line → consumed at the next tool boundary
+//        (replay = delivery evidence). Only when the running turn has the same access + mode as the chat now; else next turn.
+//      Claude FULL (r16c: text input, so the claude.ai connectors load — lib/engines.mjs claudeInputFormat) and Codex:
+//        no input mid-turn → the next turn (`--resume` / `exec resume`) right after this one ends.
+//    "interrupt & send": live Claude → control_request interrupt + the line; full Claude / Codex → ONE SIGINT to the
+//    spawn wrapper (it forwards it once to the CLI; codex writes turn_aborted) → the queue runs as the next turn.
+//    After a restart, entries that were being sent are reconciled against the engine's own transcript (delivered /
+//    uncertain); queued ones wait for the human (Send now / cancel). Nothing is resent blindly.
+const CLAUDE_INTERRUPT = `${JSON.stringify({ type: 'control_request', request_id: 'office_interrupt', request: { subtype: 'interrupt' } })}\n`;
+const INTERRUPT_GRACE_MS = 15000;
+const LIVE_IDLE_MS = 90000;
 
 export class ChatError extends Error {
   constructor(status, message, code = undefined) {
@@ -95,6 +114,8 @@ export const parseStreamLine = (engine, line, root) => {
   const out = [];
   if (engine === 'claude') {
     if (o.type === 'system' && o.subtype === 'init' && o.session_id) out.push({ type: 'session', sessionKey: o.session_id });
+    // --replay-user-messages: the CLI echoes each stdin user line when it consumes it (tool results are not replays)
+    if (o.type === 'user' && o.isReplay === true) out.push({ type: 'replay' });
     if (o.type === 'assistant' && Array.isArray(o.message?.content)) {
       for (const c of o.message.content) {
         if (c.type === 'text' && c.text) out.push({ type: 'delta', text: c.text });
@@ -116,6 +137,7 @@ export const parseStreamLine = (engine, line, root) => {
   }
   // codex exec --json (codex-cli 0.172.0)
   if (o.type === 'thread.started' && o.thread_id) out.push({ type: 'session', sessionKey: o.thread_id });
+  if (o.type === 'turn.started') out.push({ type: 'replay' }); // the prompt was accepted (delivery evidence)
   const item = o.item || {};
   if (o.type === 'item.completed' && item.type === 'agent_message' && item.text) out.push({ type: 'delta', text: item.text });
   if (o.type === 'item.completed' && item.type !== 'agent_message' && item.type !== 'reasoning') {
@@ -148,10 +170,20 @@ export const resolveAttachments = (root, ids, max) => {
 
 // sign(kind, ref) → URL: kind "upload" (ref = upload id) | "file" (ref = media path). Given by the server
 // (it owns the HMAC key); tests may pass their own.
-export const createChatManager = ({ root, config, spawnScript = path.join(CODE_DIR, 'bin', 'spawn.mjs'), loginCheck = checkSubscriptionLoginAsync, onChange = () => {}, sign = (kind, ref) => (kind === 'upload' ? `/media/upload/${ref}` : kind === 'upload-file' ? `/download/upload/${ref}` : kind === 'download' ? `/download/file?ref=${Buffer.from(ref).toString('base64url')}` : `/media/file?path=${encodeURIComponent(ref)}`), folders = null, home = homeDir(), proposals = null }) => {
+export const createChatManager = ({ root, config, spawnScript = path.join(CODE_DIR, 'bin', 'spawn.mjs'), loginCheck = checkSubscriptionLoginAsync, onChange = () => {}, sign = (kind, ref) => (kind === 'upload' ? `/media/upload/${ref}` : kind === 'upload-file' ? `/download/upload/${ref}` : kind === 'download' ? `/download/file?ref=${Buffer.from(ref).toString('base64url')}` : `/media/file?path=${encodeURIComponent(ref)}`), folders = null, home = homeDir(), proposals = null, stateDir = null, transcripts = {}, platform = process.platform, processInfo = psInfo, kill = undefined, taskkill = undefined }) => {
   const p = officePaths(root);
   const media = mediaConfig(config);
   const chats = new Map();
+  // v1.7.0: server-private state (stateDir is a server option only — tests; never env / argv / a file)
+  const store = createStateStore(stateDir || stateDirFor(root));
+  const treeOpts = { platform, ...(kill ? { kill } : {}), ...(taskkill ? { taskkill } : {}) };
+  // r16 QA ⚠️6: a full turn that outlived a crashed server (its wrapper died on EPIPE, the CLI was re-parented) is stopped
+  // now — only when pid AND start time still match the record (never a reused pid). Then nothing runs at boot.
+  for (const [pid, t] of Object.entries(store.turns())) {
+    const it = processInfo(Number(pid));
+    if (it && t && it.start === t.start) killTree(Number(pid), { ...treeOpts, signal: 'SIGKILL' });
+  }
+  store.clearTurns();
   for (const c of Object.values(readJson(p.chats, {}))) {
     if (!c || !c.chatId) continue;
     const chat = { ...c, kind: c.kind || (c.role === ORCHESTRATOR ? 'session' : 'direct'), media: Array.isArray(c.media) ? c.media : [], status: c.status === 'running' ? 'stopped' : c.status, buffer: [], subscribers: new Set(), child: null };
@@ -163,6 +195,57 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
   }
   const roots = () => allowedRoots(folders ? folders() : workspaceInfo(root).folders);
   const requests = new Map(); // access-request id → request (round 11)
+
+  // ---- v1.7.0 access mode -------------------------------------------------------------------------------------------
+  const writeRootsNow = () => {
+    try {
+      return accessRoots(root, null, { home }).write;
+    } catch {
+      return [root];
+    }
+  };
+  // full access is refused while the state folder could be written by an agent (it would hold a forgeable grant)
+  const fullAllowed = () => !stateDirUnsafe(store.dir, writeRootsNow());
+  // the authoritative mode: a full record that is still bound to this chat's engine, role, cwd and engine session
+  const accessOf = (chat) => {
+    const rec = store.accessRecord(chat.chatId);
+    if (!rec) return 'standard';
+    const bound = rec.engine === chat.engine && rec.role === chat.role && rec.cwd === chat.cwd && (rec.sessionKey || null) === (chat.sessionKey || null);
+    return bound && fullAllowed() ? 'full' : 'standard';
+  };
+  // the policy a turn would get: plan always wins (read-only), even on a chat set to full
+  const dispatchedAccess = (chat, mode) => (mode === 'plan' ? 'standard' : accessOf(chat));
+  // POST /api/chat/:id/access { access, confirm } — the human only (token + Origin + Host checked route). Applies from the
+  // next turn. Full needs confirm === true (the one-time warning in the console).
+  const setAccess = (chatId, access, { confirm = false } = {}) => {
+    const chat = chats.get(chatId);
+    if (!chat) throw new ChatError(404, 'unknown chat');
+    if (access !== 'standard' && access !== 'full') throw new ChatError(400, 'access must be standard or full', 'bad_access');
+    if (access === 'full') {
+      if (confirm !== true) throw new ChatError(400, 'turning on Full access needs confirm: true', 'confirm_required');
+      if (!fullAllowed()) throw new ChatError(409, 'Full access is off: the office state folder is inside a writable folder', 'state_unsafe');
+    }
+    store.setAccess(chatId, access, { engine: chat.engine, role: chat.role, cwd: chat.cwd, sessionKey: chat.sessionKey || null });
+    const now = accessOf(chat);
+    emit(chat, 'access_mode', { access: now, applies: chat.status === 'running' ? 'next_turn' : 'now' });
+    onChange(chat);
+    return { chatId, access: now, applies: chat.status === 'running' ? 'next_turn' : 'now' };
+  };
+
+  // ---- v1.7.0 queue -----------------------------------------------------------------------------------------------
+  const autoDrain = new Set(); // chats whose queue runs by itself when the current turn ends (this server run only)
+  const queueView = (e) => ({ id: e.id, state: e.state, text: e.text || '', interrupt: Boolean(e.interrupt), attachments: (e.attachments || []).length, at: e.at });
+  const openQueue = (chatId) => store.queue(chatId).filter((e) => e.state === 'queued' || e.state === 'sending' || e.state === 'uncertain').map(queueView);
+  const emitQueue = (chat, e) => e && emit(chat, 'queue', queueView(e));
+  // restart: whatever was "sending" when the server stopped → the engine's own transcript decides (never resent blindly)
+  for (const [chatId, list] of Object.entries(store.allQueues())) {
+    if (!Array.isArray(list)) continue;
+    const chat = chats.get(chatId);
+    for (const e of list.filter((x) => x.state === 'sending')) {
+      const verdict = chat && chat.sessionKey ? reconcileDelivery(chat.engine, chat.sessionKey, e.text, { ...transcripts, since: e.sendingAt || e.at }) : 'uncertain';
+      store.transition(chatId, e.id, verdict);
+    }
+  }
 
   // POST /api/access/:id { decision: read | write | deny } — the user's answer to an access_request card.
   // read / write → office/config.json extraFolders (applies to the NEXT turn: argv is built at turn start).
@@ -184,7 +267,7 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
   const persist = () => {
     const out = {};
     for (const c of [...chats.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)).slice(0, 200)) {
-      out[c.chatId] = { chatId: c.chatId, sessionKey: c.sessionKey, role: c.role, engine: c.engine, mode: c.mode, cwd: c.cwd, title: c.title, titleSource: c.titleSource || null, autoTitle: c.autoTitle || null, status: c.status, updatedAt: c.updatedAt, agentId: c.agentId, media: c.media || [], kind: c.kind, sessionId: c.sessionId || null, ...(c.kind === 'session' ? { state: c.state, createdAt: c.createdAt || null, endedAt: c.endedAt || null, resumedAt: c.resumedAt || null, lastError: c.lastError || null, pendingEnd: c.pendingEnd || null, team: c.team || [] } : {}) };
+      out[c.chatId] = { chatId: c.chatId, sessionKey: c.sessionKey, role: c.role, engine: c.engine, mode: c.mode, cwd: c.cwd, title: c.title, titleSource: c.titleSource || null, autoTitle: c.autoTitle || null, status: c.status, updatedAt: c.updatedAt, agentId: c.agentId, media: c.media || [], kind: c.kind, sessionId: c.sessionId || null, ...(c.kind === 'session' ? { state: c.state, createdAt: c.createdAt || null, endedAt: c.endedAt || null, resumedAt: c.resumedAt || null, lastError: c.lastError || null, pendingEnd: c.pendingEnd || null, forcedEnd: c.forcedEnd || false, team: c.team || [] } : {}) };
     }
     try {
       writeJson(p.chats, out);
@@ -205,7 +288,11 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
   const list = () =>
     [...chats.values()]
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
-      .map(({ chatId, sessionKey, role, engine, mode, title, titleSource, status, updatedAt, cwd, media: m, kind, sessionId }) => ({ chatId, sessionKey, role, engine, mode, title, titleSource: titleSource || null, status, updatedAt, cwd: relTo(path.dirname(root), cwd) || cwd, media: m || [], kind, sessionId: sessionId || null }));
+      .map((c) => {
+        const { chatId, sessionKey, role, engine, mode, title, titleSource, status, updatedAt, cwd, media: m, kind, sessionId } = c;
+        // access = the chat's setting (next turn); turnAccess = what the running turn was dispatched with
+        return { chatId, sessionKey, role, engine, mode, title, titleSource: titleSource || null, status, updatedAt, cwd: relTo(path.dirname(root), cwd) || cwd, media: m || [], kind, sessionId: sessionId || null, access: accessOf(c), turnAccess: c.live?.access || c.turnAccess || null, steer: c.child ? (c.live ? 'live' : 'queue') : null, queue: openQueue(chatId) };
+      });
 
   // Sessions (orchestrator chats), newest first: { sessionId, chatId, engine, title, state, … }
   const sessions = (now = Date.now()) =>
@@ -280,10 +367,14 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
 
   // async: the login check runs a CLI (cached 10 min) and must never block the server's event loop.
   // sessionId (direct chats only): link this chat's agent to an อั่งเปา session (Advanced → talk to a teammate).
-  const start = async ({ role, engine, message, sessionKey = null, chatId = null, cwd = null, mode = 'work', attachments = [], sessionId = null, auto = false } = {}) => {
+  // access (new chats only, from the human's composer): 'full' needs confirmFull === true. Internal starts never pass it.
+  // interrupt (a message to a running chat): stop the current turn first, then deliver this message.
+  // fromQueue (internal): the queue entries this turn delivers.
+  const start = async ({ role, engine, message, sessionKey = null, chatId = null, cwd = null, mode = 'work', attachments = [], sessionId = null, auto = false, access = null, confirmFull = false, interrupt = false, fromQueue = null } = {}) => {
     if (!isRole(root, role)) throw new ChatError(400, `role must be one of ${roleIds(root).join(', ')}`);
     if (!ENGINES.includes(engine)) throw new ChatError(400, 'engine must be claude or codex');
     if (!['work', 'plan'].includes(mode)) throw new ChatError(400, 'mode must be work or plan');
+    if (access !== null && access !== 'standard' && access !== 'full') throw new ChatError(400, 'access must be standard or full', 'bad_access');
     const files = resolveAttachments(root, attachments, media.maxAttachments);
     let text = typeof message === 'string' ? message.trim() : '';
     if (!text && files.length) text = files.every((f) => f.kind === 'image') ? (files.length > 1 ? 'Look at the attached images. / ดูรูปที่แนบ' : 'Look at the attached image. / ดูรูปที่แนบ') : 'Look at the attached files. / ดูไฟล์ที่แนบ';
@@ -293,8 +384,16 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     let chat = (chatId && chats.get(chatId)) || (sessionKey && [...chats.values()].find((c) => c.sessionKey === sessionKey)) || null;
     if ((chatId || sessionKey) && !chat) throw new ChatError(404, 'unknown chat');
     if (chat && (chat.role !== role || chat.engine !== engine)) throw new ChatError(409, 'a chat keeps its role and engine — start a new chat (or hand off) to switch');
-    if (chat && chat.status === 'running') throw new ChatError(409, 'this chat is still running');
     if (chat && effectiveState(chat) === 'ended') throw new ChatError(409, 'this session has ended — start a new session (it reads the handoff)');
+    // v1.7.0: a message to a running chat is queued (and delivered mid-turn on Claude), not refused
+    if (chat && (chat.status === 'running' || chat.status === 'stopping' || chat.child)) {
+      if (fromQueue || auto) throw new ChatError(409, 'this chat is still running');
+      return enqueue(chat, { text, files, mode, interrupt });
+    }
+    if (!chat && access === 'full') {
+      if (confirmFull !== true) throw new ChatError(400, 'turning on Full access needs confirmFull: true', 'confirm_required');
+      if (!fullAllowed()) throw new ChatError(409, 'Full access is off: the office state folder is inside a writable folder', 'state_unsafe');
+    }
     if (running() >= config.maxConcurrentChats) throw new ChatError(429, `max ${config.maxConcurrentChats} running chats (office/config.json maxConcurrentChats)`);
     const link = sessionId ? chats.get(sessionId) : null;
     if (sessionId && (!link || link.kind !== 'session')) throw new ChatError(400, 'unknown sessionId');
@@ -303,7 +402,10 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     const login = await loginCheck(engine, root, scrubApiEnv(process.env).env);
     if (!login?.ok) throw new ChatError(400, login?.message || `${engine} is not logged in with a subscription`);
     // re-check after the await: another request may have started meanwhile
-    if (chat && chat.status === 'running') throw new ChatError(409, 'this chat is still running');
+    if (chat && (chat.status === 'running' || chat.child)) {
+      if (fromQueue || auto) throw new ChatError(409, 'this chat is still running');
+      return enqueue(chat, { text, files, mode, interrupt });
+    }
     if (running() >= config.maxConcurrentChats) throw new ChatError(429, `max ${config.maxConcurrentChats} running chats (office/config.json maxConcurrentChats)`);
 
     const isNew = !chat || !chat.sessionKey;
@@ -315,11 +417,15 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       if (kind === 'session') Object.assign(chat, { state: 'active', sessionId: chat.chatId, team: [], title: defaultTitle(now), titleSource: 'default', autoTitle: null });
       else chat.sessionId = link ? link.chatId : null;
       chats.set(chat.chatId, chat);
+      if (access === 'full') store.setAccess(chat.chatId, 'full', { engine, role, cwd: dir, sessionKey: null });
     } else if (chat.kind !== 'session' && link) chat.sessionId = link.chatId;
     // a session is named by the user's first real message (not "/session-start", not a server-made prompt)
     const real = auto ? null : titleFromMessage(text);
     if (chat.kind === 'session' && real && chat.titleSource === 'default') Object.assign(chat, { title: real, titleSource: 'message', autoTitle: real });
     chat.mode = mode;
+    // resolved BEFORE the new session id is set (a full record made for a new chat is bound to "no session yet")
+    const boundAtDispatch = accessOf(chat) === 'full';
+    const turnAccess = mode === 'plan' ? 'standard' : boundAtDispatch ? 'full' : 'standard';
     if (newSessionId) chat.sessionKey = newSessionId;
     // "/name args" + the engine has that skill → the verified per-engine form (lib/skills.mjs)
     const cmd = parseSkillCommand(text);
@@ -331,8 +437,10 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       throw err;
     }
     const turnSkill = skill?.name || null;
-    const context = isNew ? (engine === 'codex' && mode === 'work' ? `${buildContext(root, role, mode)}\n\n${ACCESS_NOTE}` : buildContext(root, role, mode)) : null;
-    const { prompt, systemPrompt } = turnPrompt({ engine, text, context, skill });
+    const context = isNew ? (engine === 'codex' && mode === 'work' && turnAccess !== 'full' ? `${buildContext(root, role, mode)}\n\n${ACCESS_NOTE}` : buildContext(root, role, mode, turnAccess, engine)) : null;
+    // standard Claude turns load no project settings → the office expands "/skill" itself (lib/skills.mjs)
+    const inline = skill && engine === 'claude' && turnAccess !== 'full' ? skillBody(root, 'claude', skill.name) : null;
+    const { prompt, systemPrompt } = turnPrompt({ engine, text, context, skill, inline });
     let systemPromptFile = null;
     if (systemPrompt) {
       // persona/context for a first-turn Claude skill: a private file, never argv; removed when the turn ends
@@ -345,10 +453,10 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       if (systemPromptFile) fs.rmSync(systemPromptFile, { force: true });
       systemPromptFile = null;
     };
-    const argv = chatCommand({ engine, role, mode, root, cwd: dir, sessionKey: isNew ? null : chat.sessionKey, newSessionId, attachments: files, systemPromptFile });
+    const argv = chatCommand({ engine, role, mode, root, cwd: dir, sessionKey: isNew ? null : chat.sessionKey, newSessionId, attachments: files, systemPromptFile, access: turnAccess });
     let stdinText;
     try {
-      stdinText = engine === 'claude' ? claudeStdin(prompt, files) : codexPrompt(prompt, files);
+      stdinText = stdinFor(argv, prompt, files); // the argv's input format decides (r16c ❌1)
     } catch {
       dropSystemPrompt();
       throw new ChatError(400, 'could not read an attachment — upload it again');
@@ -359,6 +467,10 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     const spawnArgs = [spawnScript, '--tee', '--stdin', '--console-turn', '--skip-login-check', '--workspace', root, '--role', role, '--engine', engine, '--agent-id', agentId, '--cwd', dir, '--task', `console: ${chat.title}`, ...(officeSession ? ['--session', officeSession] : []), '--', ...argv];
     const childEnv = { ...scrubApiEnv(process.env).env, OFFICE_WORKSPACE: root };
     delete childEnv.OFFICE_SESSION_ID; // spawn.mjs sets it from --session only
+    // v1.7.0 (field report): the session-end turn and everything it starts know the session is closing — `aw handoff`
+    // then only writes the handoff and never starts or proposes a successor (bin/handoff.mjs). Forging it only refuses more.
+    delete childEnv.OFFICE_SESSION_ENDING;
+    if (turnSkill === END_SKILL && chat.kind === 'session') childEnv.OFFICE_SESSION_ENDING = '1';
     // round 14: git dirs before the turn — any NEW one with exec config / hooks is quarantined when the turn ends
     let gitRoots = [];
     let gitBaseline = [];
@@ -368,7 +480,21 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     } catch {
       gitRoots = [];
     }
+    // the queue entries this turn carries: "sending" BEFORE the process exists (durable — a crash right after is reconciled)
+    const carried = [];
+    for (const id of fromQueue || []) {
+      const e = store.transition(chat.chatId, id, 'sending');
+      if (e) carried.push(e.id);
+    }
     const child = spawn(process.execPath, spawnArgs, { cwd: root, env: childEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    // full turns are recorded (pid + start time) so `aw ask` from inside this process tree can inherit full access
+    const fullTurnPid = turnAccess === 'full' && child.pid && store.addTurn(child.pid, chat.chatId) ? child.pid : null;
+    // Claude: stdin stays open for mid-turn messages. pending = written lines not yet replayed (FIFO of queue ids; null =
+    // the turn's own prompt when it carries no queue entry).
+    const live = engine === 'claude' && isStreamJsonInput(argv) ? { access: turnAccess, mode, pending: [carried.length ? carried : null], closed: false } : null;
+    chat.live = live;
+    chat.turnAccess = turnAccess;
+    chat.interrupting = false;
     const appendTurn = (event) => {
       try {
         appendEvent({ engine, role, agentId, officeSessionId: officeSession, ...event }, root);
@@ -381,8 +507,9 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     chat.status = 'running';
     chat.updatedAt = new Date().toISOString();
     chat.buffer = [];
-    const perm = permissionsFor(role, mode, kindOf(root, role), root);
-    emit(chat, 'start', { chatId: chat.chatId, role, engine, mode, permissions: perm, cwd: relTo(path.dirname(root), dir), attachments: files.length, sessionId: officeSession, skill: turnSkill });
+    const perm = permissionsFor(role, mode, kindOf(root, role), root, turnAccess);
+    emit(chat, 'start', { chatId: chat.chatId, role, engine, mode, access: turnAccess, steer: live ? 'live' : 'queue', permissions: perm, cwd: relTo(path.dirname(root), dir), attachments: files.length, sessionId: officeSession, skill: turnSkill, ...(carried.length ? { fromQueue: carried, text } : {}) });
+    for (const id of carried) emitQueue(chat, store.queue(chat.chatId).find((e) => e.id === id));
     const allowed = roots();
     for (const f of files) {
       const rel = toMediaRel(root, f.file, allowed) || `.office/uploads/${path.basename(f.file)}`;
@@ -422,7 +549,29 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       }
     };
     child.stdin.on('error', () => {});
-    child.stdin.end(stdinText);
+    if (live) child.stdin.write(stdinText);
+    else child.stdin.end(stdinText);
+    // delivery evidence (replay / codex turn.started) for the queue entries carried by a line
+    const delivered = (ids) => {
+      for (const id of ids || []) emitQueue(chat, store.transition(chat.chatId, id, 'delivered'));
+    };
+    let accepted = false;
+    const closeStdin = () => {
+      if (!live || live.closed) return;
+      live.closed = true;
+      try {
+        child.stdin.end();
+      } catch {
+        /* gone */
+      }
+    };
+    if (live) {
+      live.write = (line, ids) => {
+        live.pending.push(ids);
+        child.stdin.write(line);
+      };
+      live.interrupt = () => child.stdin.write(CLAUDE_INTERRUPT);
+    }
 
     // produced images: tool/file-change candidates are checked as the turn goes on (the file exists only after
     // the tool ran) and once more at the end, together with image paths named in the final answer.
@@ -443,29 +592,59 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     let partial = '';
     let resultSeen = null;
     let sessionSeen = false;
+    let idleTimer = null;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(closeStdin, LIVE_IDLE_MS);
+      idleTimer.unref?.();
+    };
     child.stdout.on('data', (chunk) => {
+      if (idleTimer) armIdle();
       partial += chunk.toString('utf8');
       const lines = partial.split('\n');
       partial = lines.pop();
       for (const line of lines) {
-        try {
+        // Full access: nothing is refused, so no access / protected-file cards (nothing may wait on the user)
+        if (turnAccess !== 'full') try {
           for (const r of tracker.line(line)) emit(chat, 'access_request', r);
           emitProposals();
         } catch {
           /* detection is best-effort */
         }
         for (const ev of parseStreamLine(engine, line, dir)) {
+          // text-input Claude (full): the first model output = the prompt (and the queue entries it carries) was taken
+          if (!live && !accepted && engine === 'claude' && (ev.type === 'delta' || ev.type === 'tool' || ev.type === 'result')) {
+            accepted = true;
+            delivered(carried);
+          }
           if (ev.type === 'session') {
             if (engine === 'codex' && sessionSeen) continue;
             sessionSeen = true;
             chat.sessionKey = ev.sessionKey;
+            // a full record follows the session id the CLI itself reports (any turn of this chat — e.g. a plan turn in
+            // between; no-op without a record). Only this trusted stream can move the binding, never chats.json.
+            // Only when the record was still bound at dispatch (a tampered chat that fell back to standard never re-binds).
+            if (boundAtDispatch) store.bindSession(chat.chatId, ev.sessionKey);
             persist(); // Codex watcher keys ownership off the thread.started sessionKey.
+          } else if (ev.type === 'replay') {
+            if (live) delivered(live.pending.shift());
+            else if (!accepted) {
+              accepted = true;
+              delivered(carried);
+            }
           } else if (ev.type === 'delta') {
             answer = (answer + ev.text).slice(-100000);
             emit(chat, 'delta', { text: ev.text });
           } else if (ev.type === 'media_candidate') pending.add(ev.path);
           else if (ev.type === 'tool') emit(chat, 'tool', { tool: ev.tool, summary: ev.summary });
-          else if (ev.type === 'result') resultSeen = ev;
+          else if (ev.type === 'result') {
+            resultSeen = ev;
+            // Claude: every written line was consumed → no more input; the process ends after this result.
+            // A line written but not replayed yet starts another turn in the same process; if the CLI never replays it
+            // (an older CLI), stdin is closed after LIVE_IDLE_MS without output so the process cannot hang.
+            if (live && !live.pending.length) closeStdin();
+            else if (live) armIdle();
+          }
           else if (ev.type === 'error') emit(chat, 'error', { message: ev.message });
           else if (ev.type === 'limit') {
             try {
@@ -489,12 +668,29 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     child.on('error', (err) => emit(chat, 'error', { message: `could not start: ${err.code || err.message}` }));
     child.on('close', (code) => {
       chat.child = null;
+      clearTimeout(idleTimer);
+      clearTimeout(chat.interruptTimer);
+      if (fullTurnPid) store.removeTurn(fullTurnPid);
       dropSystemPrompt();
       if (isNew && !sessionSeen) chat.sessionKey = null; // the engine never opened the session — nothing to resume
+      // lines this process took but never confirmed: the engine's transcript decides (never resent blindly)
+      const unconfirmed = live ? live.pending.flat().filter(Boolean) : accepted ? [] : carried;
+      if (live) live.closed = true;
+      chat.live = null;
+      for (const id of unconfirmed) {
+        const e = store.queue(chat.chatId).find((x) => x.id === id);
+        if (!e || e.state !== 'sending') continue;
+        // Codex: no turn.started at all → the CLI never accepted the prompt → back to queued (shown, not auto-resent)
+        const verdict = !live && !sessionSeen ? 'queued' : chat.sessionKey ? reconcileDelivery(engine, chat.sessionKey, e.text, { ...transcripts, since: e.sendingAt || e.at }) : 'uncertain';
+        emitQueue(chat, store.transition(chat.chatId, id, verdict));
+        if (verdict === 'queued') autoDrain.delete(chat.chatId);
+      }
+      const interrupted = chat.interrupting;
+      chat.interrupting = false;
       const ok = code === 0 && (!resultSeen || resultSeen.ok);
       try {
-        if (partial) for (const r of tracker.line(partial)) emit(chat, 'access_request', r);
-        emitProposals();
+        if (partial && turnAccess !== 'full') for (const r of tracker.line(partial)) emit(chat, 'access_request', r);
+        if (turnAccess !== 'full') emitProposals();
         flushMedia(imagePathsInText(answer));
         emitFiles();
       } catch {
@@ -511,7 +707,7 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
           /* the scan is best-effort; the launch-time protection still applies */
         }
       }
-      chat.status = chat.status === 'stopping' ? 'stopped' : ok ? 'done' : 'error';
+      chat.status = chat.status === 'stopping' || (interrupted && !ok) ? 'stopped' : ok ? 'done' : 'error';
       chat.updatedAt = new Date().toISOString();
       const before = effectiveState(chat);
       try {
@@ -521,7 +717,7 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       }
       const ended = before !== 'ended' && effectiveState(chat) === 'ended';
       if (!ok && chat.status === 'error') emit(chat, 'error', { message: summarize(errTail.split('\n').filter(Boolean).pop() || `exit ${code}`, 200) });
-      emit(chat, 'done', { ok, status: chat.status, exitCode: code, summary: resultSeen?.summary || '', ...(chat.kind === 'session' ? { sessionState: effectiveState(chat), lastError: chat.lastError || null } : {}) });
+      emit(chat, 'done', { ok, status: chat.status, exitCode: code, summary: resultSeen?.summary || '', access: turnAccess, ...(interrupted ? { interrupted: true } : {}), ...(chat.kind === 'session' ? { sessionState: effectiveState(chat), lastError: chat.lastError || null } : {}) });
       const failed = chat.status === 'error';
       appendTurn({
         sessionId: sessionSeen ? chat.sessionKey : null, kind: 'turn_end',
@@ -530,10 +726,160 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       });
       persist();
       onChange(chat, { turnEnded: true, ended });
+      // the queue runs next (this chat first; then any chat that waited for a free slot). A user Stop keeps it waiting.
+      if (chat.status === 'stopped' && !interrupted) autoDrain.delete(chat.chatId);
+      setImmediate(() => drainAll(chat.chatId));
     });
     persist();
     onChange(chat);
-    return { chatId: chat.chatId, sessionKey: chat.sessionKey, agentId, sessionId: officeSession, kind: chat.kind };
+    return { chatId: chat.chatId, sessionKey: chat.sessionKey, agentId, sessionId: officeSession, kind: chat.kind, access: turnAccess };
+  };
+
+  // ---- v1.7.0: queue / steer / interrupt ----------------------------------------------------------------------------
+  const findEntry = (chatId, id) => {
+    if (typeof id !== 'string' || !MESSAGE_ID_RE.test(id)) throw new ChatError(400, 'bad message id', 'bad_message');
+    const e = store.queue(chatId).find((x) => x.id === id);
+    if (!e) throw new ChatError(404, 'unknown message', 'unknown_message');
+    return e;
+  };
+  // write one queued entry into the running Claude process (same access + mode only)
+  const deliverLive = (chat, e, files) => {
+    const live = chat.live;
+    if (!live || live.closed || !chat.child) return false;
+    if (live.access !== dispatchedAccess(chat, e.mode || chat.mode) || live.mode !== (e.mode || chat.mode)) return false;
+    let line;
+    try {
+      line = claudeStdin(e.text, files);
+    } catch {
+      return false; // an attachment vanished → it stays queued (next turn reports the problem)
+    }
+    const sent = store.transition(chat.chatId, e.id, 'sending');
+    if (!sent) return false;
+    if (e.interrupt) {
+      chat.interrupting = true;
+      live.interrupt();
+    }
+    live.write(line, [e.id]);
+    emitQueue(chat, sent);
+    return true;
+  };
+  // ONE graceful signal to the spawn wrapper (it forwards it once to the CLI: codex writes turn_aborted). The process
+  // group is killed only if it does not exit in INTERRUPT_GRACE_MS.
+  const interruptProcess = (chat) => {
+    if (!chat.child) return false;
+    chat.interrupting = true;
+    if (chat.live && !chat.live.closed) {
+      chat.live.interrupt(); // Claude: control_request interrupt (the process stays for the next line)
+      return true;
+    }
+    const pid = chat.child.pid;
+    // win32 has no SIGINT for another process (process.kill = TerminateProcess of the wrapper only, the CLI would keep
+    // running) → the whole tree, at once. POSIX keeps Codex's graceful path: ONE SIGINT, the group only after the grace.
+    if (platform === 'win32') return killTree(pid, treeOpts);
+    try {
+      (kill || process.kill.bind(process))(pid, 'SIGINT');
+    } catch {
+      return false;
+    }
+    clearTimeout(chat.interruptTimer);
+    chat.interruptTimer = setTimeout(() => killTree(pid, { ...treeOpts, signal: 'SIGTERM' }), INTERRUPT_GRACE_MS);
+    chat.interruptTimer.unref?.();
+    return true;
+  };
+  const enqueue = (chat, { text, files = [], mode = chat.mode, interrupt = false }) => {
+    const e = store.enqueue(chat.chatId, { text, attachments: files.map((f) => f.id), interrupt, mode });
+    if (!e) throw new ChatError(429, 'too many queued messages for this chat — wait or cancel some', 'queue_full');
+    autoDrain.add(chat.chatId);
+    emitQueue(chat, e);
+    let how = 'next_turn';
+    if (chat.engine === 'claude' && deliverLive(chat, e, files)) how = 'live';
+    else if (interrupt) {
+      interruptProcess(chat);
+      how = 'after_interrupt';
+    }
+    onChange(chat);
+    const now = store.queue(chat.chatId).find((x) => x.id === e.id) || e;
+    return { chatId: chat.chatId, sessionKey: chat.sessionKey, agentId: chat.agentId, sessionId: chat.kind === 'session' ? chat.chatId : chat.sessionId || null, kind: chat.kind, queued: true, message: queueView(now), delivery: how };
+  };
+  // run the chat's queued messages as ONE next turn (in order, with their attachments)
+  const drain = async (chat) => {
+    if (!autoDrain.has(chat.chatId) || chat.child || chat.status === 'running') return false;
+    const queued = store.queue(chat.chatId).filter((e) => e.state === 'queued');
+    // r16 QA ⚠️4: one turn = the leading run of messages with the SAME mode (a plan message never rides a work/full turn)
+    const firstMode = queued[0]?.mode || chat.mode;
+    const cut = queued.findIndex((e) => (e.mode || chat.mode) !== firstMode);
+    const entries = cut === -1 ? queued : queued.slice(0, cut);
+    if (!entries.length) {
+      autoDrain.delete(chat.chatId);
+      return false;
+    }
+    if (effectiveState(chat) === 'ended') return false;
+    const text = entries.map((e) => e.text).join('\n\n');
+    const ids = [...new Set(entries.flatMap((e) => e.attachments || []))].filter((id) => findUpload(root, id)).slice(0, media.maxAttachments);
+    try {
+      await start({ role: chat.role, engine: chat.engine, chatId: chat.chatId, message: text, mode: firstMode, attachments: ids, fromQueue: entries.map((e) => e.id) });
+      return true;
+    } catch (err) {
+      if (err instanceof ChatError && err.status === 409) return false; // started meanwhile — its close drains again
+      emit(chat, 'error', { code: 'queue_blocked', message: `queued message not sent yet: ${summarize(err.message || String(err), 160)}` });
+      if (!(err instanceof ChatError && err.status === 429)) autoDrain.delete(chat.chatId); // 429: retried at the next free slot
+      return false;
+    }
+  };
+  let draining = false;
+  const drainAll = async (firstId = null) => {
+    if (draining) return;
+    draining = true;
+    try {
+      const order = [...autoDrain].sort((a, b) => (a === firstId ? -1 : b === firstId ? 1 : 0));
+      for (const id of order) {
+        const chat = chats.get(id);
+        if (!chat) {
+          autoDrain.delete(id);
+          continue;
+        }
+        if (running() >= config.maxConcurrentChats) break;
+        await drain(chat);
+      }
+    } finally {
+      draining = false;
+    }
+  };
+  // POST /api/chat/:id/queue/:msg/cancel — before delivery only (queued or uncertain)
+  const cancelQueued = (chatId, id) => {
+    const chat = chats.get(chatId);
+    if (!chat) throw new ChatError(404, 'unknown chat');
+    const e = findEntry(chatId, id);
+    const out = store.transition(chatId, e.id, 'cancelled');
+    if (!out) throw new ChatError(409, e.state === 'delivered' ? 'already delivered' : 'already being sent — it cannot be cancelled now', 'not_cancellable');
+    emitQueue(chat, out);
+    onChange(chat);
+    return queueView(out);
+  };
+  // POST /api/chat/:id/queue/send { messageId? } — "Send now": queued ones (after a restart / a Stop) run as the next turn;
+  // an uncertain one is put back in the queue first (the human decided to resend it).
+  const sendQueued = async (chatId, id = null) => {
+    const chat = chats.get(chatId);
+    if (!chat) throw new ChatError(404, 'unknown chat');
+    if (id) {
+      const e = findEntry(chatId, id);
+      if (e.state === 'uncertain') emitQueue(chat, store.transition(chatId, e.id, 'queued'));
+      else if (e.state !== 'queued') throw new ChatError(409, `message is ${e.state}`, 'not_queued');
+    }
+    autoDrain.add(chatId);
+    if (chat.child) return { chatId, waiting: true };
+    const started = await drain(chat);
+    return { chatId, started };
+  };
+  // POST /api/chat/:id/interrupt { message?, attachments? } — stop the current turn; with a message: then send it
+  const interrupt = async (chatId, { message = '', attachments = [] } = {}) => {
+    const chat = chats.get(chatId);
+    if (!chat) throw new ChatError(404, 'unknown chat');
+    const hasMessage = (typeof message === 'string' && message.trim()) || (Array.isArray(attachments) && attachments.length);
+    if (hasMessage) return start({ role: chat.role, engine: chat.engine, chatId, message, mode: chat.mode, attachments, interrupt: true });
+    if (!chat.child) return { chatId, interrupted: false };
+    autoDrain.add(chatId); // whatever is queued runs after the interrupted turn
+    return { chatId, interrupted: interruptProcess(chat) };
   };
 
   const stop = (chatId) => {
@@ -541,24 +887,37 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     if (!chat) throw new ChatError(404, 'unknown chat');
     if (!chat.child) return false;
     chat.status = 'stopping';
-    try {
-      process.kill(-chat.child.pid, 'SIGTERM'); // the whole process group: spawn.mjs + the CLI
-    } catch {
+    // the whole tree: POSIX process group (spawn.mjs + the CLI + its tools), SIGKILL after 5 s; win32 taskkill /T /F
+    if (!stopTree(chat.child.pid, treeOpts)) {
       try {
         chat.child.kill('SIGTERM');
       } catch {
         /* gone */
       }
     }
-    const pid = chat.child.pid;
-    setTimeout(() => {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch {
-        /* already gone */
-      }
-    }, 5000).unref();
     return true;
+  };
+
+  // v1.7.0 — "End without running the skill": stop the running turn (tree) and mark the session ended. The server stops
+  // the session's teammates first (it owns the agent snapshot). Its queued messages are dropped from the auto-run.
+  const forceEnd = (chatId) => {
+    const chat = chats.get(chatId);
+    if (!chat || chat.kind !== 'session') throw new ChatError(404, 'unknown session');
+    if (effectiveState(chat) === 'ended') throw new ChatError(409, 'this session has already ended', 'session_ended');
+    autoDrain.delete(chatId);
+    const wasRunning = Boolean(chat.child);
+    if (wasRunning) stop(chatId);
+    apply(chat, 'force_end');
+    chat.updatedAt = new Date().toISOString();
+    emit(chat, 'done', { ok: true, status: chat.status, forcedEnd: true, sessionState: 'ended', lastError: null });
+    try {
+      appendEvent({ engine: chat.engine, role: chat.role, agentId: chat.agentId || 'console', officeSessionId: chat.chatId, kind: 'status', summary: 'session ended without the session-end skill (force end)', detail: { code: 'session_force_end' } }, root);
+    } catch {
+      /* the feed is best-effort */
+    }
+    persist();
+    onChange(chat, { ended: true });
+    return { sessionId: chatId, state: 'ended', stoppedTurn: wasRunning };
   };
 
   const subscribe = (chatId, fn) => {
@@ -581,5 +940,5 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     return true;
   };
 
-  return { emitTo, resolveAccess, pendingAccess, start, stop, list, sessions, setSession, patch, rename, subscribe, running, stopAll, get: (id) => chats.get(id), all: () => [...chats.values()] };
+  return { emitTo, resolveAccess, pendingAccess, start, stop, forceEnd, list, setAccess, accessOf, cancelQueued, sendQueued, interrupt, queue: openQueue, stateDir: store.dir, fullAgents: () => [...chats.values()].filter((c) => c.child && c.turnAccess === 'full').map((c) => c.agentId), sessions, setSession, patch, rename, subscribe, running, stopAll, get: (id) => chats.get(id), all: () => [...chats.values()] };
 };

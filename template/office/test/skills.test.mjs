@@ -138,28 +138,36 @@ test('chat manager: a "/skill" message reaches each CLI in its verified form; th
       console.log(JSON.stringify({type:'thread.started',thread_id:'t1'}));console.log(JSON.stringify({type:'turn.completed'}));`,
   });
   const restore = withPath(bin);
-  const mgr = createChatManager({ root, config: { maxConcurrentChats: 3 }, loginCheck: () => ({ ok: true }) });
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-state-')); // never the real ~/.agents-workflow
+  const mgr = createChatManager({ root, config: { maxConcurrentChats: 3 }, loginCheck: () => ({ ok: true }), stateDir });
   const caps = (prefix) => fs.readdirSync(cap).filter((f) => f.startsWith(prefix)).sort().map((f) => JSON.parse(fs.readFileSync(path.join(cap, f), 'utf8')));
   try {
-    // Claude first turn
+    // Claude STANDARD first turn (v1.7.0): no settings sources → the office expands the skill itself (persona in front)
     const r = await mgr.start({ role: 'phayu', engine: 'claude', message: '/say-pong loud' });
     await waitFor(() => mgr.get(r.chatId).status === 'done');
     let c = caps('claude-')[0];
+    assert.match(c.input, /synthetic persona dev-lead[\s\S]*# Skill \/say-pong[\s\S]*\nbody\n[\s\S]*Arguments: loud$/, 'SKILL.md body inline, args appended');
+    assert.equal(c.argv[c.argv.indexOf('--setting-sources') + 1], '');
+    assert.equal(c.file, null, 'no system-prompt file needed');
+    // Claude standard resumed turn: the skill again, without persona
+    await mgr.start({ role: 'phayu', engine: 'claude', message: '/say-pong', chatId: r.chatId });
+    await waitFor(() => caps('claude-').length === 2 && mgr.get(r.chatId).status === 'done');
+    c = caps('claude-')[1];
+    assert.match(c.input, /^# Skill \/say-pong/);
+    assert.equal(c.file, null);
+    // Claude FULL first turn: every setting source → the CLI expands "/say-pong" itself; persona in a private file
+    const rf = await mgr.start({ role: 'phayu', engine: 'claude', message: '/say-pong loud', access: 'full', confirmFull: true });
+    await waitFor(() => mgr.get(rf.chatId).status === 'done');
+    c = caps('claude-')[2];
     assert.equal(c.input, '/say-pong loud', 'slash command is the whole prompt');
     assert.match(c.sys, /synthetic persona dev-lead/);
     assert.equal(c.mode, '600');
     assert.ok(!c.argv.join(' ').includes('synthetic persona'));
     assert.ok(!fs.existsSync(c.file), 'system-prompt file removed after the turn');
-    // Claude resumed turn: plain slash, no file
-    await mgr.start({ role: 'phayu', engine: 'claude', message: '/say-pong', chatId: r.chatId });
-    await waitFor(() => caps('claude-').length === 2 && mgr.get(r.chatId).status === 'done');
-    c = caps('claude-')[1];
-    assert.equal(c.input, '/say-pong');
-    assert.equal(c.file, null);
     // Claude: unknown skill → normal prompt (persona in front, no file)
     const r3 = await mgr.start({ role: 'timsum', engine: 'claude', message: '/not-a-skill hi' });
     await waitFor(() => mgr.get(r3.chatId).status === 'done');
-    c = caps('claude-')[2];
+    c = caps('claude-')[3];
     assert.match(c.input, /synthetic persona uxui-designer[\s\S]*\n\/not-a-skill hi$/);
     assert.equal(c.file, null);
     // Codex first turn: persona + "$say-pong"
@@ -174,6 +182,7 @@ test('chat manager: a "/skill" message reaches each CLI in its verified form; th
     restore();
     rm(root);
     rm(bin);
+    rm(stateDir);
   }
 });
 

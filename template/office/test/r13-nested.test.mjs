@@ -85,13 +85,13 @@ test('Codex profile: nested config names glob-denied, nested git dirs read-only 
   }
 });
 
-test('Claude isolation: root cwd loads its own settings; any other cwd → user settings + office hooks (+ root subagents)', () => {
+test('Claude isolation (v1.7.0): EVERY standard turn — the root included — loads no settings file; office hooks (+ root subagents) via flags', () => {
   const f = fixture();
   try {
-    assert.deepEqual(claudeIsolationArgs(f.root, f.root), []);
-    assert.deepEqual(claudeIsolationArgs(f.root, path.join(f.root, 'projects', '..')), [], 'same folder by realpath');
+    // field report: at the root the project's .claude/settings.json allows (Bash(node:*) …) widened the orchestrator's Bash
+    assert.deepEqual(claudeIsolationArgs(f.root, f.root).slice(0, 3), ['--setting-sources', '', '--settings']);
     const iso = claudeIsolationArgs(f.root, f.app);
-    assert.deepEqual(iso.slice(0, 3), ['--setting-sources', 'user', '--settings']);
+    assert.deepEqual(iso.slice(0, 3), ['--setting-sources', '', '--settings']);
     const s = JSON.parse(iso[3]);
     const events = Object.keys(JSON.parse(fs.readFileSync(path.join(OFFICE_DIR, 'claude-settings.office.json'), 'utf8')).hooks);
     assert.deepEqual(Object.keys(s.hooks), events, 'every office hook event');
@@ -104,11 +104,14 @@ test('Claude isolation: root cwd loads its own settings; any other cwd → user 
     const agents = JSON.parse(del[del.indexOf('--agents') + 1]);
     assert.deepEqual(agents['พายุ Dev Lead'], { description: 'synthetic dev', prompt: 'synthetic prompt', tools: ['Read', 'Edit'] });
     assert.equal(claudeAgentsJson(path.join(f.base, 'none')), null);
-    // chatCommand wires it for every Claude turn outside the root (read-only turns too)
+    // chatCommand wires it for every standard Claude turn, at the root and outside it (read-only turns too)
     for (const role of ['phayu', 'taifoon', 'angpao']) {
-      const argv = chatCommand({ engine: 'claude', role, root: f.root, cwd: f.app, newSessionId: 'u-1' });
-      assert.equal(argv[argv.indexOf('--setting-sources') + 1], 'user', role);
-      assert.ok(!chatCommand({ engine: 'claude', role, root: f.root, cwd: f.root, newSessionId: 'u-1' }).includes('--setting-sources'), `${role} at root`);
+      for (const cwd of [f.app, f.root]) {
+        const argv = chatCommand({ engine: 'claude', role, root: f.root, cwd, newSessionId: 'u-1' });
+        assert.equal(argv[argv.indexOf('--setting-sources') + 1], '', `${role} in ${cwd}`);
+      }
+      // full access: like the extension — every setting source (no --setting-sources at all)
+      assert.ok(!chatCommand({ engine: 'claude', role, root: f.root, cwd: f.root, newSessionId: 'u-1', access: 'full' }).includes('--setting-sources'), `${role} full`);
     }
     // no office hooks installed / unsafe path → still isolated, just without hooks
     fs.rmSync(path.join(f.root, 'office', 'hooks', 'claude-hook.mjs'));

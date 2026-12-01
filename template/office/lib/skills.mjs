@@ -145,12 +145,39 @@ export const hasSkill = (root, engine, name) => {
  *   text      the user's message (already trimmed)
  *   context   persona + shared context (first turn only; null when resuming)
  *   skill     { name, args } when the message is "/name …" and the engine has that skill, else null
+ *   inline    Claude standard turns: the SKILL.md body (skillBody) — the office expands the skill itself
  * → { prompt, systemPrompt, skill }   (systemPrompt: Claude first turn with a skill → --append-system-prompt-file)
  */
-export const turnPrompt = ({ engine, text, context = null, skill = null }) => {
+/** SKILL.md of a workspace skill without its frontmatter (same symlink / size checks as scanSkills), or null. */
+export const skillBody = (root, engine, name, { maxBytes = MAX_SKILL_BYTES } = {}) => {
+  if (!SKILL_DIRS[engine] || !SKILL_NAME_RE.test(name || '')) return null;
+  try {
+    const real = fs.realpathSync(path.join(root, SKILL_DIRS[engine], name, 'SKILL.md'));
+    if (!isInside(real, fs.realpathSync(root))) return null;
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    return fs.readFileSync(real, 'utf8').replace(/^\uFEFF/, '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+  } catch {
+    return null;
+  }
+};
+
+// v1.7.0: a STANDARD Claude turn runs with `--setting-sources ""` (no user/project/local settings — their permission
+// allows must never widen the office sandbox), and project skills only load with the project source (verified on Claude
+// Code 2.1.333: `/hello` was "not available" with "" / user / --restricted, and expanded with project). So the office
+// expands a "/skill" itself: the SKILL.md body becomes the prompt (inline = true). Full-access turns load every setting
+// source like the extension, so the CLI expands the slash command itself.
+export const inlineSkillPrompt = (name, args, body) => {
+  const has = /\$ARGUMENTS\b/.test(body);
+  const text = has ? body.replace(/\$ARGUMENTS\b/g, args || '') : body;
+  return [`# Skill /${name}`, '_(expanded by the Virtual Office: follow these steps now, as if the user ran the slash command)_', '', text, ...(args && !has ? ['', `Arguments: ${args}`] : [])].join('\n');
+};
+
+export const turnPrompt = ({ engine, text, context = null, skill = null, inline = null }) => {
   const join = (ctx, msg) => (ctx ? `${ctx}\n${msg}` : msg);
   if (!skill) return { prompt: join(context, text), systemPrompt: null, skill: null };
   const call = skill.args ? ` ${skill.args}` : '';
+  if (engine === 'claude' && typeof inline === 'string') return { prompt: join(context, inlineSkillPrompt(skill.name, skill.args, inline)), systemPrompt: null, skill };
   if (engine === 'claude') return { prompt: `/${skill.name}${call}`, systemPrompt: context || null, skill };
   return { prompt: join(context, `$${skill.name}${call}`), systemPrompt: null, skill };
 };

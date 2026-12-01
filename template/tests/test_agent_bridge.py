@@ -133,7 +133,8 @@ class AgentBridgeTests(unittest.TestCase):
         for name in bridge.PROTECTED_IN_EVERY_ROOT:
             self.assertIn(f"Write(/{root}/**/{name}/**)", deny, name)
             self.assertIn(f"Edit(/{root}/**/{name})", deny, name)
-        self.assertEqual(claude[claude.index("--setting-sources") + 1], "user")
+        # v1.7.0: a standard worker loads no settings file at all (user / project allows never widen its tools)
+        self.assertEqual(claude[claude.index("--setting-sources") + 1], "")
         settings = json.loads(claude[claude.index("--settings") + 1])
         self.assertIsInstance(settings, dict)
         for hooks in settings.get("hooks", {}).values():
@@ -144,8 +145,8 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertIn(f'{json.dumps(str(Path(root) / "*" / "**" / ".git" / "hooks"))}="deny"', profile)
         self.assertIn(f'{json.dumps(str(Path(root) / "sub" / "repo" / ".git"))}="read"', profile)
         self.assertNotIn(f'{json.dumps(str(Path(root) / "*" / "**" / ".git"))}="deny"', profile, "git keeps working")
-        # a worker AT the workflow root keeps its own (protected) settings: no isolation flags
-        self.assertEqual(bridge.claude_isolation_args(str(bridge.WORKFLOW_ROOT)), [])
+        # a standard worker AT the workflow root is isolated as well (v1.7.0: its settings could widen the tools)
+        self.assertEqual(bridge.claude_isolation_args(str(bridge.WORKFLOW_ROOT))[:2], ["--setting-sources", ""], "v1.7.0: the root too")
         self.packet["accessMode"] = "readonly"
         self.packet["workMode"] = "review"
         ro = bridge.build_argv("claude", "claude-model", "medium", self.packet)
@@ -902,5 +903,112 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertIn("repair or remove", message)
 
 
+class ClaudeStdinAgreementTests(unittest.TestCase):
+    """r16c: the bridge's Claude argv and the stdin it writes must agree (QA r16b ❌1 broke this for `aw handoff continue`).
+    A strict fake CLI: --input-format stream-json → every stdin line must be an SDK user message; text → plain text."""
+
+    FAKE = r"""
+import json, sys
+a = sys.argv[1:]
+sj = "--input-format" in a and a[a.index("--input-format") + 1] == "stream-json"
+data = sys.stdin.read()
+if sj:
+    for line in [l for l in data.splitlines() if l.strip()]:
+        try:
+            assert json.loads(line)["type"] == "user"
+        except Exception:
+            print("Error parsing streaming input line", file=sys.stderr); sys.exit(1)
+else:
+    try:
+        json.loads(data); print("JSON sent to a text-input CLI", file=sys.stderr); sys.exit(1)
+    except ValueError:
+        pass
+    if not data.strip():
+        sys.exit(1)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok"}))
+"""
+
+    def test_bridge_claude_argv_and_stdin_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "fake_claude.py"
+            fake.write_text(self.FAKE, encoding="utf-8")
+            packet = {"taskId": "TASK-002", "projectRoot": tmp, "role": "dev-lead", "roleBrief": "r", "workMode": "implementation", "accessMode": "write", "goal": "g", "ownedFiles": ["x"], "sources": [], "constraints": [], "acceptanceCriteria": ["a"], "billingBasis": "subscription"}
+            with patch("scripts.agent_bridge.cli_entrypoint", return_value=[sys.executable, str(fake)]):
+                for full in (False, True):
+                    argv = bridge.build_argv("claude", "claude-model", "medium", packet, full=full)
+                    self.assertNotIn("stream-json", [argv[i + 1] for i, x in enumerate(argv[:-1]) if x == "--input-format"], "the bridge sends plain text")
+                    status, code, stdout, stderr = bridge.execute(argv, "ตรวจงาน — plain prompt\n", 30, cwd=tmp)
+                    self.assertEqual((status, code), ("success", 0), stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class FullAccessGrantTests(unittest.TestCase):
+    """v1.7.0: a bridge worker inherits Full access only through a one-shot grant minted by office/bin/ask.mjs."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.state = Path(self.temp.name) / "state"
+        (self.state / "grants").mkdir(parents=True)
+        self.patch = patch.object(bridge, "office_state_dir", return_value=self.state)
+        self.patch.start()
+        self.raw = json.dumps({"taskId": "TASK-001"}).encode("utf-8")
+        self.nonce = "ab" * 24
+
+    def tearDown(self):
+        self.patch.stop()
+        self.temp.cleanup()
+
+    def write_grant(self, raw: bytes, expires_ms: float) -> None:
+        import hashlib
+
+        (self.state / "grants" / f"{self.nonce}.json").write_text(json.dumps({"sha256": hashlib.sha256(raw).hexdigest(), "chatId": "chat_x", "expiresAt": expires_ms}), encoding="utf-8")
+
+    def test_grant_is_one_shot_and_bound_to_the_packet_bytes(self):
+        import time
+
+        self.write_grant(self.raw, (time.time() + 600) * 1000)
+        self.assertTrue(bridge.consume_full_grant(self.nonce, self.raw))
+        self.assertFalse(bridge.consume_full_grant(self.nonce, self.raw), "spent")
+        self.write_grant(self.raw, (time.time() + 600) * 1000)
+        self.assertFalse(bridge.consume_full_grant(self.nonce, self.raw + b" "), "other packet bytes")
+        self.assertFalse((self.state / "grants" / f"{self.nonce}.json").exists(), "a refused grant is deleted too")
+        self.write_grant(self.raw, (time.time() - 1) * 1000)
+        self.assertFalse(bridge.consume_full_grant(self.nonce, self.raw), "expired")
+        for bad in (None, "", "../../x", "AB" * 24, "ab" * 23):
+            self.assertFalse(bridge.consume_full_grant(bad, self.raw))
+
+    def test_full_argv_lifts_only_the_permission_limits(self):
+        packet = {"projectRoot": self.temp.name, "accessMode": "write"}
+        codex = bridge.build_argv("codex", "codex-model", "high", packet, True)
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", codex)
+        self.assertNotIn("-a", codex)
+        self.assertFalse(any("default_permissions" in a or "sandbox_mode" in a for a in codex))
+        self.assertIn("--ephemeral", codex)
+        claude = bridge.build_argv("claude", "claude-model", "medium", packet, True)
+        self.assertEqual(claude[claude.index("--permission-mode") + 1], "bypassPermissions")
+        for flag in ("--tools", "--allowedTools", "--disallowedTools"):
+            self.assertNotIn(flag, claude)
+        self.assertIn("--no-session-persistence", claude)
+        # v1.7.0: like the extension — every setting source, the user's MCP servers (no strict / empty MCP config)
+        for flag in ("--setting-sources", "--strict-mcp-config", "--mcp-config"):
+            self.assertNotIn(flag, claude)
+        standard = bridge.build_argv("claude", "claude-model", "medium", packet)
+        self.assertEqual(standard[standard.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(standard[standard.index("--setting-sources") + 1], "", "standard: no settings file, root included")
+        self.assertIn("--strict-mcp-config", standard)
+        root_packet = {"projectRoot": str(bridge.WORKFLOW_ROOT), "accessMode": "write"}
+        self.assertEqual(bridge.claude_isolation_args(str(bridge.WORKFLOW_ROOT))[:2], ["--setting-sources", ""])
+        self.assertNotIn("--settings", bridge.build_argv("claude", "claude-model", "medium", root_packet, True), "full at the root: its own settings carry the hooks")
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", bridge.build_argv("codex", "codex-model", "high", packet))
+
+    def test_state_folder_is_protected_and_not_from_home_env(self):
+        self.patch.stop()
+        try:
+            with patch.dict(os.environ, {"HOME": self.temp.name}):
+                self.assertFalse(str(bridge.office_state_dir()).startswith(self.temp.name), "$HOME cannot move the grant folder")
+            self.assertIn(str(bridge.state_base_dir()), bridge.protected_paths(self.temp.name))
+        finally:
+            self.patch.start()

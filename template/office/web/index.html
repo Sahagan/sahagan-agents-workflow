@@ -367,10 +367,34 @@
         <label class="end-opt"><input type="radio" name="endPolicy" value="stop"> <span><strong data-i18n="end.stop">หยุดทั้งหมด</strong><small data-i18n="end.stopHelp"></small></span></label>
         <label class="end-opt"><input type="radio" name="endPolicy" value="detach"> <span><strong data-i18n="end.detach">จบแต่ปล่อยให้ทำต่อ</strong><small data-i18n="end.detachHelp"></small></span></label>
       </fieldset>
+      <p class="risk-line end-force-warn" id="endForceWarn" role="alert" hidden><span class="risk-ico" id="endForceIco" aria-hidden="true"></span><span id="endForceText"></span></p>
       <p class="form-error" id="endError" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="endCancel" data-i18n="common.cancel">ยกเลิก</button>
+        <button type="button" class="btn btn-sm btn-danger end-force-btn" id="endForce" hidden></button>
         <button type="submit" class="btn btn-danger" id="endConfirm" data-i18n="end.confirm">ยืนยัน</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog fa-dialog" id="fullDialog" aria-labelledby="faTitle" aria-describedby="faLead">
+    <form method="dialog" class="dialog-body">
+      <div class="fa-head">
+        <span class="fa-ico" id="faIco" aria-hidden="true"></span>
+        <h2 id="faTitle" data-i18n="fa.dlg.title">เปิดสิทธิ์เต็มให้แชทนี้?</h2>
+      </div>
+      <p id="faLead" class="fa-lead" data-i18n="fa.dlg.lead"></p>
+      <ul class="fa-risks">
+        <li data-i18n="fa.dlg.r1"></li>
+        <li data-i18n="fa.dlg.r2"></li>
+        <li data-i18n="fa.dlg.r3"></li>
+        <li data-i18n="fa.dlg.r4"></li>
+        <li class="fa-safe" data-i18n="fa.dlg.r5"></li>
+      </ul>
+      <p class="muted fa-next" data-i18n="fa.dlg.next"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn btn-ghost" value="cancel" id="faCancel" data-i18n="fa.dlg.cancel" autofocus>คงสิทธิ์มาตรฐาน</button>
+        <button type="submit" class="btn btn-danger" value="ok" id="faConfirm" data-i18n="fa.dlg.ok">เปิดสิทธิ์เต็ม</button>
       </div>
     </form>
   </dialog>
@@ -444,6 +468,7 @@
         <h2 id="csTitle" data-i18n="cs.title">คุยกับทีม</h2>
         <span class="cs-job" id="csJob"></span>
       </div>
+      <span class="cs-full-badge" id="csFullBadge" hidden></span>
       <span class="cs-running" id="csRunning"></span>
       <button type="button" class="icon-btn" id="csClose" aria-label="ปิดหน้าคุย (Esc)" title="ปิด (Esc)" data-i18n-attr="aria-label:cs.close;title:cs.closeShort"><span class="close-icon" aria-hidden="true"></span></button>
     </header>
@@ -508,6 +533,7 @@
         <textarea id="csInput" rows="2" maxlength="20000" placeholder="พิมพ์คำสั่ง… (Enter ส่ง · Shift+Enter ขึ้นบรรทัด)" aria-describedby="csPii csAttachPdpa csSkillNote" data-i18n-attr="placeholder:cs.inputPh"></textarea>
       </div>
       <p class="field-help cs-skill-note" id="csSkillNote" hidden></p>
+      <p class="field-help cs-queue-hint" id="csQueueHint" aria-live="polite" hidden><span class="cs-queue-ico" aria-hidden="true"></span><span id="csQueueHintText"></span></p>
       <span class="sr-only" id="csSkillStatus" aria-live="polite"></span>
       <span class="sr-only" id="csAttachStatus" aria-live="polite"></span>
       <div class="cs-actions">
@@ -518,8 +544,20 @@
           <span class="field-help cs-attach-pdpa" id="csAttachPdpa"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="cs.attachPdpa">รูปอาจมีข้อมูลส่วนบุคคล — เก็บในเครื่องนี้เท่านั้น</span></span>
         </span>
         <button type="button" class="btn btn-sm" id="csHandoff" hidden data-i18n="cs.handoff">ส่งต่อให้ Codex</button>
-        <button type="button" class="btn btn-sm btn-danger" id="csStop" hidden data-i18n="cs.stop">หยุด</button>
-        <button type="button" class="btn btn-primary" id="csSend" data-i18n="cs.send">ส่ง</button>
+        <label class="cs-accmode" for="csAccess" data-access="standard" title="สิทธิ์ของแชทนี้" data-i18n-attr="title:cs.accessTitle"><span class="cs-accmode-ico" aria-hidden="true"></span><span class="sr-only" data-i18n="cs.access">สิทธิ์</span>
+          <select id="csAccess" data-access="standard">
+            <option value="standard" data-i18n="cs.access.standard">มาตรฐาน</option>
+            <option value="full" data-i18n="cs.access.full">สิทธิ์เต็ม</option>
+          </select>
+        </label>
+        <div class="cs-send-row" id="csSendRow">
+          <span class="cs-turn" role="group" aria-label="รอบที่กำลังรัน" data-i18n-attr="aria-label:cs.turnGroup">
+            <button type="button" class="btn btn-sm btn-ghost cs-turn-btn" id="csInterrupt" hidden data-i18n-attr="title:cs.interruptTitle"><span class="btn-ico" aria-hidden="true"></span><span data-i18n="cs.interrupt">ขัดจังหวะ</span></button>
+            <button type="button" class="btn btn-sm btn-ghost cs-turn-btn cs-stop" id="csStop" hidden data-i18n-attr="title:cs.stopTitle"><span class="btn-ico" aria-hidden="true"></span><span data-i18n="cs.stop">หยุด</span></button>
+          </span>
+          <button type="button" class="btn btn-sm" id="csInterruptSend" hidden data-i18n="cs.interruptSend" data-i18n-attr="title:cs.interruptSendTitle">ขัดจังหวะแล้วส่ง</button>
+          <button type="button" class="btn btn-primary" id="csSend" data-i18n="cs.send">ส่ง</button>
+        </div>
       </div>
     </footer>
     <div class="cs-drop" id="csDrop" hidden aria-hidden="true"><span class="cs-drop-box"><span class="drop-icon"></span><span data-i18n="cs.dropHere">วางรูปที่นี่เพื่อแนบ</span></span></div>

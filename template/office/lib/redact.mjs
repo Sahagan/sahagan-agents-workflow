@@ -44,11 +44,26 @@ const RULES = [
   [/(?<![A-Za-z0-9+_=-])(?=[A-Za-z0-9+_=-]*\d)(?=[A-Za-z0-9+_=-]*[A-Za-z])[A-Za-z0-9+_=-]{40,}/g, '[secret]'],
 ];
 
+// r16 QA ⚠️1: the office's own ids (prop_<16 hex>, msg_<16 hex>, chat_…) are random hex — ~0.6 % of them contain a run
+// of digits that the phone / card rules masked (`prop_062625269bfa1244` → `prop_[phone]bfa1244`), so the server never
+// found the proposal. They carry no personal data: they are set aside before the rules and put back after.
+const SYSTEM_ID_RE = /\b(?:prop|msg|chat)_[A-Za-z0-9]{6,48}\b/g;
+// index → letters only (a, b, … z, ba, bb …): no digit for the phone / card rules to see
+const slot = (i) => {
+  let k = '';
+  do {
+    k = String.fromCharCode(97 + (i % 26)) + k;
+    i = Math.floor(i / 26);
+  } while (i > 0);
+  return `\u0000${k}\u0000`;
+};
+const unslot = (k) => [...k].reduce((n, c) => n * 26 + (c.charCodeAt(0) - 97), 0);
 export const redact = (input) => {
   if (input === null || input === undefined) return '';
-  let s = String(input);
+  const ids = [];
+  let s = String(input).replace(SYSTEM_ID_RE, (m) => slot(ids.push(m) - 1));
   for (const [re, rep] of RULES) s = s.replace(re, rep);
-  return s;
+  return ids.length ? s.replace(/\u0000([a-z]+)\u0000/g, (m, k) => ids[unslot(k)] ?? m) : s;
 };
 
 // One-line, redacted, ≤ max chars (default 140, per contract).

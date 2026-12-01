@@ -167,6 +167,11 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
         const report = pl.last_agent_message;
         stop(threadId, owner, { ts, turnId: pl.turn_id || f.turnId, report, source: 'rollout' });
         done(threadId, owner, f, { ts, exitCode: 0, report });
+      } else if (pl.type === 'turn_aborted') {
+        // v1.7.0: SIGINT ("interrupt & send" / Ctrl-C) ends a turn with turn_aborted instead of task_complete (verified on
+        // codex-cli 0.172.0) — settle the feed and a native child's status the same way, as an interrupted turn.
+        stop(threadId, owner, { ts, turnId: pl.turn_id || f.turnId, report: 'codex turn interrupted', source: 'rollout' });
+        done(threadId, owner, f, { ts, exitCode: 130, report: 'interrupted' });
       } else if (pl.type === 'token_count' && pl.rate_limits) {
         const ev = recordLimit(fromCodexRateLimits(pl.rate_limits), { ...owner, sessionId: threadId }, root);
         if (ev) onEvent(ev);

@@ -51,7 +51,7 @@ export const policyLimits = (root) => {
     maxExecutionsPerTask: Number(l.maxExecutionsPerTask) || 4,
     maxPremiumExecutionsPerTask: Number(l.maxPremiumExecutionsPerTask ?? 1),
     maxConcurrent: Math.min(conc, MAX_SLOTS),
-    timeoutSeconds: Number(l.timeoutSeconds) || 600,
+    timeoutSeconds: Number(l.timeoutSeconds) || 1800,
   };
 };
 
@@ -459,7 +459,9 @@ export const pickEngine = ({ toRole, toEngine, config, callerEngine, limits }) =
 // Run the bridge. wait=true → resolves with { code, report, reply }; wait=false → detached, resolves at once.
 // Cost rule: API-key env vars are stripped AND (unless dryRun) the CLI must be logged in with a subscription —
 // a CLI logged in with a Console API key would bill the paid API. The check is async (never blocks a server).
-export const dispatch = async ({ root, packetFile, provider, profile = 'economy', wait = true, dryRun = false, env = process.env, python = findPython(), loginCheck = checkSubscriptionLoginAsync }) => {
+// fullGrant (v1.7.0): a one-shot nonce minted by bin/ask.mjs for a call made from inside a running full console turn
+// (lib/fullaccess.mjs). The bridge itself checks it against the server-private state folder; without it → standard.
+export const dispatch = async ({ root, packetFile, provider, profile = 'economy', wait = true, dryRun = false, env = process.env, python = findPython(), loginCheck = checkSubscriptionLoginAsync, fullGrant = null }) => {
   const p = officePaths(root);
   if (!python) throw new AskError('no_python', 'Python 3.9+ not found — the bridge (scripts/agent_bridge.py) needs it');
   if (!fs.existsSync(p.bridge)) throw new AskError('no_bridge', `bridge not found: ${p.bridge}`);
@@ -468,12 +470,12 @@ export const dispatch = async ({ root, packetFile, provider, profile = 'economy'
     const login = await loginCheck(provider, root, clean);
     if (!login?.ok) throw new AskError('not_logged_in', login?.message || `${provider} is not logged in with a subscription`);
   }
-  return runBridge({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python });
+  return runBridge({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python, fullGrant });
 };
 
-const runBridge = ({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python }) =>
+const runBridge = ({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python, fullGrant = null }) =>
   new Promise((resolve, reject) => {
-    const args = [p.bridge, '--provider', provider, '--profile', profile, '--packet', packetFile, ...(dryRun ? [] : ['--execute'])];
+    const args = [p.bridge, '--provider', provider, '--profile', profile, '--packet', packetFile, ...(dryRun ? [] : ['--execute']), ...(fullGrant && !dryRun ? ['--full-grant', fullGrant] : [])];
     if (!wait) {
       const child = spawn(python, args, { cwd: root, env: clean, detached: true, stdio: 'ignore' });
       child.on('error', reject);

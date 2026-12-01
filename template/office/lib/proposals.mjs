@@ -38,6 +38,7 @@ import { validateSpec, renderPersona, writePersona, planRemove, removePersona, p
 import { isGitDir, quarantinedFiles, quarantineFingerprint, restoreGitDir, STAMP_RE } from './gitguard.mjs';
 import { checkFolder, planAdd, addWorkspaceFolder, errorView as folderErrorView, cleanName } from './workspace.mjs';
 import { FolderError, homeDir } from './folders.mjs';
+import { isRole } from './team.mjs';
 
 export const PROPOSAL_ID_RE = /^prop_[a-f0-9]{16}$/;
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -99,6 +100,26 @@ export const writeFolderProposal = (root, { input, by = {} }) => {
     engine: by.engine, role: by.role || 'angpao', agentId: by.agentId || 'aw-workspace', officeSessionId: by.sessionId,
     kind: 'proposal', summary: `folder proposal: add ${clean.path}`,
     detail: { proposalId: pid, type: 'folder', action: 'created', op: 'add', target: clean.path, code: 'proposal_created' },
+  }, root);
+  return pid;
+};
+
+// ---- v1.7.0: a handoff continuation (`aw handoff continue --to …` inside a STANDARD office session) ------------------
+// Nothing is spawned by the agent: the user approves the card and the office starts the chat (like its own handoff
+// button). Full-access turns never write one (the command acts directly there); an ending session never writes one.
+export const HANDOFF_ENGINES = ['claude', 'codex'];
+export const writeHandoffProposal = (root, { to, role, by = {} }) => {
+  const pid = newProposalId();
+  const dir = path.join(proposalsDir(root), pid);
+  fs.mkdirSync(proposalsDir(root), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(dir, { mode: 0o700 });
+  const input = { to: HANDOFF_ENGINES.includes(to) ? to : 'codex', role: typeof role === 'string' ? role.slice(0, 64) : 'angpao' };
+  const doc = { v: 1, id: pid, type: 'handoff', action: 'continue', input, by, createdAt: new Date().toISOString() };
+  fs.writeFileSync(path.join(dir, 'proposal.json'), `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  appendEvent({
+    engine: by.engine, role: by.role || 'angpao', agentId: by.agentId || 'aw-handoff', officeSessionId: by.sessionId,
+    kind: 'proposal', summary: `handoff proposal: ${input.role} → ${input.to}`,
+    detail: { proposalId: pid, type: 'handoff', action: 'created', op: 'continue', target: `${input.role}@${input.to}`, code: 'proposal_created' },
   }, root);
   return pid;
 };
@@ -392,6 +413,7 @@ export const createProposalStore = ({ root: rootIn, writeRoots: rootsIn = null, 
     const by = doc && doc.by && typeof doc.by === 'object' ? doc.by : {};
     if (doc && doc.type === 'git') return add(gitFromDoc(pid, doc, by));
     if (doc && doc.type === 'folder') return add(folderFromDoc(pid, doc, by));
+    if (doc && doc.type === 'handoff') return add(handoffFromDoc(pid, doc, by));
     if (!doc || doc.type !== 'persona' || !['add', 'remove'].includes(doc.action)) return null;
     const p = {
       id: pid, type: 'persona', action: doc.action, status: 'pending', source: 'cli',
@@ -502,6 +524,23 @@ export const createProposalStore = ({ root: rootIn, writeRoots: rootsIn = null, 
     return p;
   };
 
+  // handoff: re-validated from the (agent-writable) doc — only an engine name and a known role ever leave it
+  const handoffFromDoc = (pid, doc, by) => {
+    const i = doc.input && typeof doc.input === 'object' ? doc.input : {};
+    const p = {
+      id: pid, type: 'handoff', action: 'continue', status: 'pending', source: 'cli',
+      createdAt: typeof doc.createdAt === 'string' ? doc.createdAt.slice(0, 40) : new Date().toISOString(), resolvedAt: null,
+      by: { sessionId: typeof by.sessionId === 'string' ? by.sessionId.slice(0, 64) : null, chatId: typeof by.chatId === 'string' ? by.chatId.slice(0, 64) : null, agentId: typeof by.agentId === 'string' ? by.agentId.slice(0, 120) : null, role: typeof by.role === 'string' ? by.role.slice(0, 64) : null, engine: by.engine === 'codex' ? 'codex' : 'claude' },
+      handoff: { to: String(i.to || ''), role: String(i.role || '') }, target: '', files: [], risk: { level: 'normal', reasons: [] }, error: null,
+    };
+    p.target = `${p.handoff.role}@${p.handoff.to}`;
+    if (!HANDOFF_ENGINES.includes(p.handoff.to) || !isRole(root, p.handoff.role)) {
+      p.status = 'invalid';
+      p.error = { code: 'bad_handoff', message: 'unknown engine or role' };
+    }
+    return p;
+  };
+
   // pending persona proposals left on disk (server restart)
   const scan = () => {
     let names = [];
@@ -572,6 +611,7 @@ export const createProposalStore = ({ root: rootIn, writeRoots: rootsIn = null, 
     by: p.by, target: p.target, risk: p.risk, error: p.error, ...(p.reason ? { reason: p.reason } : {}),
     ...(p.type === 'persona' && p.spec ? { persona: personaView(p.spec) } : {}),
     ...(p.type === 'folder' && p.folder ? { folder: p.folder } : {}),
+    ...(p.type === 'handoff' ? { handoff: p.handoff } : {}),
     files: p.files.map((f) => {
       const d = diffOf(f);
       return { rel: f.rel, op: f.op, added: d.added, removed: d.removed };
@@ -594,7 +634,7 @@ export const createProposalStore = ({ root: rootIn, writeRoots: rootsIn = null, 
     p.status = status;
     p.resolvedAt = new Date().toISOString();
     Object.assign(p, extra);
-    if ((p.type === 'persona' || p.type === 'git' || p.type === 'folder') && p.source === 'cli') fs.rmSync(path.join(proposalsDir(root), p.id), { recursive: true, force: true });
+    if ((p.type === 'persona' || p.type === 'git' || p.type === 'folder' || p.type === 'handoff') && p.source === 'cli') fs.rmSync(path.join(proposalsDir(root), p.id), { recursive: true, force: true });
     onChange(p, status);
   };
 
@@ -730,6 +770,8 @@ export const createProposalStore = ({ root: rootIn, writeRoots: rootsIn = null, 
           }
           throw err;
         }
+      } else if (p.type === 'handoff') {
+        applied = []; // the server starts the chat after the approval (POST /api/proposals/:id)
       } else applied = applyFile(p);
     } catch (err) {
       if (err instanceof ProposalError && err.code === 'stale') throw err;

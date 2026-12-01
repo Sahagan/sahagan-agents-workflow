@@ -66,9 +66,10 @@ export const pickContinueRole = (agents) => {
   return (live || active[0])?.role || 'angpao';
 };
 
+// v1.7.0: the explicit subcommand (plain `aw handoff` only writes this file)
 export const continueCommands = (role) => ({
-  codex: `aw handoff --to codex --role ${role}`,
-  claude: `aw handoff --to claude --role ${role}`,
+  codex: `aw handoff continue --to codex --role ${role}`,
+  claude: `aw handoff continue --to claude --role ${role}`,
 });
 
 const list = (items, empty = '-') => (items.length ? items.map((x) => `- ${x}`) : [`- ${empty}`]);
@@ -171,7 +172,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     '## คำสั่งถัดไป',
     '',
     `- ${ss.nextAction ? s(ss.nextAction) : 'อ่าน notes.md และ git status แล้วทำต่อจาก "สิ่งที่ยังไม่ได้ทำ" — อย่าเริ่มใหม่จากศูนย์'}`,
-    `- ส่งต่อให้ Codex: \`${cmds.codex}\` · ส่งต่อให้ Claude: \`${cmds.claude}\` (หรือกดปุ่มใน office)`,
+    `- ส่งต่ออีก engine **เฉพาะเมื่อผู้ใช้สั่ง** (ห้ามรันเองและห้ามรันตอนปิด session): Codex \`${cmds.codex}\` · Claude \`${cmds.claude}\` (หรือผู้ใช้กดปุ่มใน office)`,
     '- ขอให้ role อื่นช่วยจาก Claude หรือ terminal: `aw ask --to <role>[@engine] --task "…"` (ผ่าน scripts/agent_bridge.py นับงบเดียวกัน)',
     '',
     '### Agent notes (.office/context/notes.md)',

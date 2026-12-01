@@ -30,6 +30,7 @@ import { createProposalStore, ProposalError } from './lib/proposals.mjs';
 import { mergedFolders, checkFolder, addWorkspaceFolder, removeWorkspaceFolder, setFolderAccess } from './lib/workspace.mjs';
 import { PersonaError } from './lib/persona.mjs';
 import { drawTask, installSprite, DrawError, MANIFEST_REL, SPRITE_ID_RE } from './lib/draw.mjs';
+import { killTree } from './lib/killtree.mjs';
 
 const HOST = '127.0.0.1';
 const WEB_DIR = path.join(CODE_DIR, 'web');
@@ -87,6 +88,8 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     }
   };
   const home = chatOptions.home || homeDir();
+  // kill-tree options (tests pass a mocked platform / kill)
+  const treeOpts = { platform: chatOptions.platform || process.platform, ...(chatOptions.kill ? { kill: chatOptions.kill } : {}), ...(chatOptions.taskkill ? { taskkill: chatOptions.taskkill } : {}) };
 
   // ---- in-memory state ----------------------------------------------------------------------
   let events = readEvents(root, { limit: 5000 });
@@ -182,6 +185,8 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       requests: view.requests.slice(0, 20).map(({ budget, ...r }) => ({ ...r, budgetRemaining: budget ? budget.remaining : null })),
       bridge: { workers: view.workers, budget: view.budget },
       chats: { running: chats ? chats.running() : 0, max: config.maxConcurrentChats },
+      // v1.7.0: agents whose running console turn was dispatched with Full access (the cat's warning badge)
+      fullAccess: { agents: chats ? chats.fullAgents() : [] },
       // Both engines can delegate to native subagents.
       delegation: { claude: true, codex: true },
       skills: { sessionStart: { claude: hasSkill(root, 'claude', START_SKILL), codex: hasSkill(root, 'codex', START_SKILL) }, sessionEnd: { claude: hasSkill(root, 'claude', END_SKILL), codex: hasSkill(root, 'codex', END_SKILL) } },
@@ -244,7 +249,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   const ingest = (newEvents) => {
     if (!newEvents.length) return;
     // round 12: `aw persona add|remove` inside a session logs a proposal → load + validate it, show the card
-    for (const e of newEvents) if (e.kind === 'proposal' && e.detail?.action === 'created' && (e.detail?.type === 'persona' || e.detail?.type === 'git' || e.detail?.type === 'folder') && typeof e.detail.proposalId === 'string') onPersonaProposal(e.detail.proposalId);
+    for (const e of newEvents) if (e.kind === 'proposal' && e.detail?.action === 'created' && (e.detail?.type === 'persona' || e.detail?.type === 'git' || e.detail?.type === 'folder' || e.detail?.type === 'handoff') && typeof e.detail.proposalId === 'string') onPersonaProposal(e.detail.proposalId);
     events.push(...newEvents);
     if (events.length > 6000) events = events.slice(-5000);
     broadcast(newEvents);
@@ -355,6 +360,23 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     if (!chat || chat.kind !== 'session') throw new SessionError(404, 'unknown_session', 'unknown session');
     return chat;
   };
+  // One-button handoff / an approved handoff card: write the handoff, then a new chat for the role on `to` whose first turn
+  // states the previous session's state (lib/continue.mjs — an ENDED session is summarised, never resumed by itself).
+  // r16c ⚠️1: "from" = the engine the previous session really ran on (the card's by.engine, else that session's engine).
+  const startContinue = async ({ to, role = null, cwd = null, previousSessionId = null, fromEngine = null }) => {
+    if (!ENGINES.includes(to)) throw new SessionError(400, 'bad_engine', 'to must be codex|claude');
+    if (role && !isRole(root, role)) throw new SessionError(400, 'unknown_role', 'unknown role');
+    const { role: picked } = writeHandoff(root, { role: role || undefined, engine: to });
+    const r = role || picked;
+    handoff = { updatedAt: new Date().toISOString(), markdown: fs.readFileSync(p.handoff, 'utf8') };
+    const list = chats.sessions();
+    const prev = (previousSessionId && list.find((x) => x.sessionId === previousSessionId)) || list[0] || null;
+    const from = ENGINES.includes(fromEngine) ? fromEngine : ENGINES.includes(prev?.engine) ? prev.engine : to === 'codex' ? 'claude' : 'codex';
+    appendEvent({ engine: to, role: r, agentId: `handoff-${r}-${to}`, kind: 'handoff', summary: `handoff ${from} → ${to} (${r})`, detail: { from, to } }, root);
+    pollEvents();
+    const started = await chats.start({ role: r, engine: to, message: CONTINUE_INSTRUCTION(from, to, { previous: prev ? prev.state : null }), cwd, mode: 'work', auto: true });
+    return { role: r, previous: prev ? prev.state : null, ...started };
+  };
   // Stop one agent (contract C). → { stopped: bool, how?, reason? }
   const stopAgent = (agentId, snap = snapshot()) => {
     const a = snap.agents.find((x) => x.agentId === agentId);
@@ -370,29 +392,55 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       // the bridge turns SIGINT into a clean shutdown of the worker's process group + a "finished" ledger record
       const slot = view.workers.slots.find((x) => x.alive && x.pid === entry.bridgePid);
       if (!slot) return { stopped: false, reason: 'no_process' };
-      try {
-        process.kill(entry.bridgePid, 'SIGINT');
-      } catch {
-        return { stopped: false, reason: 'no_process' };
-      }
+      // POSIX: SIGINT → the bridge shuts the worker's group down cleanly and writes a "finished" ledger record.
+      // win32: a signal would only TerminateProcess the bridge (the worker kept running) → taskkill /T /F the tree.
+      const ok = treeOpts.platform === 'win32' ? killTree(entry.bridgePid, treeOpts) : killTree(entry.bridgePid, { ...treeOpts, signal: 'SIGINT', group: false });
+      if (!ok) return { stopped: false, reason: 'no_process' };
       setTimeout(() => pollLedger(true), 1500);
       return { stopped: true, how: 'bridge' };
     }
-    try {
-      process.kill(entry.pid, 'SIGTERM'); // bin/spawn.mjs forwards it to the CLI and records the exit
-    } catch {
-      return { stopped: false, reason: 'no_process' };
-    }
+    // POSIX: SIGTERM to bin/spawn.mjs, which forwards it to the CLI and records the exit; win32: the whole tree
+    if (!killTree(entry.pid, { ...treeOpts, signal: 'SIGTERM', group: false })) return { stopped: false, reason: 'no_process' };
     return { stopped: true, how: 'process' };
+  };
+  // v1.7.0 (field report): Stop / End of a session stops EVERYTHING it started — its own turn and every running teammate
+  // carrying its session id (console chats linked to it, `aw handoff` / spawn.mjs workers, bridge workers from `aw ask`).
+  const stopSessionChildren = (chat, snap = snapshot()) => teamOf(snap.agents, chat).filter(isRunning).map((a) => {
+    try {
+      return { agentId: a.agentId, ...stopAgent(a.agentId, snap) };
+    } catch (err) {
+      return { agentId: a.agentId, stopped: false, reason: err.code || 'error' };
+    }
+  });
+  const stopChat = (chatId) => {
+    const chat = chats.get(chatId);
+    if (!chat) throw new ChatError(404, 'unknown chat');
+    const stopped = chats.stop(chatId);
+    const children = chat.kind === 'session' ? stopSessionChildren(chat) : [];
+    scheduleState();
+    return { stopped, children };
+  };
+  // "End without running the skill" (stuck / session_end_failed): stop the team + the turn, mark ended (the cats walk out)
+  const forceEnd = (chatId) => {
+    const chat = sessionChat(chatId);
+    if (effectiveState(chat) === 'ended') throw new SessionError(409, 'session_ended', 'this session has already ended');
+    const children = stopSessionChildren(chat);
+    const r = chats.forceEnd(chatId);
+    scheduleState();
+    return { ...r, forced: true, stopped: children };
   };
   const runEnd = (chat) => {
     if (!hasSkill(root, chat.engine, END_SKILL)) throw new SessionError(400, 'no_end_skill', `the ${END_SKILL} skill is missing for ${chat.engine} (.claude/skills or .agents/skills)`);
     return chats.start({ role: chat.role, engine: chat.engine, chatId: chat.chatId, message: END_MESSAGE, mode: 'work', auto: true });
   };
   // POST /api/session/:id/end { policy?: wait|stop|detach, cancel?: true }
-  const requestEnd = async (chatId, policy, { cancel = false } = {}) => {
+  const requestEnd = async (chatId, policy, { cancel = false, force = false, confirm = false } = {}) => {
     const chat = sessionChat(chatId);
     if (effectiveState(chat) === 'ended') throw new SessionError(409, 'session_ended', 'this session has already ended');
+    if (force) {
+      if (confirm !== true) throw new SessionError(400, 'confirm_required', 'ending without the session-end skill needs confirm: true');
+      return forceEnd(chatId);
+    }
     if (cancel) {
       chats.patch(chatId, { pendingEnd: null });
       return { cancelled: true };
@@ -982,6 +1030,14 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
         const propMatch = route.match(/^\/api\/proposals\/([^/]+)$/);
         if (propMatch) {
           const r = proposals.resolve(decodeURIComponent(propMatch[1]), { decision: body.decision, confirm: body.confirm || null, changes: body.changes && typeof body.changes === 'object' ? body.changes : null });
+          // v1.7.0: an approved handoff card → the office opens the continuation chat (the agent never spawned it)
+          if (r.proposal.type === 'handoff' && r.proposal.status === 'applied') {
+            const h = r.proposal.handoff || {};
+            const c = await startContinue({ to: h.to, role: h.role, previousSessionId: r.proposal.by?.sessionId || null, fromEngine: r.proposal.by?.engine || null });
+            pollEvents();
+            scheduleState();
+            return json(res, 200, { ok: true, ...r, continued: c });
+          }
           pollEvents();
           scheduleState();
           const roleNow = r.proposal.type === 'persona' && r.proposal.action === 'add' && r.proposal.status === 'applied' ? rolesRoster(root).find((x) => x.id === r.proposal.target) || null : null;
@@ -1011,11 +1067,28 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
           const cmd = parseSkillCommand(typeof body.message === 'string' ? body.message : '');
           const target = body.chatId ? chats.get(body.chatId) : null;
           if (cmd && cmd.name === END_SKILL && target && target.kind === 'session') return json(res, 200, { ok: true, ...(await requestEnd(target.chatId, body.endPolicy || null)) });
-          const r = await chats.start({ role: body.role, engine: body.engine, message: body.message, sessionKey: body.sessionKey || null, chatId: body.chatId || null, cwd: body.cwd || null, mode: body.mode || 'work', attachments: body.attachments, sessionId: body.sessionId || null });
+          // v1.7.0: access ('standard' | 'full', new chats only — full needs confirmFull: true); interrupt (running chats)
+          const r = await chats.start({ role: body.role, engine: body.engine, message: body.message, sessionKey: body.sessionKey || null, chatId: body.chatId || null, cwd: body.cwd || null, mode: body.mode || 'work', attachments: body.attachments, sessionId: body.sessionId || null, access: typeof body.access === 'string' ? body.access : null, confirmFull: body.confirmFull === true, interrupt: body.interrupt === true });
+          scheduleState();
           return json(res, 200, { ok: true, ...r });
         }
         const stopMatch = route.match(/^\/api\/chat\/([^/]+)\/stop$/);
-        if (stopMatch) return json(res, 200, { ok: true, stopped: chats.stop(decodeURIComponent(stopMatch[1])) });
+        if (stopMatch) return json(res, 200, { ok: true, ...stopChat(decodeURIComponent(stopMatch[1])) });
+        // v1.7.0 — POST /api/chat/:id/access { access: standard | full, confirm: true } (the human's switch; next turn)
+        const accessSet = route.match(/^\/api\/chat\/([^/]+)\/access$/);
+        if (accessSet) {
+          const r = chats.setAccess(decodeURIComponent(accessSet[1]), body.access, { confirm: body.confirm === true });
+          scheduleState();
+          return json(res, 200, { ok: true, ...r });
+        }
+        // POST /api/chat/:id/interrupt { message?, attachments? } — stop the current turn (then send the message)
+        const intMatch = route.match(/^\/api\/chat\/([^/]+)\/interrupt$/);
+        if (intMatch) return json(res, 200, { ok: true, ...(await chats.interrupt(decodeURIComponent(intMatch[1]), { message: body.message, attachments: body.attachments })) });
+        // POST /api/chat/:id/queue/:msg/cancel · POST /api/chat/:id/queue/send { messageId? }
+        const qCancel = route.match(/^\/api\/chat\/([^/]+)\/queue\/([^/]+)\/cancel$/);
+        if (qCancel) return json(res, 200, { ok: true, message: chats.cancelQueued(decodeURIComponent(qCancel[1]), decodeURIComponent(qCancel[2])) });
+        const qSend = route.match(/^\/api\/chat\/([^/]+)\/queue\/send$/);
+        if (qSend) return json(res, 200, { ok: true, ...(await chats.sendQueued(decodeURIComponent(qSend[1]), typeof body.messageId === 'string' ? body.messageId : null)) });
 
         // POST /api/session { engine, cwd?, mode? } → new อั่งเปา session; first turn = the session-start skill
         if (route === '/api/session') {
@@ -1028,7 +1101,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
         const sessMatch = route.match(/^\/api\/session\/([^/]+)\/(pause|resume|end)$/);
         if (sessMatch) {
           const id = decodeURIComponent(sessMatch[1]);
-          if (sessMatch[2] === 'end') return json(res, 200, { ok: true, ...(await requestEnd(id, body.policy || null, { cancel: body.cancel === true })) });
+          if (sessMatch[2] === 'end') return json(res, 200, { ok: true, ...(await requestEnd(id, body.policy || null, { cancel: body.cancel === true, force: body.force === true, confirm: body.confirm === true })) });
           sessionChat(id);
           return json(res, 200, { ok: true, state: chats.setSession(id, sessMatch[2]) });
         }
@@ -1043,16 +1116,10 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
           const to = body.to || 'codex';
           if (!ENGINES.includes(to)) return json(res, 400, { ok: false, error: 'to must be codex|claude' });
           if (body.role && !isRole(root, body.role)) return json(res, 400, { ok: false, error: 'unknown role' });
-          const from = to === 'codex' ? 'claude' : 'codex';
           // dryRun = preview only: no handoff.md rewrite, no event, no chat.
           if (body.dryRun === true) return json(res, 200, { ok: true, role: body.role || pickContinueRole(buildState().agents), dryRun: true });
-          const { role: picked } = writeHandoff(root, { role: body.role || undefined, engine: to });
-          const role = body.role || picked;
-          handoff = { updatedAt: new Date().toISOString(), markdown: fs.readFileSync(p.handoff, 'utf8') };
-          appendEvent({ engine: to, role, agentId: `handoff-${role}-${to}`, kind: 'handoff', summary: `handoff ${from} → ${to} (${role})`, detail: { from, to } }, root);
-          pollEvents();
-          const r = await chats.start({ role, engine: to, message: CONTINUE_INSTRUCTION(from, to), cwd: body.cwd || null, mode: 'work', auto: true });
-          return json(res, 200, { ok: true, role, ...r });
+          const r = await startContinue({ to, role: body.role || null, cwd: body.cwd || null });
+          return json(res, 200, { ok: true, ...r });
         }
         if (route === '/api/limit') {
           if (!ENGINES.includes(body.engine) || !['ok', 'warn', 'hit'].includes(body.level)) {

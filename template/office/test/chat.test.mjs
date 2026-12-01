@@ -36,8 +36,10 @@ test('chatCommand: verified flag shapes for new and resumed turns', () => {
     assert.ok(xProfile.includes(`${JSON.stringify(path.join(root, 'office'))}="read"`) && xProfile.includes(`${JSON.stringify(root)}="write"`), xProfile);
     assert.equal(xNew.at(-1), '-');
     const xRes = chatCommand({ engine: 'codex', role: 'taifoon', root, sessionKey: 'th-1' });
-    assert.ok(!xRes.includes('--sandbox') && !xRes.includes('-C'), 'exec resume has no --sandbox / -C on 0.172.0');
-    assert.ok(xRes.includes('sandbox_mode="read-only"'));
+    // v1.7.0: `exec resume` has no -s / -C of its own; read-only goes BETWEEN exec and resume (explicit on every resume —
+    // a resume without a selection reuses the thread's stored permissions, e.g. a previous full turn)
+    assert.ok(!xRes.includes('-C'), 'exec resume has no -C on 0.172.0');
+    assert.deepEqual(xRes.slice(0, 7), ['codex', '-a', 'never', 'exec', '--sandbox', 'read-only', 'resume']);
     assert.deepEqual(xRes.slice(-2), ['th-1', '-']);
     for (const argv of [cNew, cRes, xNew, xRes]) assert.ok(!argv.join(' ').includes('danger-full-access') && !argv.includes('bypassPermissions'));
   } finally {

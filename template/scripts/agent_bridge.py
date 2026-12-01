@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -52,6 +53,63 @@ def read_json(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise BridgeError(f"JSON object required: {path}")
     return value
+
+
+# ---- v1.7.0 Full access inheritance (office/lib/fullaccess.mjs) ---------------------------------------------------
+# A bridge worker runs with full access ONLY for a one-shot grant that office/bin/ask.mjs minted in the server-private
+# state folder after finding a running full console turn among its own process ancestors. The grant is bound to the
+# sha256 of the packet bytes; the packet is hashed and parsed from the SAME bytes (no swap between check and use). Packet
+# accessMode, env and OFFICE_* values are never read for this. The folder comes from the user database (not $HOME).
+GRANT_RE = re.compile(r"^[0-9a-f]{48}$")
+
+
+def account_home() -> str:
+    try:
+        import pwd  # POSIX only
+
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, AttributeError):
+        return os.path.expanduser("~")
+
+
+def state_base_dir() -> Path:
+    return Path(account_home()) / ".agents-workflow"
+
+
+def office_state_dir() -> Path:
+    key = hashlib.sha256(os.path.realpath(str(WORKFLOW_ROOT)).encode("utf-8")).hexdigest()[:16]
+    return state_base_dir() / "office-state" / key
+
+
+def read_packet_bytes(path: Path) -> tuple[dict[str, Any], bytes]:
+    try:
+        raw = path.read_bytes()
+        value = json.loads(raw.decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BridgeError(f"invalid JSON: {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise BridgeError(f"JSON object required: {path}")
+    return value, raw
+
+
+def consume_full_grant(nonce: str | None, raw: bytes, now: float | None = None) -> bool:
+    """True only for an existing, unexpired grant for exactly these packet bytes. The grant file is deleted either way."""
+    if not nonce or not GRANT_RE.match(nonce):
+        return False
+    grant_file = office_state_dir() / "grants" / f"{nonce}.json"
+    try:
+        grant = json.loads(grant_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    finally:
+        try:
+            grant_file.unlink()
+        except OSError:
+            pass
+    if not isinstance(grant, dict):
+        return False
+    when = (time.time() if now is None else now) * 1000
+    return grant.get("sha256") == hashlib.sha256(raw).hexdigest() and isinstance(grant.get("expiresAt"), (int, float)) and grant["expiresAt"] > when
 
 
 MAX_CONCURRENT_CEILING = 8
@@ -539,6 +597,10 @@ def protected_paths(project_root: str) -> list[str]:
     for item in sibling_workspace_files(str(WORKFLOW_ROOT)):
         if item not in out:
             out.append(item)
+    # v1.7.0: the office's server-private state (full-access records, queued messages, grants)
+    state = str(state_base_dir())
+    if state not in out:
+        out.append(state)
     return out
 
 
@@ -739,15 +801,21 @@ def office_hook_settings() -> str:
 
 
 def claude_isolation_args(project_root: str) -> list[str]:
-    """Round 13 (defense in depth): a worker outside the workflow root loads user settings only + the office hooks, never
-    the project's .claude/settings*.json (hooks, permissions, skills). Verified on Claude Code 2.1.333: with
-    `--setting-sources user --settings <json>` a project's SessionStart/PreToolUse hooks did not run and the --settings
-    hooks did. At the workflow root its own (protected) settings load as before. Mirrors office/lib/engines.mjs."""
+    """v1.7.0: a STANDARD worker loads no settings file at all (`--setting-sources ""`), at the workflow root too — user or
+    project `permissions.allow` (e.g. the old template's Bash(node:*), Edit(**)) must never widen its tool rules. The office
+    hooks come with --settings, so events still reach the office. Mirrors office/lib/engines.mjs claudeIsolationArgs.
+    (Round 13 isolated only workers outside the root, with user settings.)"""
+    return ["--setting-sources", "", "--settings", office_hook_settings()]
+
+
+def claude_full_args(project_root: str) -> list[str]:
+    """v1.7.0 Full access worker = a plain bypass-permissions Claude: every setting source (CLAUDE.md, skills, the user's
+    MCP servers and plugins). Outside the workflow root the office hooks are ADDED with --settings (no source limit)."""
     try:
         same = Path(project_root).resolve() == WORKFLOW_ROOT.resolve()
     except OSError:
         same = False
-    return [] if same else ["--setting-sources", "user", "--settings", office_hook_settings()]
+    return [] if same else ["--settings", office_hook_settings()]
 
 
 def codex_tmp_writable() -> bool:
@@ -785,10 +853,19 @@ def codex_write_args(project_root: str) -> list[str]:
     return args + ["-c", f"permissions.{CODEX_PROFILE}.filesystem={{{table}}}", "-c", f'default_permissions="{CODEX_PROFILE}"']
 
 
-def build_argv(provider: str, model: str, effort: str, packet: dict[str, Any]) -> list[str]:
+def build_argv(provider: str, model: str, effort: str, packet: dict[str, Any], full: bool = False) -> list[str]:
     project_root = str(Path(packet["projectRoot"]).resolve())
     argv = cli_entrypoint(provider)
     attachments = packet_attachments(packet)
+    if full:
+        # v1.7.0 Full access, inherited from a full console turn (consume_full_grant). Codex: no sandbox, no approvals
+        # (verified on codex-cli 0.172.0); Claude: bypassPermissions, the default tool set, every setting source and the
+        # user's MCP servers (like the extension). Workers stay leaves (no session persistence, Codex agents off).
+        if provider == "codex":
+            images = [arg for item in attachments for arg in ("--image", item)]
+            return argv + ["exec", "--dangerously-bypass-approvals-and-sandbox", *images, "-m", model, "-c", f"model_reasoning_effort=\"{effort}\"", "-c", "agents.enabled=false", "-C", project_root, "--ephemeral", "-"]
+        add_dirs = [arg for folder in dict.fromkeys(str(Path(item).parent) for item in attachments) for arg in ("--add-dir", folder)]
+        return argv + ["-p", *add_dirs, "--model", model, "--effort", effort, *claude_full_args(project_root), "--permission-mode", "bypassPermissions", "--no-session-persistence", "--output-format", "json"]
     if provider == "codex":
         sandbox = ["--sandbox", "read-only"] if packet["accessMode"] == "readonly" else codex_write_args(project_root)
         # `exec --image <FILE>...` is variadic: the images go before -m so the next flag ends the list.
@@ -948,6 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--packet", type=Path)
     parser.add_argument("--execute", action="store_true", help="run the CLI; default is dry-run")
     parser.add_argument("--lock-status", action="store_true", help="report the lock state and exit without acquiring or releasing it")
+    parser.add_argument("--full-grant", help=argparse.SUPPRESS)  # v1.7.0: one-shot nonce from office/bin/ask.mjs
     args = parser.parse_args(argv)
     if args.lock_status:
         info = read_lock()
@@ -967,7 +1045,14 @@ def main(argv: list[str] | None = None) -> int:
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
     try:
-        packet = read_json(args.packet)
+        # v1.7.0: with a grant the packet is hashed and parsed from the SAME bytes; consumed on --execute only (a dry run
+        # never spends it); a refused / missing grant = standard, never an error. Without one: unchanged.
+        full = False
+        if args.execute and args.full_grant:
+            packet, packet_raw = read_packet_bytes(args.packet)
+            full = consume_full_grant(args.full_grant, packet_raw)
+        else:
+            packet = read_json(args.packet)
         policy = load_policy()
         validate_packet(packet, args.profile)
         profile = policy["profiles"][args.provider][args.profile]
@@ -975,8 +1060,9 @@ def main(argv: list[str] | None = None) -> int:
         limits = policy["limits"]
         concurrency = max_concurrent(limits)
         prompt = build_prompt(packet, int(limits["maxPromptCharacters"]))
-        command = build_argv(args.provider, profile["model"], profile["reasoningEffort"], packet)
-        report: dict[str, Any] = {"status": "dry_run", "provider": args.provider, "profile": args.profile, "model": profile["model"], "reasoningEffort": profile["reasoningEffort"], "command": command, "promptCharacters": len(prompt), "runtimeGuarantees": "Claude tool allowlist and Codex filesystem sandbox; Codex external MCP is not guaranteed by this wrapper.", "cooperativeRestrictions": "worker contract prohibits delegation and work outside packet ownership."}
+        command = build_argv(args.provider, profile["model"], profile["reasoningEffort"], packet, full)
+        report_extra: dict[str, Any] = {"fullAccess": True} if full else {}
+        report: dict[str, Any] = {**report_extra, "status": "dry_run", "provider": args.provider, "profile": args.profile, "model": profile["model"], "reasoningEffort": profile["reasoningEffort"], "command": command, "promptCharacters": len(prompt), "runtimeGuarantees": "Claude tool allowlist and Codex filesystem sandbox; Codex external MCP is not guaranteed by this wrapper.", "cooperativeRestrictions": "worker contract prohibits delegation and work outside packet ownership."}
         if concurrency > 1:
             report["maxConcurrent"] = concurrency
         if not args.execute:
@@ -998,7 +1084,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise BridgeError("task execution limit reached")
                 if args.profile == "premium" and premium >= int(limits["maxPremiumExecutionsPerTask"]):
                     raise BridgeError("premium execution limit reached")
-                started = {"event": "started", "taskId": packet["taskId"], "runId": run_id, "role": packet["role"], "accessMode": packet["accessMode"], "provider": args.provider, "profile": args.profile, "model": profile["model"], "packet": str(args.packet.resolve()), "pid": os.getpid(), "at": int(time.time())}
+                started = {"event": "started", "taskId": packet["taskId"], "runId": run_id, "role": packet["role"], "accessMode": packet["accessMode"], "provider": args.provider, "profile": args.profile, "model": profile["model"], "packet": str(args.packet.resolve()), "pid": os.getpid(), "at": int(time.time()), **report_extra}
                 session_id = office_session_id(packet)
                 if session_id:
                     started["sessionId"] = session_id
@@ -1015,7 +1101,8 @@ def main(argv: list[str] | None = None) -> int:
             git_baseline = find_git_dirs([project_root]) if packet["accessMode"] != "readonly" else []
             status, returncode, stdout, stderr = execute(command, prompt, int(limits["timeoutSeconds"]), child_env, project_root)
             git_guard = None
-            if packet["accessMode"] != "readonly":
+            # Full access: like a plain CLI session — no quarantine cards (nothing may wait on the user)
+            if packet["accessMode"] != "readonly" and not full:
                 try:
                     git_guard = git_guard_after(project_root, git_baseline, packet, args.provider)
                 except OSError as exc:
