@@ -34,7 +34,8 @@
 //                 its title — never in events.jsonl
 //   flood fix     a subagent with an EMPTY agent_type is not an Agent-tool subagent (Claude Code's internal helpers fire a
 //                 bare SubagentStop, 8× in the owner's evidence) → no event at all. An unknown non-empty type → the
-//                 generic helper ("unassigned"), never a new อั่งเปา.
+//                 generic helper ("unassigned"), never a new อั่งเปา. v1.8.1: the reducer folds an "unassigned" helper
+//                 into the agent that owns its session id (WebFetch runs in such a helper) — no cat of its own.
 //   SessionEnd    of a VS Code / interactive terminal session → a `status` (code session_end, ended) so the cat leaves at
 //                 once. `claude -p` fires SessionEnd (reason "other") after every run: there it ends a turn, not the
 //                 session (it may be resumed), so the cat walks out by the idle rule instead.
@@ -57,6 +58,7 @@ const run = async () => {
   const { summarize } = await import('../lib/redact.mjs');
   const { claudeSource } = await import('../lib/source.mjs');
   const { registerThread } = await import('../lib/threads.mjs');
+  const { promptTitle, isInternalPrompt } = await import('../lib/title.mjs');
 
   let raw = '';
   for await (const chunk of process.stdin) {
@@ -130,7 +132,8 @@ const run = async () => {
   const toolDetail = () => {
     const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
     const file = FILE_TOOLS.has(p.tool_name) ? relFile(input.file_path || input.notebook_path) : undefined;
-    return { tool: p.tool_name, file };
+    // v1.8.1: a subagent's tool events carry its agent_type, so the reducer folds only internal helpers (empty / web-fetch)
+    return { tool: p.tool_name, file, agentType: inSubagent ? String(p.agent_type || '').slice(0, 80) : undefined };
   };
   // Only safe, short descriptors — never raw commands / contents.
   const toolSummary = () => {
@@ -182,8 +185,10 @@ const run = async () => {
       break;
     case 'UserPromptSubmit':
       clearStopped();
-      if (topLevel) indexThread({ engine: 'claude', threadId: p.session_id, agentId, transcriptPath: p.transcript_path, cwd: p.cwd, source, officeSessionId, role, title: p.prompt });
-      appendEvent({ ...base, kind: 'prompt', summary: p.prompt, detail: { spawned: spawned || undefined, source: p.source } }, root);
+      if (topLevel) indexThread({ engine: 'claude', threadId: p.session_id, agentId, transcriptPath: p.transcript_path, cwd: p.cwd, source, officeSessionId, role, title: p.prompt, latestTitle: p.prompt });
+      // r22c: the title is computed here from the FULL prompt — the event summary is cut at 140 chars, which once cut the
+      // closing </task-notification> off and leaked its ids / output-file path into the title ('' = keeps the previous one)
+      appendEvent({ ...base, kind: 'prompt', summary: p.prompt, detail: { spawned: spawned || undefined, source: p.source, title: promptTitle(p.prompt) || '', internal: isInternalPrompt(p.prompt) || undefined } }, root);
       break;
     case 'PreToolUse':
       if (AGENT_TOOLS.has(p.tool_name) && p.tool_input && typeof p.tool_input === 'object') {

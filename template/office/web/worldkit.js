@@ -184,14 +184,27 @@
     return out;
   }
 
+  /** v1.8.1 — a point exactly on a tile corner touches all 4 tiles around it (floor() alone sees only one: a walk from
+   *  the hall to an office door grazed the wall tile beside it) */
+  function cornerClear(L, g, x, y) {
+    const T = L.tile;
+    const cx = Math.round(x / T);
+    const cy = Math.round(y / T);
+    if (Math.abs(x - cx * T) > 1e-6 || Math.abs(y - cy * T) > 1e-6) return true;
+    return walkable(g, cx - 1, cy - 1) && walkable(g, cx, cy - 1) && walkable(g, cx - 1, cy) && walkable(g, cx, cy);
+  }
   /** r20b — the REAL segment p→q (world points, not tile centres) only touches walkable tiles: sampled every ¼ unit,
-   *  and a diagonal step between two samples (an exact corner) needs both side tiles free (no squeezing past a block) */
+   *  and a diagonal step between two samples (an exact corner) needs both side tiles free (no squeezing past a block);
+   *  v1.8.1: a sample exactly on a tile corner needs all 4 tiles free */
   function segClear(L, g, p, q) {
     const n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) * 4));
     let prev = tileOf(L, p);
-    if (!walkable(g, prev[0], prev[1])) return false;
+    if (!walkable(g, prev[0], prev[1]) || !cornerClear(L, g, p.x, p.y)) return false;
     for (let i = 1; i <= n; i++) {
-      const t = tileOf(L, { x: p.x + ((q.x - p.x) * i) / n, y: p.y + ((q.y - p.y) * i) / n });
+      const x = p.x + ((q.x - p.x) * i) / n;
+      const y = p.y + ((q.y - p.y) * i) / n;
+      if (!cornerClear(L, g, x, y)) return false;
+      const t = tileOf(L, { x, y });
       if (t[0] === prev[0] && t[1] === prev[1]) continue;
       if (!walkable(g, t[0], t[1])) return false;
       if (t[0] !== prev[0] && t[1] !== prev[1] && (!walkable(g, t[0], prev[1]) || !walkable(g, prev[0], t[1]))) return false;
@@ -493,6 +506,32 @@
     }
   }
 
+  /* ---------------- tags (v1.8.1) ---------------- */
+  const rectsOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** QA r20b: engine tags collided while cats walked — over a boss desk nameplate, two subagents entering together.
+   *  items: [{ id, rect: {x, y, w, h}, walking }] in draw order. Nameplates and the tags of cats standing still are
+   *  fixed; a WALKING cat's head tag steps up (≤ 2 rows) off the head tags placed before it, and fades while it still
+   *  overlaps anything (it is passing by, so the fade is brief). → Map id → { dy, fade } for the walkers only. */
+  function layoutTags(items) {
+    const fixed = [];
+    const walkers = [];
+    for (const it of items || []) {
+      if (!it || !it.rect) continue;
+      if (it.walking) walkers.push(it);
+      else fixed.push(it.rect);
+    }
+    const heads = [];
+    const out = new Map();
+    for (const it of walkers) {
+      let r = it.rect;
+      for (let step = 0; step < 2 && heads.some((h) => rectsOverlap(r, h)); step++) r = Object.assign({}, r, { y: r.y - r.h - 1 });
+      const fade = fixed.some((f) => rectsOverlap(r, f)) || heads.some((h) => rectsOverlap(r, h));
+      heads.push(r);
+      out.set(it.id, { dy: r.y - it.rect.y, fade });
+    }
+    return out;
+  }
+
   /* ---------------- overflow work (r20b) ---------------- */
   // QA r20: a working cat with no station "typed" in a bed / at the water cooler. A rest slot never plays a work loop.
   const OVERFLOW_SEAT = new Set(['bench_sit', 'sit_sofa']); // a seat where a cat can sit and think it over
@@ -532,7 +571,7 @@
 
   return {
     SIZES, DEFAULT_CAPACITY, DEFAULT_WORLD, WORK_ACTIVITY, SLEEPY,
-    buildGrid, walkable, tileOf, center, nearestWalkable, astar, clearLine, segClear, findPath, reachable, validateLayout, roomAt, mapPoint,
+    buildGrid, walkable, tileOf, center, nearestWalkable, astar, clearLine, segClear, findPath, layoutTags, rectsOverlap, reachable, validateLayout, roomAt, mapPoint,
     worldConfig, demandOf, chooseSize, capOf, fits, seatCaps,
     planCat, wakeAnim, hash, SlotBook, deliverTarget, overflowCandidates, isRestSlot,
   };

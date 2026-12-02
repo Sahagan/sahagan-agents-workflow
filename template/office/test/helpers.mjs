@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 // v1.7.1: hooks spawned by tests inherit this → no detached `handoff.mjs` refresh racing the temp-dir cleanup
 // (hooks/claude-hook.mjs regenHandoff). The one test that checks the refresh itself clears it explicitly.
+// v1.8.1 (r22 QA): run from inside an office session, the inherited OFFICE_* (workspace, agent id, session, role …) and
+// CLAUDE_CODE_SESSION_ID (bin/spawn.mjs reads it as the parent session) leaked into every hook / wrapper / server the tests
+// spawn (32 office tests failed). Cleared here, before anything is spawned; a test that needs one sets it explicitly.
+for (const k of Object.keys(process.env)) if (k.startsWith('OFFICE_') || k === 'CLAUDE_CODE_SESSION_ID') delete process.env[k];
 process.env.OFFICE_HOOK_HANDOFF = '0';
 
 export const OFFICE_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));

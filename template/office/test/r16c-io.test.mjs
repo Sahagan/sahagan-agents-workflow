@@ -270,6 +270,17 @@ setInterval(() => {}, 1000);`);
     assert.ok(alive(cliPid));
     p.kill('SIGKILL');
     await waitFor(() => !alive(cliPid), 8000);
+    // v1.8.1 (release-gate flake, ENOTEMPTY under load): the wrapper writes its registry entry on the way out — the
+    // last write into the workspace — so wait for it before removing the workspace
+    const finished = () => {
+      try {
+        const reg = JSON.parse(fs.readFileSync(path.join(root, '.office', 'agents.json'), 'utf8'));
+        return Object.values(reg).some((a) => a.status && a.status !== 'running');
+      } catch {
+        return false;
+      }
+    };
+    await waitFor(finished, 8000);
   } finally {
     try {
       p.kill('SIGKILL');

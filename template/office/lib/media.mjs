@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { officePaths, isInside } from './paths.mjs';
+import { summarize } from './redact.mjs';
 
 export const IMAGE_TYPES = {
   png: { mime: 'image/png' },
@@ -159,7 +160,11 @@ export const saveUpload = (root, buf, { maxBytes = MEDIA_DEFAULTS.maxUploadBytes
   const type = sniffImage(buf);
   const ext = type ? type.ext : fileExt(name);
   const dir = ensurePrivateDir(uploadsDir(root));
-  const id = crypto.randomBytes(12).toString('hex');
+  // v1.8.1 (release-gate flake): a random hex id can contain a digit run the PDPA redactor reads as a phone number
+  // ("…050767967…"); the chat index skips any path the redactor would change, so that attachment fell out of the
+  // chat history. Draw again until the id survives redaction unchanged (≈ 1 in 75 ids needs a second draw).
+  let id = crypto.randomBytes(12).toString('hex');
+  for (let i = 0; i < 20 && summarize(id, 64) !== id; i++) id = crypto.randomBytes(12).toString('hex');
   const file = path.join(dir, `${id}.${ext}`);
   fs.writeFileSync(file, buf, { mode: 0o600, flag: 'wx' });
   if (type) return { id, kind: 'image', ext, mime: type.mime, bytes: buf.length, ...(imageSize(buf, ext) || {}), file };

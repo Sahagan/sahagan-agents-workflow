@@ -94,8 +94,11 @@ test('r20b hook: a visible subagent whose SubagentStop comes with an EMPTY agent
     const evs = readJsonl(path.join(root, '.office/events.jsonl'));
     assert.deepEqual(evs.filter((e) => e.agentId === 'a-vis-1').map((e) => e.kind), ['subagent_spawn', 'subagent_done']);
     assert.equal(evs.filter((e) => e.agentId === 'a-bare-1').length, 0, 'the flood fix still drops bare helpers');
+    // v1.8.1 (r22 QA): a real Agent-tool type with no roster match keeps its own generic helper cat (as in v1.8.0) —
+    // only empty / built-in internal helper types (web-fetch) fold into their session (test/r22-helpers.test.mjs)
     const r = reduce(evs, { now: Date.now() });
     assert.equal(r.agents.find((a) => a.agentId === 'a-vis-1').status, 'done');
+    assert.equal(r.agents.find((a) => a.agentId === S1).status, 'thinking', 'its done never finishes the orchestrator');
   } finally {
     rm(root);
   }

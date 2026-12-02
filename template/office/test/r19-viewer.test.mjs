@@ -255,7 +255,7 @@ test('viewer server: two CLI + one VS Code session → three cats, three drawers
     assert.equal(boss.length, 3);
     assert.equal(new Set(boss.map((s) => s.sessionId)).size, 3, 'three cats, each its own session');
     assert.equal(new Set(boss.map((s) => `${s.room}-${s.index}`)).size, 3, 'three desks');
-    assert.ok(st.agents.every((a) => !('firstPrompt' in a)), 'no extra prompt text in the public state');
+    assert.ok(st.agents.every((a) => !('firstPrompt' in a) && !('liveTitle' in a)), 'no extra prompt text in the public state');
     // drawers: each cat → its own session
     const drawers = [];
     for (const sid of [S1, S2, S3]) {

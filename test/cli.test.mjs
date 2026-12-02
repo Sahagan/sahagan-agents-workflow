@@ -9,6 +9,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// v1.8.1 (r22 QA): the suite must not inherit an office session's OFFICE_* env (`--font`, `persona` failed inside one)
+for (const k of Object.keys(process.env)) if (k.startsWith('OFFICE_') || k === 'CLAUDE_CODE_SESSION_ID') delete process.env[k];
+
 const CLI = path.resolve(fileURLToPath(new URL('../scripts/cli.js', import.meta.url)));
 const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
 // r19 (QA r18 ❌ flaky ENOTEMPTY in .git): no detached auto-maintenance / gc from the test's own git calls either

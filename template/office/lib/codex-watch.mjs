@@ -10,6 +10,7 @@ import { shortCommand, execInputSummary } from './redact.mjs';
 import { matchRoleId, roster } from './team.mjs';
 import { codexNotifyDir, codexOwnersDir } from './codex-ingest.mjs';
 import { codexSource } from './source.mjs';
+import { promptTitle } from './title.mjs';
 import { registerThread } from './threads.mjs';
 
 // r19 (viewer): a top-level Codex thread whose session_meta.cwd is inside the workflow root and that was started from the
@@ -94,7 +95,37 @@ const readMeta = (file) => {
   }
 };
 
-export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onEvent = () => {} } = {}) => {
+// r22c: Codex keeps explicit thread names (/rename) in $CODEX_HOME/session_index.jsonl — one JSON line per change,
+// {id, thread_name, updated_at}, the last line for an id wins. Only the tail is read (bounded), and only names of threads
+// this watcher follows are used. Missing file / bad lines = no names.
+const INDEX_TAIL = 1024 * 1024;
+export const readSessionIndex = (file) => {
+  const names = new Map();
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - INDEX_TAIL);
+    const buf = Buffer.alloc(size - start);
+    const read = fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8', 0, read).split('\n');
+    if (start > 0) lines.shift(); // a partial first line
+    for (const line of lines) {
+      const o = json(line.trim());
+      if (!o || !validCodexId(o.id) || typeof o.thread_name !== 'string') continue;
+      const name = o.thread_name.replace(/\s+/g, ' ').trim();
+      if (name) names.set(o.id, name);
+      else names.delete(o.id);
+    }
+  } catch {
+    // no index (older Codex, nothing renamed yet)
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return names;
+};
+
+export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), sessionIndex = path.join(path.dirname(sessionsDir), 'session_index.jsonl'), onEvent = () => {} } = {}) => {
   const p = officePaths(root);
   const stateFile = path.join(p.cache, 'codex-watch.json');
   const notifyDir = codexNotifyDir(root);
@@ -185,16 +216,16 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     const pl = o?.payload || {};
     const ts = o?.timestamp;
     if (o?.type === 'event_msg') {
-      // r19: the title = the first real user display item (never a raw role:user response row)
-      if (pl.type === 'item_completed' && pl.item?.type === 'UserMessage' && !f.titled) {
+      // r19: the title comes from user DISPLAY items (never a raw role:user response row). v1.8.1: the latest meaningful
+      // one is the live title (a "$skill" / "ok" keeps the previous one — lib/title.mjs); the first meaningful one stays `title`
+      if (pl.type === 'item_completed' && pl.item?.type === 'UserMessage') {
         const text = Array.isArray(pl.item.content) ? pl.item.content.map((c) => c?.text || '').join(' ') : '';
-        if (text.trim()) {
-          f.titled = true;
-          dirty = true;
-          registerThread(root, { engine: 'codex', threadId, title: text });
-        }
+        const t = text.trim() ? promptTitle(text) : null;
+        if (t) registerThread(root, { engine: 'codex', threadId, title: text, latestTitle: text });
       }
-      if (pl.type === 'user_message' && pl.message) emit(threadId, owner, { ts, kind: 'prompt', summary: pl.message });
+      // (an explicit Codex thread name comes from $CODEX_HOME/session_index.jsonl — readSessionIndex below)
+      // r22c: the title is computed from the FULL message (the event summary is cut at 140 chars)
+      if (pl.type === 'user_message' && pl.message) emit(threadId, owner, { ts, kind: 'prompt', summary: pl.message, detail: { title: promptTitle(pl.message) || '' } });
       else if (pl.type === 'task_started') {
         f.startedAt = ts;
         f.turnId = pl.turn_id;
@@ -294,6 +325,27 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     if (f.file) rememberFile(f.file);
   }
 
+  // r22c: explicit Codex thread names → the thread index (threadName wins over prompts in lib/title.mjs pickTitle)
+  let indexStamp = '';
+  const named = new Map();
+  const applyThreadNames = (resolved) => {
+    let st;
+    try {
+      st = fs.statSync(sessionIndex);
+    } catch {
+      return;
+    }
+    const stamp = `${st.size}:${st.mtimeMs}:${resolved.size}`;
+    if (stamp === indexStamp) return;
+    indexStamp = stamp;
+    for (const [id, name] of readSessionIndex(sessionIndex)) {
+      const owner = resolved.get(id);
+      if (!owner || owner.parentAgentId || named.get(id) === name) continue;
+      registerThread(root, { engine: 'codex', threadId: id, threadName: name });
+      named.set(id, name);
+    }
+  };
+
   let lastDiscover = 0;
   const discover = () => {
     if (Date.now() - lastDiscover < DISCOVER_MS) return;
@@ -391,6 +443,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     };
 
     for (const id of rollouts ? new Set([...owners.keys(), ...files.keys()]) : notifications.map(({ note }) => note?.threadId)) follow(id);
+    if (rollouts) applyThreadNames(resolved);
     for (const [id, owner] of resolved) {
       const meta = files.get(id);
       const f = state.threads[id];

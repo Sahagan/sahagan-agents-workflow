@@ -163,7 +163,7 @@ export const claudeItems = (o, off, ctx = {}) => {
   }
   return out;
 };
-export const claudeTitle = (o) => (o && o.type === 'ai-title' && typeof o.aiTitle === 'string' ? o.aiTitle : o && o.type === 'summary' && typeof o.summary === 'string' ? o.summary : null);
+export const claudeTitle = (o) => (o && o.type === 'ai-title' && typeof o.aiTitle === 'string' ? o.aiTitle : o && o.type === 'summary' && typeof o.summary === 'string' ? o.summary : o && o.type === 'custom-title' && typeof o.customTitle === 'string' ? o.customTitle : null);
 
 // ---- Codex rollout records → display items ------------------------------------------------------------
 const codexText = (content) => (Array.isArray(content) ? content.map((c) => (c && typeof c.text === 'string' ? c.text : '')).join('\n') : typeof content === 'string' ? content : '');
@@ -385,41 +385,53 @@ export const readSince = (rec, cursor, { ctx = {}, home, codexSessions, maxBytes
   }
 };
 
-// Title hint from the transcript itself (Claude's "ai-title" / "summary" records near the end), cached by size.
+// Title hints from the transcript itself, cached by size. v1.8.1: { explicit, ai } — `summary` / `custom-title` records are
+// an explicit title; Claude Code 2.1.x writes only `ai-title`, made ONCE from the first prompt ("ขั้นตอน /session-start"
+// for a skill-first session), so it is only a fallback below the latest prompt (lib/title.mjs pickTitle).
 const titleCache = new Map();
-export const peekTitle = (rec, { home, codexSessions } = {}) => {
-  if (!rec || rec.engine === 'codex') return null;
+const TITLE_REC = /"type":"(ai-title|summary|custom-title)"/;
+export const peekTitles = (rec, { home, codexSessions } = {}) => {
+  const none = { explicit: null, ai: null };
+  if (!rec || rec.engine === 'codex') return none;
   let h;
   try {
     h = openChecked(rec, { home, codexSessions });
   } catch {
-    return null;
+    return none;
   }
   try {
     const key = `${h.file}#${h.ino}`;
     const hit = titleCache.get(key);
-    if (hit && hit.size === h.size) return hit.title;
+    if (hit && hit.size === h.size) return hit.titles;
     const from = Math.max(0, h.size - 512 * 1024);
     const { lines } = linesIn(readRange(h.fd, from, h.size), from, { dropFirst: from > 0 });
-    let title = hit ? hit.title : null;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (!/"type":"(ai-title|summary)"/.test(lines[i].text)) continue;
+    const titles = hit ? { ...hit.titles } : { ...none };
+    let gotExplicit = false;
+    let gotAi = false;
+    for (let i = lines.length - 1; i >= 0 && !(gotExplicit && gotAi); i--) {
+      if (!TITLE_REC.test(lines[i].text)) continue;
       try {
-        const t = claudeTitle(JSON.parse(lines[i].text));
-        if (t) {
-          title = t;
-          break;
-        }
+        const o = JSON.parse(lines[i].text);
+        const t = claudeTitle(o);
+        if (!t) continue;
+        if (o.type === 'ai-title') {
+          if (!gotAi) [titles.ai, gotAi] = [t, true];
+        } else if (!gotExplicit) [titles.explicit, gotExplicit] = [t, true];
       } catch {
         /* torn line */
       }
     }
     if (titleCache.size > 500) titleCache.clear();
-    titleCache.set(key, { size: h.size, title });
-    return title;
+    titleCache.set(key, { size: h.size, titles });
+    return titles;
   } catch {
-    return null;
+    return none;
   } finally {
     fs.closeSync(h.fd);
   }
+};
+// the single best hint (explicit, else ai-title) — kept for older callers
+export const peekTitle = (rec, opts) => {
+  const t = peekTitles(rec, opts);
+  return t.explicit || t.ai || null;
 };

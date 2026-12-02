@@ -30,15 +30,26 @@ function blockMap(L) {
   return at;
 }
 
-/** the tiles a real segment p→q touches (¼-unit samples + both side tiles at an exact diagonal corner) */
+/** the tiles a real segment p→q touches (¼-unit samples + both side tiles at an exact diagonal corner + all 4 tiles
+ *  around a sample that lies exactly on a tile corner) */
 function segTiles(L, p, q) {
   const T = L.tile;
   const tile = (x, y) => [Math.floor(x / T), Math.floor(y / T)];
   const n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) * 4));
   let prev = tile(p.x, p.y);
   const out = [prev];
+  // v1.8.1: a sample exactly on a tile corner touches all 4 tiles (QA r20b: hall0→head0 / hall13→head3 at M grazed a wall)
+  const corner = (x, y) => {
+    const cx = Math.round(x / T);
+    const cy = Math.round(y / T);
+    if (Math.abs(x - cx * T) < 1e-6 && Math.abs(y - cy * T) < 1e-6) out.push([cx - 1, cy - 1], [cx, cy - 1], [cx - 1, cy], [cx, cy]);
+  };
+  corner(p.x, p.y);
   for (let i = 1; i <= n; i++) {
-    const t = tile(p.x + ((q.x - p.x) * i) / n, p.y + ((q.y - p.y) * i) / n);
+    const x = p.x + ((q.x - p.x) * i) / n;
+    const y = p.y + ((q.y - p.y) * i) / n;
+    corner(x, y);
+    const t = tile(x, y);
     if (t[0] === prev[0] && t[1] === prev[1]) continue;
     if (t[0] !== prev[0] && t[1] !== prev[1]) out.push([t[0], prev[1]], [prev[0], t[1]]);
     out.push(t);
@@ -148,6 +159,32 @@ test('r20b: a cat on a free tile walks straight only where its real position see
   for (const h of W.SEATS.head) {
     const pts = W.pathBetween(W.DOOR, h);
     assert.ok(K.segClear(W.L, g, W.DOOR.pos, pts[0]), `door → first waypoint is clear (${h.key})`);
+  }
+});
+
+test('v1.8.1: no exact-corner graze at the office doors (M: hall0→head0, hall13→head3) — the walk keeps the door waypoint', () => {
+  const O = loadWorld2();
+  const K = O.WorldKit;
+  for (const [s, pairs] of [['m', [['hall0', 'head0'], ['hall13', 'head3'], ['hall9', 'head2_bed']]], ['l', [['hall0', 'head0'], ['hall11', 'head3']]]]) {
+    const W = O.World2.get(s);
+    const g = K.buildGrid(W.L);
+    const T = W.L.tile;
+    const spot = (k) => [W.DOOR, ...W.HALL, ...W.L.slots.map((x) => W.slotSpot(x.id))].find((x) => x.key === k);
+    // the old bug, directly: the straight hall → door-tile line passes exactly through the wall corner
+    for (const [a, b] of pairs) {
+      const from = spot(a);
+      const to = spot(b);
+      assert.ok(from && to, `${s} ${a} / ${b} exist`);
+      const poly = [from.pos, ...W.pathBetween(from, to)];
+      for (let i = 1; i < poly.length; i++) {
+        for (const [x, y] of segTiles(W.L, poly[i - 1], poly[i])) {
+          const inSeat = i === poly.length - 1;
+          if (!inSeat) assert.ok(K.walkable(g, x, y), `${s} ${a}→${b} leg ${i} touches blocked ${x},${y}`);
+        }
+      }
+      assert.ok(poly.length > 2, `${s} ${a}→${b}: walks via a waypoint, not one straight line`);
+    }
+    assert.equal(K.segClear(W.L, g, { x: 8 * T - T / 2, y: 8 * T + T / 2 }, { x: 8 * T + T / 2, y: 8 * T - T / 2 }), K.walkable(g, 7, 7) && K.walkable(g, 8, 7) && K.walkable(g, 7, 8) && K.walkable(g, 8, 8), `${s}: a diagonal through an exact corner needs all 4 tiles`);
   }
 });
 

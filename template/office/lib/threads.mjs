@@ -13,6 +13,7 @@ import path from 'node:path';
 import { officePaths } from './paths.mjs';
 import { summarize } from './redact.mjs';
 import { normalizeSource } from './source.mjs';
+import { pickTitle, promptTitle } from './title.mjs';
 
 export const THREAD_ID_OK = /^[A-Za-z0-9_-]{1,120}$/;
 export const threadsDir = (root) => path.join(officePaths(root).cache, 'threads');
@@ -32,7 +33,9 @@ const readRec = (file) => {
 
 export const getThread = (root, engine, id) => (THREAD_ID_OK.test(id || '') ? readRec(fileOf(root, engine, id)) : null);
 
-// Merge a patch into the record. `title` is kept once set (the first prompt is the session's title) unless `force`.
+// Merge a patch into the record. `title` = the first MEANINGFUL prompt (kept once set unless `force`; a slash command, a
+// skill body or an acknowledgement never sets it). v1.8.1: `latestTitle` = the latest meaningful prompt (an ack keeps the
+// previous one); `threadName` = an explicit name (a Codex thread name) — both overwrite.
 export const registerThread = (root, { engine = 'claude', threadId, ...patch }, { forceTitle = false } = {}) => {
   if (!THREAD_ID_OK.test(threadId || '')) return null;
   const file = fileOf(root, engine, threadId);
@@ -42,14 +45,23 @@ export const registerThread = (root, { engine = 'claude', threadId, ...patch }, 
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined || v === null || v === '') continue;
     if (k === 'title' && prev.title && !forceTitle) continue;
+    if (k === 'title' || k === 'latestTitle') {
+      const t = promptTitle(v);
+      if (t) next[k] = t;
+      continue;
+    }
+    if (k === 'threadName') {
+      const t = summarize(String(v).replace(/\s+/g, ' ').trim(), 120);
+      if (t) next.threadName = t;
+      continue;
+    }
     if (k === 'source') {
       // office wins over a later guess (a resumed office thread stays "office")
       const s = normalizeSource(v);
       if (s && !(prev.source === 'office' && s !== 'office')) next.source = s;
       continue;
     }
-    if (k === 'title') next.title = cleanTitle(v);
-    else if (k === 'transcriptPath' || k === 'cwd') next[k] = typeof v === 'string' && path.isAbsolute(v) ? v : prev[k];
+    if (k === 'transcriptPath' || k === 'cwd') next[k] = typeof v === 'string' && path.isAbsolute(v) ? v : prev[k];
     else if (['parentThreadId', 'agentId', 'parentAgentId', 'officeSessionId', 'role', 'runId'].includes(k)) next[k] = String(v).slice(0, 120);
     else if (k === 'ended') next.ended = v ? now : undefined;
   }
@@ -150,7 +162,11 @@ export const externalSessions = (agents, { now = Date.now(), idleMs = 20 * 60 * 
         if (state === 'ended') c.ended = true;
       }
     }
-    const raw = titles.get(sid) || rec.title || a.firstPrompt || '';
+    // v1.8.1: what the session is doing NOW — explicit title → latest meaningful prompt → first one → ai-title (pickTitle).
+    // `titles` (from the transcript): { explicit, ai } (a plain string = an explicit title, as before).
+    const hint = titles.get(sid);
+    const tx = typeof hint === 'string' ? { explicit: hint } : hint || {};
+    const raw = pickTitle({ explicit: [tx.explicit, rec.threadName], latest: [a.liveTitle, rec.latestTitle], first: [rec.title, a.firstPrompt], ai: [tx.ai] });
     const t = shortTitle(raw);
     a.sessionId = sid;
     a.via = 'external';

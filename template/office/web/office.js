@@ -612,8 +612,12 @@
     const act = new Map(cands.map((x) => [x.id, x.activity]));
     const id = slots ? slots.pick(c.id, cands.map((x) => x.id), (k) => (act.get(k) === 'think' ? 1 : 0)) : cands.length ? cands[0].id : null;
     if (id) return { spot: Wd.slotSpot(id), activity: act.get(id) };
+    // v1.8.1: the hall spots are booked too (beyond L capacity / a forced size, two cats never stand on one spot)
+    const hall = slots ? slots.pick(c.id, Wd.HALL.map((x) => x.key)) : null;
+    const spot = hall ? Wd.HALL.find((x) => x.key === hall) : null;
+    if (spot) return { spot, activity: 'think' };
     if (slots) slots.release(c.id);
-    return { spot: Wd.HALL[WK.hash(String(c.id)) % Wd.HALL.length], activity: 'think' };
+    return { spot: Wd.HALL[WK.hash(String(c.id)) % Wd.HALL.length], activity: 'think' }; // more cats than hall spots
   }
   function assignTargetsV2(instant) {
     if (slots) slots.retain([...scene.ents.values()].filter((c) => !c.removeOnArrive && c.seat).map((c) => c.id));
@@ -1032,37 +1036,62 @@
   }
   const isFullCat = (c) => !!(scene.fullAgents && scene.fullAgents.size && (scene.fullAgents.has(c.id) || scene.fullAgents.has(c.agent.agentId)));
 
-  function drawOverlays(g, t) {
+  /** where a cat's engine tag goes this frame: a desk nameplate (atDesk) or a half-size tag above its head */
+  function tagGeom(c) {
+    const top = Math.round(c.top());
+    const cx = Math.round(c.x);
+    const engine = c.engine();
+    // r19: no "#n" on อั่งเปา — each one carries its session title + source tag instead (the old index counted stale cats)
+    const ib = c.role !== 'angpao' && !c.agent.resident && ((c.agent.index && c.agent.index > 1) || (c.agent.index === 1 && roleCount(c.role) > 1)) ? S.index[Math.min(9, c.agent.index || 1)] : null;
+    // r20 v2: a coder seen from behind (in front of its monitors) wears the head tag, not a desk nameplate
+    const atDesk = c.atDesk() && c.loc.facing !== 'up';
+    if (!engine) return { top, cx, engine, ib, atDesk, rect: null };
+    // at a desk the engine badge is the desk nameplate (unit scale); elsewhere a half-size tag above the head
+    const badge = S.badges[engine] || S.badges.claude;
+    // r19: the front-row boss desks are only 20 units apart — their nameplates are half size so they never touch
+    // r20 v2: every boss has a whole private office — full-size nameplates, set right of centre so the report
+    // handed in from the left (cats.json deliver) stays in view
+    const k = atDesk && (v2() || !(c.loc.room === 'head' && c.loc.key !== 'head0')) ? 1 : 0.5;
+    const bw = badge.width * k;
+    const iw = ib ? ib.width * k : 0;
+    const gw = atDesk ? bw : bw + (ib ? iw + 1 : 0);
+    // r20b: snapped to the buffer's pixel grid — a half-size tag at a quarter-unit x lost font columns ("CLA DE")
+    const bx = snapPx(cx - gw / 2 + (v2() && atDesk && c.loc.room && /^office/.test(c.loc.room) ? 12 : 0));
+    const by = atDesk ? Math.round(c.y) + 1 : top - 5;
+    return { top, cx, engine, ib, atDesk, badge, k, bw, iw, gw, bx, by, rect: { x: bx, y: by, w: gw, h: badge.height * k } };
+  }
+  /** v1.8.1 (QA r20b: tags collided while walking — over a boss desk nameplate, two subagents entering together):
+   *  WorldKit.layoutTags places nameplates and still cats' tags first; a walking cat's tag steps up or fades */
+  function layoutTags(t) {
+    const items = [];
     for (const c of scene.ents.values()) {
       if (c.hidden) continue;
-      g.globalAlpha = c.dimmed ? 0.35 : 1; // another session's cat: badges / fx fade with it
-      const top = Math.round(c.top());
-      const cx = Math.round(c.x);
+      const gm = tagGeom(c);
+      if (gm.rect) items.push({ id: c.id, rect: gm.rect, walking: !gm.atDesk && c.walking(t) });
+    }
+    return WK ? WK.layoutTags(items) : new Map();
+  }
+
+  function drawOverlays(g, t) {
+    const tagFix = layoutTags(t);
+    for (const c of scene.ents.values()) {
+      if (c.hidden) continue;
+      const baseAlpha = c.dimmed ? 0.35 : 1;
+      g.globalAlpha = baseAlpha; // another session's cat: badges / fx fade with it
       const st = c.status();
       const sheet = useSheet(c.role);
       toUnits(g);
       // engine badge (+ instance index); residents have no engine yet
-      const engine = c.engine();
-      // r19: no "#n" on อั่งเปา — each one carries its session title + source tag instead (the old index counted stale cats)
-      const ib = c.role !== 'angpao' && !c.agent.resident && ((c.agent.index && c.agent.index > 1) || (c.agent.index === 1 && roleCount(c.role) > 1)) ? S.index[Math.min(9, c.agent.index || 1)] : null;
-      // r20 v2: a coder seen from behind (in front of its monitors) wears the head tag, not a desk nameplate
-      const atDesk = c.atDesk() && c.loc.facing !== 'up';
+      const gm = tagGeom(c);
+      const { top, cx, engine, ib, atDesk } = gm;
       let by = top - 6;
       let tagLeft = cx - 4; // left edge of the head tag (the Full access marker sits clear of it)
       let tagRight = cx + 4; // right edge of the head tag (the carried envelope sits clear of it)
       if (engine) {
-        // at a desk the engine badge is the desk nameplate (unit scale); elsewhere a half-size tag above the head
-        const badge = S.badges[engine] || S.badges.claude;
-        // r19: the front-row boss desks are only 20 units apart — their nameplates are half size so they never touch
-        // r20 v2: every boss has a whole private office — full-size nameplates, set right of centre so the report
-        // handed in from the left (cats.json deliver) stays in view
-        const k = atDesk && (v2() || !(c.loc.room === 'head' && c.loc.key !== 'head0')) ? 1 : 0.5;
-        const bw = badge.width * k;
-        const iw = ib ? ib.width * k : 0;
-        const gw = atDesk ? bw : bw + (ib ? iw + 1 : 0);
-        // r20b: snapped to the buffer's pixel grid — a half-size tag at a quarter-unit x lost font columns ("CLA DE")
-        const bx = snapPx(cx - gw / 2 + (v2() && atDesk && c.loc.room && /^office/.test(c.loc.room) ? 12 : 0));
-        by = atDesk ? Math.round(c.y) + 1 : top - 5;
+        const { badge, k, bw, iw, gw, bx } = gm;
+        const fix = tagFix.get(c.id);
+        by = gm.by + (fix ? fix.dy : 0);
+        if (fix && fix.fade) g.globalAlpha = baseAlpha * 0.3;
         if (!atDesk) tagLeft = bx;
         tagRight = bx + gw;
         let drawn = false;
@@ -1082,6 +1111,7 @@
           if (atDesk) g.drawImage(ib, snapPx(cx - (ib.width * 0.5) / 2), top - 5, ib.width * 0.5, ib.height * 0.5);
           else if (!drawn) g.drawImage(ib, bx + bw + 0.5, by, iw, ib.height * k);
         }
+        g.globalAlpha = baseAlpha;
       }
       if (isFullCat(c)) drawFullMarker(g, Math.floor(Math.min(cx - 13, tagLeft - 10)), top - 5);
       // hover / keyboard focus marker

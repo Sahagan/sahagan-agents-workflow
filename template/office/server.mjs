@@ -34,7 +34,7 @@ import { drawTask, installSprite, DrawError, MANIFEST_REL, SPRITE_ID_RE } from '
 import { killTree } from './lib/killtree.mjs';
 import { officeToken, stateDirFor } from './lib/fullaccess.mjs';
 import { readThreads, threadsDir, externalSessions, EXT_SESSION_RE, threadKey, getThread } from './lib/threads.mjs';
-import { readPage, readSince, peekTitle, TranscriptError, PAGE_ITEMS } from './lib/transcript.mjs';
+import { readPage, readSince, peekTitles, TranscriptError, PAGE_ITEMS } from './lib/transcript.mjs';
 import { codexHomeDir, isThreadImagePath } from './lib/codex-images.mjs';
 
 // r19 — VIEWER MODE (office/config.json "mode": "viewer", the default): the office only shows what each cat does. Every
@@ -187,8 +187,8 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     for (const a of r.agents) {
       if (a.sessionId || a.parentAgentId || a.role !== ORCHESTRATOR || !a.threadId) continue;
       const rec = threads.get(threadKey(a.engine, a.threadId));
-      const t = rec ? peekTitle(rec, transcriptOpts) : null;
-      if (t) titles.set(`ext-${a.engine === 'codex' ? 'codex' : 'claude'}-${a.threadId}`, t);
+      const t = rec ? peekTitles(rec, transcriptOpts) : null;
+      if (t && (t.explicit || t.ai)) titles.set(`ext-${a.engine === 'codex' ? 'codex' : 'claude'}-${a.threadId}`, t);
     }
     const external = externalSessions(r.agents, { now, idleMs, threads, titles });
     const sessions = [...officeSessions, ...external];
@@ -212,7 +212,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     return { supported: false, reason: 'no_process' };
   };
   const lite = (a) => {
-    const { feed, files, media, firstPrompt, ...rest } = a;
+    const { feed, files, media, firstPrompt, liveTitle, ...rest } = a;
     return { ...rest, feed: feed.slice(-3), filesCount: files.length, mediaCount: media.length };
   };
   // r19: the Claude usage gauge in viewer mode has no console stream of its own: it is shown only while a read-only source
@@ -673,6 +673,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     const session = a.sessionId ? snap.sessions.find((x) => x.sessionId === a.sessionId) : null;
     return {
       ...a,
+      liveTitle: undefined, // v1.8.1: the session title source (= session.titleFull), not an agent field
       media: out.filter((m) => !m.path || m.url),
       parent: parent ? { agentId: parent.agentId, role: parent.role, engine: parent.engine } : a.parentAgentId ? { agentId: a.parentAgentId } : null,
       session: session ? { sessionId: session.sessionId, title: session.title, titleFull: session.titleFull || session.title, state: session.state, engine: session.engine, source: session.source || null, external: Boolean(session.external), createdAt: session.createdAt || null } : null,
@@ -1350,21 +1351,24 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     }
   });
 
-  const close = () =>
-    new Promise((resolve) => {
-      clearInterval(pollTimer);
-      clearInterval(heartbeat);
-      clearInterval(endTimer);
-      clearInterval(transcriptTimer);
-      if (codexTimer) clearInterval(codexTimer);
-      clearTimeout(stateTimer);
-      clearTimeout(handoffTimer);
-      watcher?.close();
-      chats.stopAll();
-      for (const c of clients) c.end();
+  // v1.8.1: waits (≤ 3 s) for the running turns it stops — their wrappers write into .office/ on the way out
+  const close = async () => {
+    clearInterval(pollTimer);
+    clearInterval(heartbeat);
+    clearInterval(endTimer);
+    clearInterval(transcriptTimer);
+    if (codexTimer) clearInterval(codexTimer);
+    clearTimeout(stateTimer);
+    clearTimeout(handoffTimer);
+    watcher?.close();
+    const stopped = chats.stopAll();
+    for (const c of clients) c.end();
+    await new Promise((resolve) => {
       server.close(() => resolve());
       if (server.closeAllConnections) server.closeAllConnections(); // Node >= 18.2
     });
+    await stopped;
+  };
 
   try {
     await new Promise((resolve, reject) => {

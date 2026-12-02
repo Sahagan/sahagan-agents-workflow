@@ -28,6 +28,7 @@ const MEDIA_MAX = 20;
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
 const ORCHESTRATOR = 'angpao';
+import { promptTitle, isInternalPrompt } from './title.mjs';
 import { classifyTask, newTaskState, retype, LIVE_WINDOW } from './tasktype.mjs';
 const STOP_PLACEHOLDERS = new Set(['session end', 'หยุดรอคำสั่ง', 'codex turn complete']);
 
@@ -74,6 +75,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         source: null,
         threadId: null,
         firstPrompt: '',
+        liveTitle: '',
         ended: false,
       };
       agents.set(agentId, a);
@@ -125,6 +127,33 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
   // r19 dedupe: one Claude/Codex session id = at most one orchestrator cat. An office session's thread resumed from VS Code
   // or a terminal (hook events keyed by the bare session id) joins the office cat that owns that thread.
   const ownerOfThread = new Map();
+  // v1.8.1: Claude Code runs some built-in tools (WebFetch …) in an internal subagent (agent_type empty or a built-in
+  // helper such as "web-fetch"). Its events carry the PARENT's session id. Such a helper (role "unassigned") is folded into
+  // the agent that launched it: the agent of that session with the newest OPEN Agent / Task / WebFetch call (a roster
+  // subagent's own call is newer than the top-level Agent call that spawned it), else the top-level session cat or a
+  // wrapper child (bin/spawn.mjs), else a roster cat of that session. Its tool events become that agent's activity and it
+  // never gets a cat of its own. A real Agent-tool type with no roster match (Explore, general-purpose, Plan …) keeps its
+  // own generic helper cat (v1.8.0). Legacy events with no agent_type anywhere are treated as internal.
+  const nativeSubagents = new Set(); // agent ids that got a SubagentStart (via "subagent")
+  const topOwner = new Map(); // claude session id → agent id of the top-level / wrapper agent running it
+  const anyOwner = new Map(); // claude session id → the latest known non-helper agent with that session id
+  const NATIVE_ID = /^a[0-9a-f]{16,}$/;
+  const OWNER_KINDS = new Set(['session_start', 'prompt', 'turn_start', 'tool_start', 'tool_end', 'stop', 'subagent_spawn']);
+  const INTERNAL_HELPER_TYPES = new Set(['', 'web-fetch']);
+  const typeOf = new Map(); // agent id → agent_type seen on any of its events (detail.agentType)
+  const internalHelper = (id) => !typeOf.has(id) || INTERNAL_HELPER_TYPES.has(typeOf.get(id));
+  const DELEGATING_TOOLS = new Set(['Agent', 'Task', 'WebFetch']);
+  const OPEN_CALL_MS = 15 * 60 * 1000; // an open call older than this (lost tool_end) no longer claims helpers
+  const openCalls = new Map(); // claude session id → Map(agent id → { n, ts }) of open delegating calls
+  const launcherOf = (sid, self, ts) => {
+    let best = null;
+    const t = Date.parse(ts) || 0;
+    for (const [id, c] of openCalls.get(sid) || []) {
+      if (id === self || c.n <= 0 || !agents.has(id) || t - c.at > OPEN_CALL_MS) continue;
+      if (!best || c.at >= best.at) best = { id, at: c.at };
+    }
+    return best ? best.id : null;
+  };
   for (const raw of events) {
     if (!raw || !raw.kind) continue;
     let ev = raw;
@@ -132,13 +161,44 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       ownerOfThread.set(ev.sessionId, ev.agentId);
     }
     if (ev.sessionId && ev.agentId === ev.sessionId && ownerOfThread.has(ev.sessionId)) ev = { ...ev, agentId: ownerOfThread.get(ev.sessionId), officeSessionId: ev.officeSessionId || null };
+    let folded = false;
+    if (ev.engine !== 'codex' && ev.sessionId && ev.agentId && ev.agentId !== ev.sessionId) {
+      const ty = (ev.detail || {}).agentType;
+      if (typeof ty === 'string' && !(typeOf.has(ev.agentId) && !ty.trim())) typeOf.set(ev.agentId, ty.trim().toLowerCase());
+      if (ev.role === 'unassigned' && internalHelper(ev.agentId)) {
+        const owner = launcherOf(ev.sessionId, ev.agentId, ev.ts) || topOwner.get(ev.sessionId) || anyOwner.get(ev.sessionId);
+        if (owner && owner !== ev.agentId && agents.has(owner)) {
+          // only its tool activity is the owner's; its own start / stop / done would wrongly start or finish the owner
+          if (ev.kind !== 'tool_start' && ev.kind !== 'tool_end') continue;
+          ev = { ...ev, agentId: owner, role: agents.get(owner).role, detail: { ...(ev.detail || {}), helper: ev.agentId } };
+          folded = true;
+        }
+      } else if (ev.role && ev.role !== 'user' && ev.role !== 'unassigned' && OWNER_KINDS.has(ev.kind)) {
+        if (ev.kind === 'subagent_spawn' && (ev.detail || {}).via === 'subagent') nativeSubagents.add(ev.agentId);
+        if (!nativeSubagents.has(ev.agentId) && !NATIVE_ID.test(ev.agentId)) {
+          if (!topOwner.has(ev.sessionId)) topOwner.set(ev.sessionId, ev.agentId);
+        } else anyOwner.set(ev.sessionId, ev.agentId);
+      }
+    }
+    if (ev.sessionId && ev.agentId === ev.sessionId && ev.role !== 'unassigned' && !topOwner.has(ev.sessionId) && OWNER_KINDS.has(ev.kind)) topOwner.set(ev.sessionId, ev.agentId);
     const d = ev.detail || {};
+    // open Agent / Task / WebFetch calls per session — who launched the next internal helper (not a helper's own calls)
+    if (!folded && ev.engine !== 'codex' && ev.sessionId && ev.agentId && !(ev.role === 'unassigned' && internalHelper(ev.agentId))) {
+      const calls = openCalls.get(ev.sessionId) || openCalls.set(ev.sessionId, new Map()).get(ev.sessionId);
+      if ((ev.kind === 'tool_start' || ev.kind === 'tool_end') && DELEGATING_TOOLS.has(d.tool)) {
+        const c = calls.get(ev.agentId) || { n: 0, at: 0 };
+        if (ev.kind === 'tool_start') calls.set(ev.agentId, { n: c.n + 1, at: Date.parse(ev.ts) || 0 });
+        else if (c.n > 1) calls.set(ev.agentId, { ...c, n: c.n - 1 });
+        else calls.delete(ev.agentId);
+      } else if (['stop', 'subagent_done', 'session_end', 'error'].includes(ev.kind)) calls.delete(ev.agentId);
+    }
     code = typeof d.code === 'string' ? d.code : null;
     exitCode = typeof d.exitCode === 'number' ? d.exitCode : undefined;
     switch (ev.kind) {
       case 'session_start': {
         const a = touch(ev);
         a.ended = false;
+        a.stoppedAt = null;
         if (!a.consoleTurn) setStatus(a, 'idle', ev.ts);
         break;
       }
@@ -156,9 +216,16 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       case 'prompt': {
         const a = touch(ev);
         a.ended = false;
-        if (!a.firstPrompt && ev.summary) a.firstPrompt = ev.summary;
+        a.stoppedAt = null;
+        // r22c: a <task-notification> / system reminder Claude Code injects is not the user's task
+        const internal = d.internal === true || isInternalPrompt(ev.summary);
+        if (!a.firstPrompt && ev.summary && !internal) a.firstPrompt = ev.summary;
+        // v1.8.1: the session title follows the latest MEANINGFUL prompt (a slash command / skill body / "ok" keeps it).
+        // r22c: the hook's title comes from the full prompt (the summary is cut at 140 chars); older events fall back
+        const live = typeof d.title === 'string' ? d.title || null : ev.summary ? promptTitle(ev.summary) : null;
+        if (live && !internal) a.liveTitle = live;
         // the latest prompt is the task — except for a delegated teammate, whose task is the brief it got
-        if (ev.summary && !(a.task && ['subagent', 'bridge'].includes(a.via))) a.task = ev.summary;
+        if (ev.summary && !internal && !(a.task && ['subagent', 'bridge'].includes(a.via))) a.task = ev.summary;
         a.activity = 'กำลังคิด…';
         a.activityCode = 'thinking';
         feed(a, { ts: ev.ts, kind: 'prompt', text: ev.summary || '' });
@@ -167,6 +234,8 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       }
       case 'tool_start':
       case 'tool_end': {
+        // a folded helper's late event never wakes a finished owner
+        if (folded && ['done', 'error'].includes(agents.get(ev.agentId).status)) break;
         const a = touch(ev);
         if (a.status === 'done' && ev.kind === 'tool_end') break;
         a.activity = activityOf(ev);
@@ -260,6 +329,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         if (d.report) a.report = d.report;
         else if (ev.summary && !a.report && !STOP_PLACEHOLDERS.has(ev.summary)) a.report = ev.summary;
         if (!a.consoleTurn && a.status !== 'done' && a.status !== 'error') setStatus(a, 'idle', ev.ts);
+        a.stoppedAt = a.consoleTurn ? null : ev.ts; // v1.8.1: a wrapper child's turn ended → its helpers settle
         break;
       }
       case 'error': {
@@ -340,12 +410,23 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
   for (const a of agents.values()) sessionOf(a);
   // r20b (QA r20): a session that ENDED takes its delegation tree with it — a child (nested too) still marked running
   // whose last event is not newer than the end never got its SubagentStop (e.g. an empty agent_type): it is settled
-  // (idle, ended) instead of "thinking" forever and pinning the office size. A live registered process is kept.
+  // instead of "thinking" forever and pinning the office size. A live registered process is kept.
+  // v1.8.1: "ended" also covers a wrapper child (bin/spawn.mjs) whose process exited (subagent_done → done / error) or
+  // whose session stopped (Stop / SessionEnd — `claude -p` ends there), and the settled child is DONE at the parent's end
+  // EVENT time (not now): on a replay at boot an old child is long past its nap and is not drawn again.
+  const wrapper = (p) => p.via === 'spawn' || Boolean(registry[p.agentId]);
+  const endOf = (p) => {
+    if (p.ended && p.endedAt) return { at: p.endedAt, code: 'session_end' };
+    if (['done', 'error'].includes(p.status) && p.doneAt && (wrapper(p) || p.via === 'subagent')) return { at: p.doneAt, code: 'done' };
+    if (p.stoppedAt && p.status === 'idle' && wrapper(p)) return { at: p.stoppedAt, code: 'session_end' };
+    return null;
+  };
   const endedAncestor = (a) => {
     const seen = new Set([a.agentId]);
     for (let p = agents.get(a.parentAgentId); p && !seen.has(p.agentId); p = agents.get(p.parentAgentId)) {
       seen.add(p.agentId);
-      if (p.ended && p.endedAt) return p;
+      const end = endOf(p);
+      if (end) return end;
     }
     return null;
   };
@@ -354,11 +435,11 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
     const reg = registry[a.agentId];
     if (reg && reg.status === 'running' && reg.alive !== false) continue;
     const end = endedAncestor(a);
-    if (!end || Date.parse(a.lastTs) > Date.parse(end.endedAt)) continue;
-    setStatus(a, 'idle', end.endedAt);
+    if (!end || Date.parse(a.lastTs) > Date.parse(end.at)) continue;
+    setStatus(a, 'done', end.at);
     a.ended = true;
-    a.activityCode = 'session_end';
-    a.activity = 'session end';
+    a.activityCode = end.code;
+    a.activity = end.code === 'done' ? 'เสร็จแล้ว' : 'session end';
   }
   const nowIso = new Date(now).toISOString();
   for (const a of agents.values()) retype(a.tt, nowIso); // a switch held back by the hysteresis lands once it is due
@@ -408,6 +489,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       source: a.source || (a.engine === 'codex' && !a.via ? 'codex' : null),
       threadId: a.threadId || null,
       firstPrompt: a.firstPrompt || '',
+      liveTitle: a.liveTitle || '',
       ended: a.ended || false,
       taskType: a.role === ORCHESTRATOR ? null : a.tt.type,
       taskSource: a.role === ORCHESTRATOR || !a.tt.type ? null : a.tt.source,

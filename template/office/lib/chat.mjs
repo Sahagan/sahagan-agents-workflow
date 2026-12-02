@@ -17,6 +17,7 @@ import { CODE_DIR, officePaths, readJson, writeJson, randomId, ENGINES, isInside
 import { isRole, roleIds, kindOf, ORCHESTRATOR } from './team.mjs';
 import { transition, effectiveState, SessionError, defaultTitle, END_SKILL } from './sessions.mjs';
 import { summarize, shortCommand } from './redact.mjs';
+import { isAck, isCommandPrompt } from './title.mjs';
 import { parseSkillCommand, hasSkill, turnPrompt, skillBody } from './skills.mjs';
 import { buildContext, chatCommand, claudeStdin, stdinFor, isStreamJsonInput, checkSubscriptionLoginAsync, scrubApiEnv, permissionsFor } from './engines.mjs';
 import { appendEvent } from './events.mjs';
@@ -65,10 +66,12 @@ const CLAUDE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'
 const MAX_TITLE = 60;
 
 // Title from a message the user really typed: redacted, ≤60 chars. null for a "/skill" command
-// ("/session-start", "/session-end", …) — those never name a session.
+// ("/session-start", "/session-end", …) — those never name a session. Once named, an office session keeps that title (an
+// explicit title: the user's rename, else its first real message — r9).
 export const titleFromMessage = (text) => {
   const t = typeof text === 'string' ? text.trim() : '';
-  if (!t || parseSkillCommand(t)) return null;
+  // v1.8.1: nor a skill body / command wrapper, nor a pure acknowledgement ("ok", "ลุยต่อ") — lib/title.mjs
+  if (!t || parseSkillCommand(t) || isCommandPrompt(t) || isAck(t)) return null;
   return summarize(t, MAX_TITLE) || null;
 };
 
@@ -996,8 +999,23 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     return { chat, unsubscribe: () => chat.subscribers.delete(fn) };
   };
 
-  const stopAll = () => {
-    for (const c of chats.values()) if (c.child) stop(c.chatId);
+  // v1.8.1 (release-gate flake: ENOTEMPTY when a test removed the workspace): resolves once every stopped turn process
+  // has exited — its wrapper (bin/spawn.mjs) writes its exit event / registry on the way out — or after `waitMs`
+  const stopAll = (waitMs = 3000) => {
+    const waits = [];
+    for (const c of chats.values()) {
+      if (!c.child) continue;
+      const child = c.child;
+      waits.push(new Promise((resolve) => child.once('close', resolve)));
+      stop(c.chatId);
+    }
+    if (!waits.length) return Promise.resolve();
+    let timer;
+    const bound = new Promise((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+      timer.unref?.();
+    });
+    return Promise.race([Promise.all(waits), bound]).finally(() => clearTimeout(timer));
   };
 
   // round 12: server → a chat's live stream (persona proposals made by `aw persona` inside this session)
