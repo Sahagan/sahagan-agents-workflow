@@ -40,6 +40,7 @@ import { scrubApiEnv, checkSubscriptionLogin, resolveArgv } from '../lib/engines
 import { scanLogForLimit, claudeLimitFromLog, recordLimit } from '../lib/limits.mjs';
 import { codexOwnersDir } from '../lib/codex-ingest.mjs';
 import { killTree } from '../lib/killtree.mjs';
+import { briefTopic } from '../lib/title.mjs';
 
 const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'console-turn', 'no-office-hooks'] });
 const cmd = args.rest;
@@ -67,6 +68,8 @@ const callerSession = () => {
 const parentAgentId = args.parent || callerSession();
 const depth = Number(args.depth ?? process.env.OFFICE_DEPTH ?? 0) || 0;
 const task = args.task || '';
+// v1.8.2: the child's topic (cat label · Monitor · drawer header) — cleaned + redacted, never a path
+const topic = (task && briefTopic(task)) || '';
 const sessionArg = args.session || process.env.OFFICE_SESSION_ID || '';
 const officeSessionId = SESSION_ID_RE.test(sessionArg) ? sessionArg : null;
 ensureGitignore(root);
@@ -232,8 +235,8 @@ if ((args.tee || codexJson) && engine === 'codex' && !consoleTurn) {
 }
 
 const startedAt = new Date().toISOString();
-updateRegistry({ agentId, role, engine, pid: child.pid, task: task.slice(0, 140), parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
-if (!consoleTurn) appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined } }, root);
+updateRegistry({ agentId, role, engine, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
+if (!consoleTurn) appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
 if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
 
 const forward = (sig) => () => {

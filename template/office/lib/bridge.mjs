@@ -13,6 +13,7 @@ import { officePaths, readJson, ensureDir, ensureGitignore, writeJson, ENGINES, 
 import { roleIds, isRole, matchRoleId, accessOf, kindOf, personaOf, packetRoleOf } from './team.mjs';
 import { SESSION_ID_RE } from './events.mjs';
 import { summarize, redact } from './redact.mjs';
+import { briefTopic } from './title.mjs';
 import { scrubApiEnv, checkSubscriptionLoginAsync } from './engines.mjs';
 import { workspaceInfo } from './paths.mjs';
 import { gitSafe } from './gitguard.mjs';
@@ -265,6 +266,8 @@ export const bridgeView = (root, { limit = 20, codexHome = codexHomeDir() } = {}
       profile: run.profile,
       need: null,
       summary: summarize(packet?.goal || run.taskId),
+      // v1.8.2: the worker cat's topic — from the packet's title / goal only (a bare taskId fallback is no topic)
+      topic: (packet && briefTopic(typeof packet.title === 'string' && packet.title.trim() ? packet.title : packet.goal)) || '',
       workMode: typeof packet?.workMode === 'string' ? packet.workMode : null, // round 10: review → qa room
       status,
       createdAt: iso(run.startedAt),
@@ -297,7 +300,7 @@ export const ledgerEvents = (root, view = bridgeView(root, { limit: 200 })) => {
     const base = { v: 1, engine: r.toEngine === 'codex' ? 'codex' : 'claude', role: r.toRole, agentId, sessionId: null, officeSessionId: r.sessionId || null };
     if (r.createdAt) {
       out.push({ ...base, id: `led_${r.reqId}_q`, ts: r.createdAt, role: r.fromRole, engine: r.fromEngine || base.engine, agentId: r.fromRole === 'user' ? 'user' : `bridge-from-${r.reqId}`, kind: 'request', summary: summarize(`${r.taskId} → ${r.toRole}@${r.toEngine}: ${r.summary}`), detail: { reqId: r.reqId, taskId: r.taskId, toRole: r.toRole, toEngine: r.toEngine, status: 'queued' } });
-      out.push({ ...base, id: `led_${r.reqId}_s`, ts: r.createdAt, kind: 'subagent_spawn', summary: r.summary, detail: { reqId: r.reqId, taskId: r.taskId, via: 'bridge', parentAgentId: r.fromAgentId || undefined, brief: r.summary, workMode: r.workMode || undefined } });
+      out.push({ ...base, id: `led_${r.reqId}_s`, ts: r.createdAt, kind: 'subagent_spawn', summary: r.summary, detail: { reqId: r.reqId, taskId: r.taskId, via: 'bridge', parentAgentId: r.fromAgentId || undefined, brief: r.summary, workMode: r.workMode || undefined, topic: r.topic || undefined, topicSource: r.topic ? 'task' : undefined } });
     }
     if (r.status === 'done' || r.status === 'failed') {
       const ts = r.updatedAt || r.createdAt;
@@ -312,7 +315,7 @@ export const ledgerEvents = (root, view = bridgeView(root, { limit: 200 })) => {
 // Registry entries so the reducer keeps running bridge workers "thinking" past the 90s idle window.
 export const ledgerRegistry = (view) => {
   const reg = {};
-  for (const r of view.requests) if (r.status === 'running') reg[`bridge-${r.reqId}`] = { status: 'running', alive: true, task: r.summary, via: 'bridge', bridgePid: r.pid, parentAgentId: r.fromAgentId || null, sessionId: r.sessionId || null };
+  for (const r of view.requests) if (r.status === 'running') reg[`bridge-${r.reqId}`] = { status: 'running', alive: true, task: r.summary, topic: r.topic || '', via: 'bridge', bridgePid: r.pid, parentAgentId: r.fromAgentId || null, sessionId: r.sessionId || null };
   return reg;
 };
 

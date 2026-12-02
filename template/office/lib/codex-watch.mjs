@@ -10,7 +10,7 @@ import { shortCommand, execInputSummary } from './redact.mjs';
 import { matchRoleId, roster } from './team.mjs';
 import { codexNotifyDir, codexOwnersDir } from './codex-ingest.mjs';
 import { codexSource } from './source.mjs';
-import { promptTitle } from './title.mjs';
+import { promptTitle, briefTopic, messageTopic } from './title.mjs';
 import { registerThread } from './threads.mjs';
 
 // r19 (viewer): a top-level Codex thread whose session_meta.cwd is inside the workflow root and that was started from the
@@ -212,6 +212,18 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
     return roles.size === 1 ? [...roles][0] : null;
   };
 
+  // v1.8.2: the child's topic from the parent's spawn_agent call — the delegated message, else a task_name that is not
+  // just a roster role ("fix_login_bug" → "fix login bug"). Only the cleaned ≤120-char topic is kept in the cursor state.
+  const spawnTopic = (args) => {
+    const msg = args?.message ?? args?.prompt;
+    // r23b: the `Task:` line / first non-preamble line — never "Role brief: you are …"; nothing → null (child prompt wins)
+    const fromMsg = typeof msg === 'string' ? messageTopic(msg.slice(0, 1200)) : null;
+    if (fromMsg) return fromMsg;
+    const name = typeof args?.task_name === 'string' ? args.task_name.split('/').pop().replace(/[_-]+/g, ' ').trim() : '';
+    return name && !matchRoleId(root, name) && !matchRoleId(root, args.task_name) ? briefTopic(name) : null;
+  };
+  const CHILD_KEY = /^\/root\/[\w/-]+$/;
+
   const handleLine = (threadId, owner, f, o) => {
     const pl = o?.payload || {};
     const ts = o?.timestamp;
@@ -257,7 +269,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
       const command = cmd ? shortCommand(cmd) : tool === 'exec' ? execInputSummary(pl.input) : '';
       const summary = command ? `${tool}: ${command}` : tool;
       const detail = { tool, command: command || undefined, callId: pl.call_id };
-      if (validCodexId(pl.call_id)) f.calls[pl.call_id] = { detail, summary, ...(tool === 'spawn_agent' ? { role: spawnRole(args) } : {}) };
+      if (validCodexId(pl.call_id)) f.calls[pl.call_id] = { detail, summary, ...(tool === 'spawn_agent' ? { role: spawnRole(args), topic: spawnTopic(args) } : {}) };
       emit(threadId, owner, { ts, kind: 'tool_start', summary, detail });
     } else if (RESULTS.has(pl.type)) {
       const call = Object.hasOwn(f.calls, pl.call_id) ? f.calls[pl.call_id] : null;
@@ -270,8 +282,12 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
         (exit ? Number(exit[1]) === 0 : result?.exit_code == null || result.exit_code === 0);
       emit(threadId, owner, { ts, kind: 'tool_end', summary: call.summary, detail: { ...call.detail, ok } });
       if (call.detail.tool === 'spawn_agent' && ok) {
-        for (const key of [result?.agent_id, result?.thread_id, result?.agent_path]) {
-          if (validCodexId(key) || /^\/root\/[\w/-]+$/.test(key || '')) f.children[key] = call.role;
+        // v1.8.2: Codex 0.172 v2 answers with the canonical path in `task_name` only (joined to the child's
+        // session_meta agent_path); v1 with agent_id; older builds thread_id / agent_path
+        for (const key of [result?.agent_id, result?.thread_id, result?.agent_path, result?.task_name]) {
+          if (typeof key !== 'string' || !(validCodexId(key) || CHILD_KEY.test(key))) continue;
+          f.children[key] = call.role;
+          if (call.topic) (f.topics ||= {})[key] = call.topic;
         }
       } else if (call.detail.tool === 'wait_agent' && !result?.timed_out && result?.status && typeof result.status === 'object') {
         for (const [id, status] of Object.entries(result.status)) {
@@ -298,8 +314,15 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
       // r19: the thread index (transcript reader, cat → thread); the path is re-validated on every read
       registerThread(root, { engine: 'codex', threadId, agentId: owner.agentId, parentAgentId: owner.parentAgentId, officeSessionId: owner.officeSessionId, transcriptPath: meta.file, cwd: typeof meta.cwd === 'string' ? meta.cwd : undefined, source: owner.source || meta.source, role: owner.role });
       if (owner.parentAgentId && !owner.wrapped) {
-        emit(threadId, owner, { ts: meta.ts, kind: 'subagent_spawn', summary: 'Codex helper started', detail: { via: 'subagent' } });
+        emit(threadId, owner, { ts: meta.ts, kind: 'subagent_spawn', summary: 'Codex helper started', detail: { via: 'subagent', ...(owner.topic ? { topic: owner.topic, topicSource: 'join' } : {}) } });
+        if (owner.topic) f.topicSent = owner.topic;
       } else if (!old?.mine) emit(threadId, owner, { ts: meta.ts, kind: 'session_start', summary: 'codex session' });
+      dirty = true;
+    }
+    // v1.8.2: the parent's spawn_agent result arrived after the child was first seen → its topic now (lifecycle untouched)
+    if (owner.topic && owner.parentAgentId && !owner.wrapped && f.topicSent !== owner.topic) {
+      emit(threadId, owner, { kind: 'status', summary: '', detail: { topic: owner.topic, topicSource: 'join' } });
+      f.topicSent = owner.topic;
       dirty = true;
     }
     if (!rollouts || fs.statSync(meta.file).size <= f.offset) return;
@@ -430,7 +453,9 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
         const match = [id, meta.agentPath].find((key) => Object.hasOwn(children, key) && children[key]);
         const role = (match && children[match]) ||
           matchRoleId(root, meta.agentPath?.split('/').at(-1)) || matchRoleId(root, meta.agentRole) || HELPER;
-        owner = { agentId: `codex-${id}`, role, parentAgentId: parent.agentId, officeSessionId: parent.officeSessionId, source: parent.source };
+        const topics = state.threads[meta.parent]?.topics || {};
+        const tkey = [id, meta.agentPath].find((key) => typeof key === 'string' && Object.hasOwn(topics, key));
+        owner = { agentId: `codex-${id}`, role, parentAgentId: parent.agentId, officeSessionId: parent.officeSessionId, source: parent.source, ...(tkey ? { topic: topics[tkey] } : {}) };
       }
       if (!owner) return null;
       resolved.set(id, owner);

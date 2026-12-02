@@ -38,7 +38,8 @@ Open `workspace-my-app/my-app.code-workspace` in VS Code and talk to the orchest
 2. **"All cats" monitor.** One live row per agent, Claude and Codex, grouped by session, showing its role, source (VS Code / CLI / Codex), state and current action.
 3. **Transcript reader.** Click a cat to read its session: prompts, replies, tool calls with ✓/✕, subagent spawns and images. Absolute paths are removed and personal data is redacted.
 4. **Zoom and follow.** Wheel or pinch to zoom and drag to pan. Click a cat and the camera follows it while it walks to its room, works, and carries its report back.
-5. **Office sizes.** The office grows with the team, from S to M to L, and the cats walk to their new seats when it does.
+5. **Child topics.** Every spawned child shows what it works on, taken from the Agent tool `description`, the `--task` of `aw spawn` / `aw ask`, or the `Task: …` first line of a Codex `spawn_agent` message. The redactor removes emails, phone numbers, LINE IDs and card numbers, but it cannot detect people's names, so keep names out of those briefs and use internal IDs instead (PDPA).
+6. **Office sizes.** The office grows with the team, from S to M to L, and the cats walk to their new seats when it does.
 
 ![The office in action: the camera follows Timsum as she carries her report to Angpao](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-live.webp)
 

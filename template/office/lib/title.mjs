@@ -106,6 +106,82 @@ export const cleanTitle = (s) => {
   return summarize(t, TITLE_LEN) || null;
 };
 
+// ---- v1.8.2: a spawned child's TOPIC (cat label · Monitor row · drawer header) -------------------------------------
+// One short line saying what the child works on. Sources, strongest first (lib/reducer.mjs TOPIC_RANK): the explicit
+// brief (wrapper --task, bridge goal, the parent's Agent description / spawn_agent message joined by its exact id) → a
+// guessed brief (Claude SubagentStart claims the oldest brief of its type) → the child's own first meaningful prompt.
+// Cleaning: internal blocks out, URLs and path tokens DROPPED (not shortened to a basename), PDPA redaction, ≤120 chars
+// for the tooltip, ≤ TOPIC_LEN graphemes for the label.
+export const TOPIC_LEN = 28;
+const TOPIC_FULL = 120;
+const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+// an absolute / home / relative path token ("/Users/x/y", "~/a", "./b", "…/c", "src/lib/x.mjs", "lib/title.mjs") — not
+// "UX/UI" or "and/or" (no leading root, one slash, no file extension)
+// r23b: Windows paths too — a drive path ("C:\Users\x\a.ts", "D:/a/b", which scrubPaths already made "D:…/b") and a UNC path ("\\server\share\x") always drop
+const PATH_TOKEN = /(^|[\s(`'"=:,])(?:[A-Za-z]:(?:[\\/]|…\/)[^\s`'"),;]*|\\\\[^\s\\`'"),;]+(?:\\[^\s\\`'"),;]*)*|(?:~|\.{1,2}|…)?\/[\w.@+-]+(?:\/[\w.@+-]*)*|[\w.@+-]+(?:\/[\w.@+-]+){2,}\/?|[\w.@+-]+\/[\w@+-]+\.[A-Za-z0-9]{1,6})(?=$|[\s)`'",;:])/g;
+// r23b: a preposition left dangling where a dropped path was ("fix totals in", "look at", "แก้บั๊กใน") goes too
+const DANGLING = /(?:\s+(?:in|at|on|into|from|of|to|for|under|inside)|\s*(?:ใน|ที่))$/i;
+const PATH_GAP = '\u0000';
+const dropPaths = (s) => {
+  // only a preposition right before a removed path / URL is dangling ("meet in the morning" stays)
+  const parts = s.replace(URL_RE, ` ${PATH_GAP} `).replace(PATH_TOKEN, `$1${PATH_GAP}`).split(PATH_GAP);
+  const t = parts.map((p, i) => (i < parts.length - 1 ? p.replace(/\s+$/, '').replace(DANGLING, '') : p)).join(' ');
+  return t.replace(/\s+/g, ' ').replace(/^[\s,:;·—-]+|[\s,:;·—-]+$/g, '').trim();
+};
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+/** cut to n graphemes (a Thai vowel / tone mark never splits from its consonant), "…" when cut */
+export const cutGraphemes = (s, n = TOPIC_LEN) => {
+  const g = SEG ? [...SEG.segment(String(s ?? ''))].map((x) => x.segment) : [...String(s ?? '')];
+  return g.length > n ? `${g.slice(0, n - 1).join('').trimEnd()}…` : g.join('');
+};
+
+/**
+ * A topic from a brief someone wrote for the child (--task, a bridge goal, an Agent description, a spawn_agent message):
+ * the cleaned, redacted text (≤120) or null when nothing displayable is left (a command, a bare path, internal tags).
+ */
+export const briefTopic = (text) => {
+  const raw = String(text ?? '');
+  if (!raw.trim() || INTERNAL_START.test(raw) || COMMANDISH.test(raw)) return null;
+  const t = dropPaths(strip(raw));
+  if (!t || isCommandLine(t) || !/\p{L}/u.test(t)) return null;
+  return summarize(t, TOPIC_FULL) || null;
+};
+
+// r23b: a delegation message starts with a one-line task title, then the role brief, ownership and permissions. The
+// preamble lines never name the task, so they are skipped; a message that is nothing but preamble gives no topic.
+const TASK_LINE = /^\s*(?:[-*>#]+\s*)?(?:\*\*)?(?:task|งาน)(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/i;
+const PREAMBLE_LINE = /^\s*(?:[-*>#]+\s*)?(?:\*\*)?(?:role\b|you\s+are\b|you're\b|คุณคือ|ownership\b|permissions?\b|สิทธิ์|role\s+brief\b)/i;
+/** The topic of a Codex spawn_agent message: its `Task:` / `งาน:` line, else its first non-preamble line, else null */
+export const messageTopic = (text) => {
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const l of lines) {
+    const m = TASK_LINE.exec(l);
+    if (m) {
+      const t = briefTopic(m[1].replace(/\*\*\s*$/, ''));
+      if (t) return t;
+    }
+  }
+  // one-line form: "You are พายุ (dev-lead). Task: fix the login loop"
+  const inline = /(?:^|[\s.;,)])(?:task|งาน)\s*[:：]\s*([^\n]+)/i.exec(lines.join('\n'));
+  if (inline) {
+    const t = briefTopic(inline[1]);
+    if (t) return t;
+  }
+  for (const l of lines) {
+    if (PREAMBLE_LINE.test(l)) continue;
+    const t = briefTopic(l);
+    if (t) return t;
+  }
+  return null;
+};
+
+/** A topic from the child's own prompt: as briefTopic, but a follow-up ("ok", "ลุยต่อ") or a command never counts */
+export const promptTopic = (text) => {
+  if (isCommandPrompt(text)) return null;
+  const t = briefTopic(text);
+  return t && meaningful(t) && !isAck(t) ? t : null;
+};
+
 /**
  * explicit: titles someone set (taken as-is, cleaned); latest / first: prompt texts; ai: Claude's first-prompt ai-title.
  * → the redacted title or ''.

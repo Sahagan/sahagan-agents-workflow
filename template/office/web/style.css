@@ -1301,7 +1301,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dr-head { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); background: var(--bg-2); border-bottom: 2px solid var(--border); }
 #drAvatar { width: 56px; height: 56px; image-rendering: pixelated; background: var(--surface-3); border: 2px solid var(--border-strong); flex: none; }
 .dr-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.dr-titles h2 { margin: 0; font-size: 1.15rem; }
+.dr-titles h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.dr-titles h2 .dr-topic { font-weight: 500; color: var(--text-muted); }
 .dr-meta { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .dr-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 700; }
 .dr-status .dot { width: 10px; height: 10px; }
@@ -2304,6 +2305,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .mon-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mon-name { flex: none; font-size: 0.88rem; }
 .mon-job { min-width: 0; flex: 0 1 auto; font-size: 0.74rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* v1.8.2: a spawned child's topic — stays visible on narrow screens (unlike the job line) */
+.mon-topic { min-width: 0; flex: 0 1 auto; font-size: 0.78rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mon-line1 .engine-chip, .mon-line1 .src-badge { flex: none; }
 .mon-line2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: 0.78rem; }
 .mon-state { display: inline-flex; align-items: center; gap: 5px; flex: none; font-weight: 700; }

@@ -40,7 +40,7 @@
         catId, agentId: a.agentId, sessionId: (ses && ses.sessionId) || a.sessionId || null, role: a.role, index: a.index || 1,
         engine: a.engine || (ses && ses.engine) || null, source: (ses && ses.source) || a.source || null, status: a.status || 'idle',
         bucket: bucketOf(a), activity: a.activity || '', activityCode: a.activityCode || null, since: a.since || a.lastActivityAt || null,
-        parentAgentId: a.parentAgentId || null, orchestrator: false, paused: false, depth: 0, resident: !!a.resident,
+        parentAgentId: a.parentAgentId || null, topic: a.topic || '', topicFull: a.topicFull || a.topic || '', orchestrator: false, paused: false, depth: 0, resident: !!a.resident,
       }, extra || {}));
     };
     const list = seats || agents.map((a) => ({ key: a.agentId, agentId: a.agentId, sessionId: a.sessionId, role: a.role }));
@@ -162,13 +162,14 @@
     const dur = r.since ? fmtDur(nowMs - (Date.parse(r.since) || nowMs)) : '';
     const btn = el('button', {
       type: 'button', class: 'mon-row', dataset: { bucket: r.bucket, depth: String(r.depth), cat: r.catId, orch: String(r.orchestrator), context: String(!!r.context) },
-      'aria-label': O.t('mon.rowAria', { name: nameOf(r), job, state: stLabel, action: action || '—', dur: dur || '—' }),
+      'aria-label': O.t('mon.rowAria', { name: nameOf(r) + (r.topic && !r.orchestrator ? ' · ' + r.topicFull : ''), job, state: stLabel, action: action || '—', dur: dur || '—' }),
     },
     av,
     el('span', { class: 'mon-main' },
       el('span', { class: 'mon-line1' },
         el('strong', { class: 'mon-name', text: nameOf(r) }),
-        el('span', { class: 'mon-job', text: job }),
+        // v1.8.2: a spawned child's topic beside its name (what it works on); the role's job line when it has none
+        r.topic && !r.orchestrator ? el('span', { class: 'mon-topic', title: r.topicFull, text: r.topic }) : el('span', { class: 'mon-job', text: job }),
         engine, src),
       el('span', { class: 'mon-line2' },
         el('span', { class: 'mon-state', dataset: { bucket: r.paused ? 'idle' : r.bucket } }, el('span', { class: 'dot', dataset: { s: r.paused ? 'idle' : r.status }, 'aria-hidden': 'true' }), stLabel),

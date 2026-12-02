@@ -10,6 +10,10 @@
   const Cam = O.Camera; // r18: zoom / pan / follow math (web/camera.js)
   const PX = 2; // sheet pixels per world unit
   const FRAME_MS = 1000 / 14; // scene tick (~14 fps); sprite frames follow each anim's own fps
+  // v1.8.2 (owner: load): nothing walks / works / talks / flies and nobody touched the map for QUIET_AFTER_MS → the world
+  // ticks at ~4 fps (the reduced-motion rate); a hidden tab stops the loop entirely and resumes on visibilitychange
+  const IDLE_FRAME_MS = 250;
+  const QUIET_AFTER_MS = 2000;
   const SPEED = 42; // world units per second (time-based, so dropped frames never slow a walk)
   // canvas text follows the page font (custom ui.font when loaded, else the system stack) — see O.uiFont()
   const CAT_K = 2; // cats are the heroes: sheet cats render at 2× (1 sheet px = 1 world unit), crisp nearest-neighbour
@@ -1353,7 +1357,7 @@
         ? O.t('scene.tip.resident', { name: O.roleName(a.role), job: (O.ROLES[a.role] || {}).job || '', state: c.status() === 'thinking' ? O.t('scene.tip.talking') : O.t('scene.tip.free') })
         : c.role === 'angpao' && sessionOfCat(c)
           ? `${O.roleName('angpao')} · ${sessionOfCat(c).titleFull || (O.sessionTitle ? O.sessionTitle(sessionOfCat(c)) : sessionOfCat(c).title || '')}${O.sourceLabel && O.sourceLabel(sessionOfCat(c).source) ? ' · ' + O.sourceLabel(sessionOfCat(c).source) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}`
-          : `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''} · ${O.engineLabel(c.engine())}${a.taskType && O.taskTypeLabel(a.taskType) ? ' · ' + O.taskTypeLabel(a.taskType) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}${a.activity && !poseText(c) ? ' — ' + O.truncate(O.srvText(a.activity, a), 28) : ''}`;
+          : `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''}${a.topicFull ? ' · ' + a.topicFull : ''} · ${O.engineLabel(c.engine())}${a.taskType && O.taskTypeLabel(a.taskType) ? ' · ' + O.taskTypeLabel(a.taskType) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}${a.activity && !poseText(c) ? ' — ' + O.truncate(O.srvText(a.activity, a), 28) : ''}`;
       list.push({ text: txt, type: 'tip', ax: c.x * s, ay: (c.top() - headroom(c) - 5) * s, prio: 1 });
     }
     list.sort((a, b) => (b.prio || 0) - (a.prio || 0) || a.ay - b.ay);
@@ -1395,6 +1399,7 @@
       // r19: source badge colours (style.css --src-*)
       src: { office: v('--src-office', '#6a48f0'), vscode: v('--src-vscode', '#1a5fd6'), cli: v('--src-cli', '#3a3f4b'), codex: v('--src-codex', '#0b7a53') },
       srcFg: v('--src-fg', '#ffffff'),
+      kidFg: v('--tag-kid-fg', '#f4f0fb'), // v1.8.2: a child's topic tag (on --tag-off-bg)
     };
     return tagColors.v;
   }
@@ -1436,8 +1441,14 @@
     const layout = [];
     const rank = (c) => (scene.follow === c.id ? 3 : scene.hoverId === c.id || scene.focusId === c.id ? 2 : 0) + (c.dimmed ? -1 : 0);
     const cats = [...scene.ents.values()].filter((c) => !c.hidden && c.role === 'angpao' && !c.removeOnArrive && c.seat && c.seat.sessionId && byId.get(c.seat.sessionId) && byId.get(c.seat.sessionId).state !== 'ended');
-    cats.sort((a, b) => rank(b) - rank(a) || a.y - b.y);
     const roomy = css >= 3.4 || cats.length <= 1;
+    // v1.8.2: every spawned child with a topic gets a plain tag "พายุ #2 · <topic ≤ 28>" too. Session tags go first; a child
+    // tag that would cover another tag or a face is left out (its topic is in the tooltip, the Monitor row and the drawer)
+    // unless it is the followed cat or the map is zoomed in.
+    const kids = [...scene.ents.values()].filter((c) => !c.hidden && c.role !== 'angpao' && !c.removeOnArrive && c.agent && !c.agent.resident && c.agent.topic);
+    const kidSet = new Set(kids);
+    cats.push(...kids);
+    cats.sort((a, b) => rank(b) - rank(a) || (kidSet.has(a) ? 1 : 0) - (kidSet.has(b) ? 1 : 0) || a.y - b.y);
     // obstacles: tags already placed + the bodies of the other cats in view (a tag never covers a face)
     const bodies = [...scene.ents.values()].filter((x) => !x.hidden && !x.removeOnArrive).map((x) => ({ c: x, x: (x.x - 8) * s, y: (x.top() - 1) * s, w: 16 * s, h: (x.y - x.top() + 1) * s }));
     let self = null;
@@ -1448,13 +1459,14 @@
     const cost = (x, y, w) => placed.reduce((n, p) => n + 3 * area(x, y, w, p), 0) + bodies.reduce((n, b) => n + (b.c !== self ? area(x, y, w, b) : 0), 0);
     for (const c of cats) {
       self = c;
-      const ses = byId.get(c.seat.sessionId);
+      const kid = kidSet.has(c);
+      const ses = kid ? { source: null, sessionId: null } : byId.get(c.seat.sessionId);
       const ax = c.x * s;
       if (ax < vis.x0 || ax > vis.x1 || c.y * s < vis.y0 || c.top() * s > vis.y1) continue; // off screen (camera)
       const on = !c.dimmed;
       const srcTxt = SRC_SHORT[ses.source] ? O.t(SRC_SHORT[ses.source]) : '';
-      const title = O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28);
-      const txt = O.roleName('angpao') + (title ? ' · ' + title : '');
+      const title = kid ? c.agent.topic : O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28);
+      const txt = kid ? `${O.roleName(c.agent.role)}${c.agent.index > 1 ? ' #' + c.agent.index : ''} · ${title}` : O.roleName('angpao') + (title ? ' · ' + title : '');
       const iconW = srcTxt ? (O.SRC_ICON[ses.source] || [''])[0].length * iu : 0;
       const bw = srcTxt ? Math.round(pad * 0.8 + iconW + pad * 0.5 + ctx.measureText(srcTxt).width + pad * 0.8) : 0;
       const fullW = Math.round(ctx.measureText(txt).width + pad * 2 + bw);
@@ -1466,7 +1478,7 @@
       const yAbove = Math.round(ay - H - 2 * scene.dpr);
       const yBelow = Math.round((c.y + (c.atDesk() ? 11 : 3)) * s); // under the desk front / the feet
       // the followed cat always shows its title; a hovered / focused one gets it in the tooltip right above (drawHUD)
-      const forced = rank(c) >= 3 || roomy;
+      const forced = rank(c) >= 3 || (kid ? css >= 3.4 : roomy);
       const iconOnly = Math.round(pad * 1.2 + iconW);
       // first fit: full above → full below → badge above / below → icon above / below (forced cats: full only)
       // a phone-size map (not zoomed in) starts at the badge: full titles there would cover the rooms
@@ -1486,6 +1498,7 @@
       if (!forced && bw) tries.push(['badge', bw, stackY(bw)], ['icon', iconOnly, stackY(iconOnly)]);
       else tries.push(['full', fullW, stackY(fullW)]);
       let pick = tries.find(([, tw, ty]) => !hits(place(tw), ty, tw) && ty >= Math.max(vis.y0, 0) + 2);
+      if (!pick && kid && !forced) continue; // a crowded child tag stays out of the way
       if (!pick) pick = tries.slice(forced || narrow ? 0 : 4).reduce((best, t) => (cost(place(t[1]), t[2], t[1]) < cost(place(best[1]), best[2], best[1]) ? t : best));
       let mode = pick[0];
       let w = pick[1];
@@ -1507,8 +1520,10 @@
         if (y - yBelow < H) ctx.fillRect(Math.round(ax - 2 * u), y - 2 * u, 4 * u, 2 * u);
       } else if (Math.abs(y + H - ay) < H) ctx.fillRect(Math.round(ax - 2 * u), y + H, 4 * u, 2 * u);
       else ctx.fillRect(Math.round(ax - u / 2), y + H, u, Math.max(0, Math.round(ay - y - H)));
+      // a child tag is the quiet dark one, bright only while it is followed
+      const bright = on && (!kid || rank(c) >= 3);
       if (mode === 'full') {
-        ctx.fillStyle = on ? pal.onBg : pal.offBg;
+        ctx.fillStyle = bright ? pal.onBg : pal.offBg;
         ctx.fillRect(x + bw, y, w - bw, H);
       }
       const baseY = Math.round(y + (H - m.asc - m.desc) / 2 + m.asc);
@@ -1525,14 +1540,14 @@
         }
       }
       if (mode === 'full') {
-        ctx.fillStyle = on ? pal.onFg : pal.offFg;
+        ctx.fillStyle = bright ? pal.onFg : kid ? pal.kidFg : pal.offFg;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
         ctx.fillText(txt, x + bw + (w - bw) / 2, baseY);
       }
       ctx.globalAlpha = 1;
       placed.push({ x, y, w, h: H + 2 * u });
-      layout.push({ sessionId: ses.sessionId, catId: c.id, mode, x, y, w, h: H });
+      layout.push({ sessionId: ses.sessionId, catId: c.id, kind: kid ? 'child' : 'session', mode, x, y, w, h: H });
     }
     scene.tagLayout = layout;
     ctx.textAlign = 'left';
@@ -1650,9 +1665,25 @@
     }
   }
 
+  /** v1.8.2: does anything on the map move right now (or did the user just touch it)? */
+  function lively(t) {
+    if (scene.flights.length || scene.floaters.length || scene.drag || scene.pinch || scene.goal || scene.camDirty) return true;
+    if (t - (scene.pokeAt || 0) < QUIET_AFTER_MS) return true;
+    for (const c of scene.ents.values()) {
+      if (c.hidden) continue;
+      if (c.path.length || (c.bubble && now() < c.bubble.until)) return true;
+      const st = c.status();
+      if (st === 'working' || st === 'thinking' || st === 'waiting' || st === 'error') return true;
+    }
+    return false;
+  }
   function loop(ts) {
-    if (!/[?&]shot=1/.test(window.location.search)) scene.raf = requestAnimationFrame(loop);
-    const fm = scene.reduced ? 250 : FRAME_MS;
+    const shot = /[?&]shot=1/.test(window.location.search); // screenshot mode keeps its fixed setInterval pace
+    if (!shot) scene.raf = document.hidden ? 0 : requestAnimationFrame(loop);
+    if (document.hidden && !shot) return; // resumed by visibilitychange
+    const quiet = !shot && !scene.reduced && !lively(ts);
+    scene.quiet = quiet;
+    const fm = scene.reduced || quiet ? IDLE_FRAME_MS : FRAME_MS;
     const due = ts - scene.last >= fm * 0.85;
     if (due) {
       scene.last = ts;
@@ -1811,7 +1842,7 @@
     }
     const a = c.agent;
     const ses = c.role === 'angpao' ? sessionOfCat(c) : null;
-    const name = O.roleName(a.role) + (a.index > 1 && c.role !== 'angpao' ? ' #' + a.index : '') + (ses ? ' · ' + O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28) : '');
+    const name = O.roleName(a.role) + (a.index > 1 && c.role !== 'angpao' ? ' #' + a.index : '') + (ses ? ' · ' + O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28) : a.topic && !a.resident ? ' · ' + a.topic : '');
     const job = (O.ROLES[a.role] || {}).job || '';
     const src = O.sourceLabel ? O.sourceLabel((ses && ses.source) || a.source) : '';
     const role = a.resident ? job : [src, job, O.engineLabel(c.engine())].filter(Boolean).join(' · ');
@@ -2187,6 +2218,23 @@
       SH.load().then(() => (scene.low ? rebuildBuffers() : resize()));
       if (/[?&]shot=1/.test(window.location.search)) setInterval(() => loop(performance.now()), FRAME_MS);
       else scene.raf = requestAnimationFrame(loop);
+      // v1.8.2: a hidden tab draws nothing (the loop stops); back in view → one fresh frame at once, then the normal pace
+      const poke = () => {
+        scene.pokeAt = performance.now();
+      };
+      for (const evName of ['pointermove', 'pointerdown', 'wheel', 'keydown']) canvas.addEventListener(evName, poke, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (scene.raf) cancelAnimationFrame(scene.raf);
+          scene.raf = 0;
+          return;
+        }
+        scene.last = 0;
+        scene.camT = 0;
+        scene.lastUpdate = 0;
+        poke();
+        if (!scene.raf && !/[?&]shot=1/.test(window.location.search)) scene.raf = requestAnimationFrame(loop);
+      });
     },
     setOffice,
     /** which session's team is on screen (null = all, newest session first is picked by the session bar) */
@@ -2241,6 +2289,8 @@
     },
     /** test hook (r19): the session-tag layout of the last frame [{ sessionId, mode: 'full'|'badge', x, y, w, h }] */
     debugTags: () => (scene.tagLayout || []).map((x) => Object.assign({}, x)),
+    /** test hook (v1.8.2): is the world ticking at the idle rate / is the loop parked for a hidden tab? */
+    debugPace: () => ({ quiet: !!scene.quiet, parked: !scene.raf }),
     /** test hook (r20): a crisp PNG of a world rect (units) straight from the world buffer, k× nearest-neighbour */
     debugSnapshot(x, y, w, h, k) {
       const s = Math.max(1, k || 2);

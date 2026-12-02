@@ -24,11 +24,13 @@ export const makeEvent = (partial = {}) => {
     for (const key of ['turnId', 'callId', 'parentAgentId']) {
       if (validCodexId(partial.detail?.[key])) detail[key] = partial.detail[key];
     }
-  } else if (validCodexId(partial.detail?.parentAgentId)) {
+  } else if (validCodexId(partial.detail?.parentAgentId) || validCodexId(partial.detail?.childAgentId)) {
     // r19: a parent given as a Claude session id (spawn --parent-session / CLAUDE_CODE_SESSION_ID) is a join key too —
     // an all-digit UUID used to come out as "[card]-[card]" and the child lost its session
-    detail.parentAgentId = partial.detail.parentAgentId;
+    if (validCodexId(partial.detail?.parentAgentId)) detail.parentAgentId = partial.detail.parentAgentId;
   }
+  // v1.8.2: the child an Agent / spawn_agent call started — the exact topic join key (never redacted)
+  if (validCodexId(partial.detail?.childAgentId)) detail.childAgentId = partial.detail.childAgentId;
   for (const k of Object.keys(detail)) if (detail[k] === undefined || detail[k] === null) delete detail[k];
   return {
     v: 1,
@@ -72,7 +74,7 @@ export const pathRoots = (root) => {
   return out;
 };
 // Free text that becomes agents[].task / report (and the feed): no absolute path is ever stored.
-const PATH_TEXT_KEYS = ['brief', 'report', 'task', 'error'];
+const PATH_TEXT_KEYS = ['brief', 'report', 'task', 'error', 'topic'];
 export const scrubEventPaths = (ev, opts) => {
   ev.summary = scrubPaths(ev.summary, opts);
   for (const k of PATH_TEXT_KEYS) if (typeof ev.detail?.[k] === 'string') ev.detail[k] = scrubPaths(ev.detail[k], opts);

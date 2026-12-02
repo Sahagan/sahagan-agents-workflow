@@ -58,7 +58,7 @@ const run = async () => {
   const { summarize } = await import('../lib/redact.mjs');
   const { claudeSource } = await import('../lib/source.mjs');
   const { registerThread } = await import('../lib/threads.mjs');
-  const { promptTitle, isInternalPrompt } = await import('../lib/title.mjs');
+  const { promptTitle, isInternalPrompt, briefTopic } = await import('../lib/title.mjs');
 
   let raw = '';
   for await (const chunk of process.stdin) {
@@ -201,12 +201,30 @@ const run = async () => {
       appendEvent({ ...base, kind: 'tool_start', summary: toolSummary(), detail: toolDetail() }, root);
       break;
     case 'PostToolUse':
-    case 'PostToolUseFailure':
+    case 'PostToolUseFailure': {
+      // v1.8.2: the exact topic join — the Agent call's result names the child it started (tool_response.agentId, for a
+      // foreground run when it finishes and for a background launch at once) → that child's topic is THIS call's description
+      let join = {};
+      if (name === 'PostToolUse' && AGENT_TOOLS.has(p.tool_name)) {
+        let res = p.tool_response;
+        if (typeof res === 'string') {
+          try {
+            res = JSON.parse(res);
+          } catch {
+            res = null;
+          }
+        }
+        const child = res && typeof res === 'object' ? res.agentId ?? res.agent_id : null;
+        const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+        const topic = briefTopic(input.description) || briefTopic(String(input.prompt || '').slice(0, 400));
+        if (typeof child === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(child) && topic) join = { childAgentId: child, topic, topicSource: 'join' };
+      }
       appendEvent(
-        { ...base, kind: 'tool_end', summary: toolSummary(), detail: { ...toolDetail(), ok: name === 'PostToolUse', durationMs: p.duration_ms } },
+        { ...base, kind: 'tool_end', summary: toolSummary(), detail: { ...toolDetail(), ok: name === 'PostToolUse', durationMs: p.duration_ms, ...join } },
         root,
       );
       break;
+    }
     case 'Notification':
       appendEvent({ ...base, kind: 'status', summary: p.message || 'ต้องการ input', detail: { state: 'waiting', type: p.notification_type, code: p.message ? undefined : 'needs_input' } }, root);
       break;
@@ -245,6 +263,9 @@ const run = async () => {
         brief = null;
       }
       const task = brief ? [brief.description, brief.prompt].filter(Boolean).join(' — ') : '';
+      // v1.8.2: a GUESS — the oldest brief of this type may belong to a sibling started out of order; the parent's
+      // PostToolUse(Agent) result (exact agent id) corrects it
+      const topic = brief ? briefTopic(brief.description) || briefTopic(brief.prompt) : null;
       // r19: the native subagent's own transcript (<project>/<session>/subagents/agent-<id>.jsonl) for the reader
       if (p.agent_id && p.session_id) {
         const tp = typeof p.agent_transcript_path === 'string' ? p.agent_transcript_path : typeof p.transcript_path === 'string' ? path.join(path.dirname(p.transcript_path), String(p.session_id), 'subagents', `agent-${p.agent_id}.jsonl`) : undefined;
@@ -281,7 +302,7 @@ const run = async () => {
           ...base,
           kind: 'subagent_spawn',
           summary: task || `${p.agent_type || 'subagent'} เริ่มงาน`,
-          detail: { parentAgentId: env.OFFICE_AGENT_ID || p.session_id, agentType: p.agent_type, via: 'subagent', brief: task || undefined, code: task ? undefined : 'subagent_start' },
+          detail: { parentAgentId: env.OFFICE_AGENT_ID || p.session_id, agentType: p.agent_type, via: 'subagent', brief: task || undefined, topic: topic || undefined, topicSource: topic ? 'guess' : undefined, code: task ? undefined : 'subagent_start' },
         },
         root,
       );

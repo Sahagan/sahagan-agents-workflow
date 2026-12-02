@@ -194,6 +194,7 @@
       }
       const team = (s, role, engine, status, activity, extra) => newAgent((extra && extra.agentId) || `${role}-${s.sessionId.slice(5, 9)}-${Math.random().toString(36).slice(2, 5)}`, role, engine, Object.assign({
         sessionId: s.sessionId, parentAgentId: s.agentId, via: engine === 'codex' ? 'bridge' : 'subagent', status, activity, task: O.t('mk.task.api'),
+        topic: O.truncate(O.t('mk.task.api'), 28), topicFull: O.t('mk.task.api'), // v1.8.2: a child's topic (server: lib/reducer.mjs)
         since: iso(-Math.round(Math.random() * 600e3)), startedAt: iso(-900e3), source: s.source,
       }, extra || {}));
       if (SCENE === 'report') {
@@ -250,7 +251,7 @@
       switch (e.kind) {
         case 'session_start':
         case 'subagent_spawn': {
-          const x = newAgent(e.agentId, e.role, e.engine, { task: e.summary, index: d.index || 1, sessionId: d.sessionId || null, parentAgentId: d.parentAgentId || null, via: d.via || null });
+          const x = newAgent(e.agentId, e.role, e.engine, { task: e.summary, index: d.index || 1, sessionId: d.sessionId || null, parentAgentId: d.parentAgentId || null, via: d.via || null, ...(e.kind === 'subagent_spawn' && d.parentAgentId ? { topic: O.truncate(e.summary, 28), topicFull: e.summary } : {}) });
           feed(x, { kind: 'spawn', text: e.summary });
           break;
         }

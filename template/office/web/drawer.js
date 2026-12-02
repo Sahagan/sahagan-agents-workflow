@@ -97,7 +97,12 @@
     if (kind === 'session') renderSessionCard(a);
     // r19: orchestrators are told apart by their session title + source badge, not a "#n" (it counted stale cats too)
     const name = O.roleName(a.role) + (a.index > 1 && a.role !== 'angpao' ? ' #' + a.index : '');
-    $('drTitle').textContent = name;
+    // v1.8.2: a spawned child's header says what it works on ("พายุ #2 · fix checkout totals"); full text on hover
+    const h2 = O.clear($('drTitle'));
+    h2.append(name);
+    if (a.topic && kind !== 'session') h2.append(el('span', { class: 'dr-topic', text: ' · ' + a.topic }));
+    if (a.topicFull && kind !== 'session') h2.title = a.topicFull;
+    else h2.removeAttribute('title');
     O.Sprites.drawAvatar($('drAvatar'), a.role, { dim: a.status === 'limited', anim: running(a) ? 'type' : a.status === 'done' ? 'celebrate' : 'idle' });
     const eng = $('drEngine');
     eng.textContent = O.engineLabel(a.engine);
@@ -233,6 +238,7 @@
   function renderResident() {
     const r = cur.role;
     $('drTitle').textContent = O.roleName(r);
+    $('drTitle').removeAttribute('title');
     O.Sprites.drawAvatar($('drAvatar'), r, { anim: 'sit_sofa' });
     $('drEngine').hidden = true;
     $('drStatus').dataset.state = 'idle';
@@ -247,6 +253,7 @@
     if (!a) {
       // a sleeping / not-yet-arrived อั่งเปา: header from the session alone
       $('drTitle').textContent = O.roleName('angpao');
+      $('drTitle').removeAttribute('title');
       O.Sprites.drawAvatar($('drAvatar'), 'angpao', { anim: 'idle' });
       const eng = $('drEngine');
       eng.textContent = ses ? O.engineLabel(ses.engine) : '';

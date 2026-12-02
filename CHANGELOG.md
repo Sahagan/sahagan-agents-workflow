@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.2] - 2026-12-02
+
+### Added
+- **Every spawned child shows its topic**, for Claude and Codex children: the cat's label on the map ("พายุ #2 · fix checkout totals"), its row in the Monitor ("All cats"), next to the name, and the teammate drawer header. The label shows about 28 characters (cut by grapheme, so Thai marks stay with their consonant). The tooltip, the row's `title` and the drawer header's `title` show the full text, up to 120 characters. The reducer keeps one sanitized `topic` per agent (`office/lib/reducer.mjs`) and sends `topic` and `topicFull` to the UI. An orchestrator session cat has no topic, because its label already shows the session title. The topic comes from these sources, strongest first. Within one rank, the first topic stays:
+  1. **The explicit brief**: the wrapper's `--task` (`spawn.mjs`, also saved as `topic` in the registry), a bridge packet's title or goal (a packet without one gets no topic, never the bare task id), or the parent's own brief once the exact join resolves.
+     - **Claude Agent tool**: `PostToolUse(Agent)`'s `tool_response.agentId` names the child, so that call's `description` becomes the child's topic. The hook sends it as `tool_end` `detail.childAgentId` with `topicSource: "join"`. The join works when the result arrives before the child's `SubagentStart` (a background launch) and when it arrives after the child has finished (a foreground run).
+     - **Codex `spawn_agent`**: the call's `message` (or a `task_name` that is not just a roster role), joined to the child by the result's `agent_id`, `thread_id`, `agent_path`, or the 0.172 v2 result that carries only `task_name` (the canonical `/root/…` path, matched to the child's `session_meta` `agent_path`). If the child was seen first, the watcher sends a topic-only `status` event once. That event changes nothing in the child's state except the topic.
+  2. **A guessed brief**: Claude's `SubagentStart` claims the oldest brief of its type. When two same-type children start out of order, each gets the other's brief until the join above corrects it.
+  3. **The child's own first meaningful prompt.** A later prompt, an acknowledgement, a slash command or an internal tag never replaces it, and a wrapper child's later prompt never overwrites `--task`. A wrapper child's drawer body also keeps its brief now, as subagent and bridge children already did.
+
+  **Codex delegation messages**: the office's delegation note (`office/lib/engines.mjs`, both modes) and `WORKFLOW.md` now tell Codex Angpao to start the `spawn_agent` message with a one-line task title (`Task: …`), then the role brief, ownership and permissions. `messageTopic` (`office/lib/title.mjs`) takes the `Task:` / `งาน:` line first, else the first line that does not start with `Role`, `You are`, `คุณคือ`, `Ownership`, `Permissions` or `Role brief`. A message that is only preamble gives no topic, so the child's own prompt becomes the topic. Before this, the topic was the role-brief preamble ("Role brief: you are …").
+
+  Cleaning (`briefTopic` / `promptTopic` in `office/lib/title.mjs`): internal blocks are stripped, URLs and path tokens are **dropped** (not shortened to a basename), and the text goes through the PDPA redactor. Windows drive paths (`C:\…`, `D:/…`) and UNC paths (`\\server\…`) are dropped too. A preposition left dangling before a dropped path (`in`, `at`, `on`, `ใน`, `ที่` …) goes with it, so "fix totals in src/a.ts" becomes "fix totals". A topic-only `status` event (a late Codex join) sets the topic directly: it never creates a cat, changes its status or extends its `lastTs`. **PDPA:** the redactor cannot detect people's names, so the Agent `description`, `--task` and the `Task:` line must not contain them (README). A brief left with no letters gives no topic. Only the cleaned topic is written to events, the registry and the Codex watcher state.
+
+### Changed
+- **The office canvas uses less CPU when nothing happens.** A hidden tab stops the animation loop (`visibilitychange`) and draws one fresh frame when it comes back. When no cat is walking, working, thinking, waiting, erroring or talking, and nothing is flying and nobody has touched the map for 2 s, the world updates at about 4 fps instead of 14. Reduced motion keeps its 4 fps, and the screenshot mode (`?shot=1`) keeps its fixed pace. The camera still eases on every display frame while it moves.
+
+### Tests
+- `office/test/r23-topic.test.mjs`: topic cleaning, rank precedence, reversed same-type Claude starts corrected by the exact join, a background launch joined before `SubagentStart`, a real `spawn.mjs` run whose child prompt must not overwrite `--task`, a Codex v2 `task_name`-only result that arrives after the child, a spawn result that arrives before the child, a role-only `task_name`, role-brief-shaped `spawn_agent` messages in Thai and English (new and old shape, preamble only), Windows and UNC paths, dangling prepositions, a late topic-only event on a finished child, the Monitor model, and the drawer, canvas and pacing wiring.
+
 ## [1.8.1] - 2026-12-02
 
 ### Fixed
