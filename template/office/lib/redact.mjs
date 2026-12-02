@@ -72,6 +72,22 @@ export const summarize = (input, max = 140) => {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 };
 
+// r21 (r21 QA): absolute paths out of free text — the rule the transcript reader and the feed use.
+// roots: [[absPath, label], …] (workflow root → ".", a project root → its folder name), then home → "~",
+// then any other absolute path → "…/<basename>". Pure string work: callers pass the roots they know.
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const scrubPaths = (input, { roots = [], home = null } = {}) => {
+  let t = String(input ?? '');
+  if (!t.includes('/')) return t;
+  const pairs = roots
+    .filter((r) => Array.isArray(r) && typeof r[0] === 'string' && r[0].length > 1 && r[0].startsWith('/'))
+    .map(([p, label]) => [p.replace(/\/+$/, ''), label]);
+  if (typeof home === 'string' && home.length > 1) pairs.push([home.replace(/\/+$/, ''), '~']);
+  pairs.sort((a, b) => b[0].length - a[0].length); // the most specific root wins
+  for (const [abs, label] of pairs) t = t.replace(new RegExp(`${escRe(abs)}(?=$|[/\\s\`'"),;:\\]])`, 'g'), label);
+  return t.replace(/(^|[\s(`'"=:])((?:\/[\w.@+-]+){2,}\/?)/g, (m, pre, p) => `${pre}…/${p.replace(/\/+$/, '').split('/').pop()}`);
+};
+
 // Redact every string inside a JSON-ish value (for `detail`).
 export const redactDeep = (value, depth = 0) => {
   if (depth > 5) return null;

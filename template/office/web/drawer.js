@@ -95,13 +95,15 @@
       return;
     }
     if (kind === 'session') renderSessionCard(a);
-    const name = O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : '');
+    // r19: orchestrators are told apart by their session title + source badge, not a "#n" (it counted stale cats too)
+    const name = O.roleName(a.role) + (a.index > 1 && a.role !== 'angpao' ? ' #' + a.index : '');
     $('drTitle').textContent = name;
     O.Sprites.drawAvatar($('drAvatar'), a.role, { dim: a.status === 'limited', anim: running(a) ? 'type' : a.status === 'done' ? 'celebrate' : 'idle' });
     const eng = $('drEngine');
     eng.textContent = O.engineLabel(a.engine);
     eng.dataset.engine = a.engine || '';
     eng.hidden = !a.engine;
+    renderSource(a.source || (kind === 'session' && O.Sessions.byId(cur.sessionId) ? O.Sessions.byId(cur.sessionId).source : null));
     $('drStatus').dataset.state = a.status;
     $('drStatusText').textContent = O.STATUS[a.status] || a.status || '—';
     const via = $('drVia');
@@ -172,6 +174,39 @@
     $('drNote').textContent = cur.loadFailed ? O.t('dr.loadFail') : '';
   }
 
+  /** r19: the reader's header — where it runs (pixel badge) + whose log this is: the session title, or the teammate's
+   *  name and its task, under the session it belongs to */
+  function renderReaderHead() {
+    const head = $('drReaderHead');
+    if (!head || !cur) return;
+    O.clear(head);
+    let ses = null;
+    let who = '';
+    let sub = '';
+    if (cur.kind === 'session') {
+      ses = O.Sessions.byId(cur.sessionId);
+      who = ses ? O.sessionTitle(ses) : O.roleName('angpao');
+      sub = O.roleName('angpao') + (ses ? ' · ' + O.t('ses.started', { when: O.sessionWhen(ses.createdAt || ses.updatedAt) }) : '');
+    } else if (cur.kind === 'teammate') {
+      const a = view();
+      ses = a && a.sessionId ? O.Sessions.byId(a.sessionId) : null;
+      who = a ? O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : '') + (a.task ? ' · ' + O.truncate(O.srvText(a.task, a), 60) : '') : '';
+      sub = ses ? O.t('rd.inSession', { title: O.sessionTitle(ses) }) : '';
+    }
+    const src = (ses && ses.source) || (view() && view().source) || null;
+    const badge = src ? O.sourceBadge(src) : null;
+    head.append(badge || '', el('span', { class: 'rd-head-main' }, el('strong', { class: 'rd-head-title', title: (ses && ses.titleFull) || who, text: who }), sub ? el('span', { class: 'rd-head-sub', text: sub }) : ''));
+    head.hidden = !who;
+  }
+  function renderSource(src) {
+    const b = $('drSource');
+    const label = O.sourceLabel ? O.sourceLabel(src) : '';
+    b.hidden = !label;
+    b.dataset.src = src || '';
+    O.clear(b);
+    if (label) b.append(O.srcIcon(src, 9), el('span', { class: 'src-badge-text', text: label }));
+    b.title = label ? O.t('src.aria', { src: label }) : '';
+  }
   /** round 10: the task-type tag ("งาน research") + where it sits for it (task room / living room overflow) */
   function seatOf(agentId) {
     const seats = (state && Array.isArray(state.seats) && state.seats) || (O.Scene && O.Scene.seats ? O.Scene.seats() : []);
@@ -217,6 +252,7 @@
       eng.textContent = ses ? O.engineLabel(ses.engine) : '';
       eng.dataset.engine = ses ? ses.engine : '';
       eng.hidden = !ses;
+      renderSource(ses ? ses.source : null);
       $('drStatus').dataset.state = 'idle';
       $('drStatusText').textContent = ses ? O.t('ses.state.' + ses.state) : '—';
       $('drVia').hidden = true;
@@ -226,17 +262,22 @@
     if (!ses) return;
     const title = O.sessionTitle(ses);
     $('drSesTitle').textContent = title;
-    $('drSesMeta').textContent = [O.t('ses.started', { when: O.sessionWhen(ses.createdAt || ses.updatedAt) }), O.t('ses.state.' + ses.state), O.engineLabel(ses.engine)].join(' · ');
+    $('drSesTitle').title = ses.titleFull || title;
+    $('drSesMeta').textContent = [O.sourceLabel ? O.sourceLabel(ses.source) : '', O.t('ses.started', { when: O.sessionWhen(ses.createdAt || ses.updatedAt) }), O.t('ses.state.' + ses.state), O.engineLabel(ses.engine)].filter(Boolean).join(' · ');
     const team = O.Sessions.teamOf(ses);
     $('drSesTeamTitle').textContent = O.t('ses.teamTitle', { n: team.length });
     const ul = O.clear($('drSesTeam'));
     if (!team.length) ul.append(el('li', { class: 'muted', text: O.t('ses.teamNone') }));
     for (const m of team) ul.append(O.Sessions.memberRow(m));
-    const can = O.Sessions.canPost();
+    const can = O.Sessions.canPost() && !O.isViewer();
     $('drSesEnd').disabled = !can || ses.state === 'ended' || !!ses.pendingEnd;
     $('drSesEnd').setAttribute('aria-label', O.t('ses.endThisAria', { title }));
     $('drSesRename').disabled = !can || ses.state === 'ended';
     $('drSesTalk').disabled = ses.state === 'ended';
+    // r20 (r19 QA): a session that runs in VS Code / a terminal / Codex is driven THERE — the office cannot talk to,
+    // rename or end it (the server would answer "unknown session"), so its buttons are hidden, not just refused
+    const external = !!ses.external || (!!ses.source && ses.source !== 'office');
+    for (const id of ['drSesTalk', 'drSesEnd', 'drSesRename']) $(id).hidden = external;
   }
 
   function renderActions(a) {
@@ -276,7 +317,7 @@
     if (!a) return;
     following = !!on && O.Scene.setFollow(cur.catId || a.agentId);
     if (on && !following) following = O.Scene.setFollow(a.agentId);
-    O.Panel.setTimelineFilter(on ? a.agentId : null, O.roleName(a.role) + (a.index > 1 ? ' #' + a.index : ''));
+    O.Panel.setTimelineFilter(on ? a.agentId : null, O.roleName(a.role) + (a.index > 1 && a.role !== 'angpao' ? ' #' + a.index : ''));
     if (!on) O.Scene.setFollow(null);
     following = !!on;
     renderActions(a);
@@ -337,7 +378,16 @@
     opener = from || document.activeElement;
     $('drawer').hidden = false;
     document.body.classList.add('drawer-open');
+    // r19: opened by clicking a cat (viewer) — the map already follows it, so the Follow button says so
+    if (cur && cur.catId && O.Scene.followingId && O.Scene.followingId() === cur.catId) following = true;
     render();
+    renderReaderHead();
+    // r19: the read-only transcript of THIS cat's session (an orchestrator) or of this agent (a teammate)
+    if (O.Reader) {
+      if (cur && cur.kind === 'session') O.Reader.open({ session: cur.sessionId, role: 'angpao' });
+      else if (cur && cur.kind === 'teammate') O.Reader.open({ agent: cur.agentId, role: (view() || {}).role || null });
+      else O.Reader.close();
+    }
     if (load) {
       loadFull();
       schedulePoll();
@@ -349,6 +399,7 @@
     $('drawer').hidden = true;
     document.body.classList.remove('drawer-open');
     clearTimeout(pollTimer);
+    if (O.Reader) O.Reader.close();
     if (!keepFollow && following) setFollow(false);
     if (opener && document.body.contains(opener) && opener !== $('office')) opener.focus();
     else $('office').focus({ preventScroll: true });
@@ -423,10 +474,16 @@
     setState(s) {
       state = s;
       // don't clobber an inline rename in progress
-      if (isOpen() && !$('drSesTitle').querySelector('input')) render();
+      if (isOpen() && !$('drSesTitle').querySelector('input')) {
+        render();
+        renderReaderHead();
+      }
     },
     relocalize() {
-      if (isOpen()) render();
+      if (isOpen()) {
+        render();
+        renderReaderHead();
+      }
     },
     open,
     openSession,

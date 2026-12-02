@@ -26,10 +26,23 @@
 //   console / spawn child             → OFFICE_ROLE / OFFICE_AGENT_ID from bin/spawn.mjs
 //   office session (all of the above) → OFFICE_SESSION_ID, inherited through every delegation path
 //
+// r19 (viewer):
+//   source        office | vscode | cli on every event (lib/source.mjs: CLAUDE_CODE_ENTRYPOINT "claude-vscode" → vscode,
+//                 "sdk-cli"/"cli" → cli, OFFICE_SOURCE/OFFICE_SESSION_ID → office; the parent process name as a fallback)
+//   thread index  SessionStart / UserPromptSubmit / SubagentStart register the session (or native subagent) in
+//                 .office/cache/threads/ with its transcript_path (a hint the server re-validates) + the first prompt as
+//                 its title — never in events.jsonl
+//   flood fix     a subagent with an EMPTY agent_type is not an Agent-tool subagent (Claude Code's internal helpers fire a
+//                 bare SubagentStop, 8× in the owner's evidence) → no event at all. An unknown non-empty type → the
+//                 generic helper ("unassigned"), never a new อั่งเปา.
+//   SessionEnd    of a VS Code / interactive terminal session → a `status` (code session_end, ended) so the cat leaves at
+//                 once. `claude -p` fires SessionEnd (reason "other") after every run: there it ends a turn, not the
+//                 session (it may be resumed), so the cat walks out by the idle rule instead.
 // Fail-safe: never blocks Claude — prints nothing, always exits 0, hard-stops after 180ms.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import os from 'node:os';
+import { spawn, execFileSync } from 'node:child_process';
 
 const HARD_STOP = setTimeout(() => process.exit(0), 180);
 HARD_STOP.unref?.();
@@ -42,6 +55,8 @@ const run = async () => {
   const { matchRoleId } = await import('../lib/team.mjs');
   const { recordLimit } = await import('../lib/limits.mjs');
   const { summarize } = await import('../lib/redact.mjs');
+  const { claudeSource } = await import('../lib/source.mjs');
+  const { registerThread } = await import('../lib/threads.mjs');
 
   let raw = '';
   for await (const chunk of process.stdin) {
@@ -74,16 +89,43 @@ const run = async () => {
     }
   };
   const typedRole = inSubagent ? matchRoleId(root, p.agent_type) : null;
-  let role = inSubagent ? typedRole || rememberedRole() || 'angpao' : bridgeRole || normalizeRole(env.OFFICE_ROLE);
+  const remembered = inSubagent ? rememberedRole() : null;
+  // r19: empty agent_type = not an Agent-tool subagent (internal helper) → invisible, unless a brief named it earlier
+  if (inSubagent && !String(p.agent_type || '').trim() && !remembered) return;
+  let role = inSubagent ? typedRole || remembered || 'unassigned' : bridgeRole || normalizeRole(env.OFFICE_ROLE);
   const spawned = Boolean(env.OFFICE_AGENT_ID) || inSubagent;
   const officeSessionId = env.OFFICE_SESSION_ID || null;
-  const base = { engine: 'claude', role, agentId, sessionId: p.session_id, officeSessionId };
+  // r19: source — cached per session in the thread index (computed once: one `ps` walk at SessionStart / first prompt)
+  const { getThread } = await import('../lib/threads.mjs');
+  const { findClaudeExe } = await import('../lib/source.mjs');
+  const known = getThread(root, 'claude', p.session_id);
+  const source = known && known.source && !(env.OFFICE_SOURCE === 'office' || env.OFFICE_SESSION_ID)
+    ? known.source
+    : claudeSource(env, {
+      claudeExe: () => (process.platform === 'win32' ? null : findClaudeExe(process.ppid, { ps: (pid) => execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 80 }) })),
+    });
+  const base = { engine: 'claude', role, agentId, sessionId: p.session_id, officeSessionId, source };
+  const indexThread = (patch) => {
+    try {
+      registerThread(root, patch);
+    } catch {
+      /* the reader is a nicety */
+    }
+  };
+  const topLevel = !inSubagent;
   const briefs = path.join(officePaths(root).cache, 'agent-briefs');
 
   const relFile = (f) => {
     if (!f || typeof f !== 'string') return undefined;
     const rel = path.relative(root, f);
-    return rel && !rel.startsWith('..') ? rel : f;
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+    // r20 (r19 QA): never an absolute path in the feed — under home → "~/…", anywhere else → "…/<name>"
+    const home = os.homedir();
+    if (home && path.isAbsolute(f)) {
+      const h = path.relative(home, f);
+      if (h && !h.startsWith('..') && !path.isAbsolute(h)) return `~/${h.split(path.sep).join('/')}`;
+    }
+    return path.isAbsolute(f) ? `…/${path.basename(f)}` : f;
   };
   const toolDetail = () => {
     const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
@@ -118,7 +160,11 @@ const run = async () => {
       /* ignore */
     }
   };
+  // v1.7.1: OFFICE_HOOK_HANDOFF=0 turns the detached handoff refresh off. The test helpers set it: the detached child kept
+  // writing .office/context/ after the hook exited, racing the temp-workspace cleanup (flaky ENOTEMPTY). Turning it off
+  // only skips refreshing handoff.md, which `aw handoff` also writes.
   const regenHandoff = () => {
+    if (env.OFFICE_HOOK_HANDOFF === '0') return;
     try {
       const child = spawn(process.execPath, [path.join(CODE_DIR, 'bin', 'handoff.mjs'), '--quiet'], {
         cwd: root, env: { ...env, OFFICE_WORKSPACE: root }, detached: true, stdio: 'ignore',
@@ -131,10 +177,12 @@ const run = async () => {
 
   switch (name) {
     case 'SessionStart':
+      if (topLevel) indexThread({ engine: 'claude', threadId: p.session_id, agentId, transcriptPath: p.transcript_path, cwd: p.cwd, source, officeSessionId, role });
       appendEvent({ ...base, kind: 'session_start', summary: `session ${p.source || 'startup'}${p.model ? ` · ${p.model}` : ''}` }, root);
       break;
     case 'UserPromptSubmit':
       clearStopped();
+      if (topLevel) indexThread({ engine: 'claude', threadId: p.session_id, agentId, transcriptPath: p.transcript_path, cwd: p.cwd, source, officeSessionId, role, title: p.prompt });
       appendEvent({ ...base, kind: 'prompt', summary: p.prompt, detail: { spawned: spawned || undefined, source: p.source } }, root);
       break;
     case 'PreToolUse':
@@ -159,6 +207,14 @@ const run = async () => {
       break;
     case 'Stop':
     case 'SessionEnd':
+      // r19: a VS Code / interactive terminal session ended → its cat leaves now (see the header for `claude -p`)
+      // CLAUDE_CODE_ENTRYPOINT is inherited (a `claude -p` under a VS Code session says claude-vscode), so the payload's
+      // `reason` decides: `claude -p` ends every run with "other" (verified 2.1.333) → the idle rule; an interactive exit
+      // (prompt_input_exit / logout / clear) or the real extension (process-detected source vscode) → leave now
+      if (name === 'SessionEnd' && topLevel && !spawned && (source === 'vscode' || ['prompt_input_exit', 'logout', 'clear'].includes(p.reason))) {
+        appendEvent({ ...base, kind: 'status', summary: '', detail: { code: 'session_end', ended: true, reason: typeof p.reason === 'string' ? p.reason.slice(0, 40) : undefined } }, root);
+        indexThread({ engine: 'claude', threadId: p.session_id, ended: true });
+      }
       if (name === 'SessionEnd' && stoppedAlready()) {
         clearStopped();
         if (!spawned) regenHandoff();
@@ -184,6 +240,11 @@ const run = async () => {
         brief = null;
       }
       const task = brief ? [brief.description, brief.prompt].filter(Boolean).join(' — ') : '';
+      // r19: the native subagent's own transcript (<project>/<session>/subagents/agent-<id>.jsonl) for the reader
+      if (p.agent_id && p.session_id) {
+        const tp = typeof p.agent_transcript_path === 'string' ? p.agent_transcript_path : typeof p.transcript_path === 'string' ? path.join(path.dirname(p.transcript_path), String(p.session_id), 'subagents', `agent-${p.agent_id}.jsonl`) : undefined;
+        indexThread({ engine: 'claude', threadId: p.agent_id, parentThreadId: p.session_id, agentId: p.agent_id, parentAgentId: env.OFFICE_AGENT_ID || p.session_id, transcriptPath: tp, source, officeSessionId, role, title: brief ? brief.description : p.agent_type });
+      }
       // generic subagent type → the teammate named in the brief (description first: it is what the caller titled it)
       if (inSubagent && !typedRole && brief) {
         const byText = matchRoleId(root, brief.description) || matchRoleId(root, String(brief.prompt || '').slice(0, 200));
@@ -196,6 +257,18 @@ const run = async () => {
           } catch {
             /* later events of this subagent fall back to angpao */
           }
+        }
+      }
+      // r20b (QA r20): remember EVERY visible subagent, so its SubagentStop is not dropped by the flood fix when
+      // Claude Code sends it with an empty agent_type (the cat would stay "thinking" and pin the office size)
+      if (inSubagent && roleFile && role !== 'angpao') {
+        try {
+          if (!fs.existsSync(roleFile)) {
+            fs.mkdirSync(path.dirname(roleFile), { recursive: true });
+            fs.writeFileSync(roleFile, JSON.stringify({ role, agentType: p.agent_type || null }));
+          }
+        } catch {
+          /* the reducer still settles it when its session ends */
         }
       }
       appendEvent(

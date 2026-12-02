@@ -50,6 +50,13 @@ Claude's Bash tool times out after 2 minutes by default — for long work use --
 // Verified 2026-12-01: Claude Code's Bash tool sets CLAUDECODE=1; a Codex shell has CODEX_THREAD_ID / CODEX_SANDBOX.
 const callerEngine = (env) => env.OFFICE_ENGINE || (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_MANAGED_BY_NPM ? 'codex' : env.CLAUDECODE ? 'claude' : null);
 
+// v1.7.0: images of a finished dispatch (a Codex worker's generated picture is copied into .office/generated/) as absolute
+// paths — the office shows an image in a chat when the agent's reply names its path.
+export const imagesOf = (root, r) => (r?.media || []).map((m) => path.resolve(path.dirname(root), m.path));
+const printImages = (list) => {
+  if (list.length) console.log(`\n🖼️ images (to show one to the user, put its path in your reply):\n${list.join('\n')}`);
+};
+
 const printRequest = (r) => {
   const b = r.budget ? ` · budget ${r.budget.used}/${r.budget.max} (left ${r.budget.remaining})` : '';
   console.log(`${r.taskId}  ${r.toRole}@${r.toEngine}  [${r.status}]  ${r.createdAt || ''}${b}\n   ${r.summary}${r.replySummary ? `\n   ↳ ${r.replySummary}` : ''}`);
@@ -80,6 +87,7 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
     const run = pairRuns(readLedger(root)).reverse().find((x) => x.runId === r.reqId);
     const reply = run?.finished ? replyText(root, run.finished) : '';
     if (reply) console.log(`\n${reply}`);
+    printImages(imagesOf(root, r));
     return r.status === 'failed' ? 1 : 0;
   }
 
@@ -104,7 +112,8 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
     maxAttachments: mediaConfig(config).maxAttachments,
     // inside an office session (OFFICE_SESSION_ID, or any office-launched agent: OFFICE_AGENT_ID) --project must be a
     // writable allowed root (read-only roles: readable) and every --source readable (r9 QA, round 11 extra folders)
-    confine: env.OFFICE_SESSION_ID || env.OFFICE_AGENT_ID ? accessRoots(root) : null,
+    // r19: viewer mode → the user's own session tree, confined like outside the office (none)
+    confine: (env.OFFICE_SESSION_ID || env.OFFICE_AGENT_ID) && config.mode !== 'viewer' ? accessRoots(root) : null,
     // office session + caller agent (set by bin/spawn.mjs for console turns; inherited by nested runs)
     from: { role: env.OFFICE_ROLE || 'angpao', engine: callerEngine(env), via: 'aw ask', sessionId: env.OFFICE_SESSION_ID, agentId: env.OFFICE_AGENT_ID },
   });
@@ -133,7 +142,8 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
     return 0;
   }
   if (args.json) {
-    console.log(JSON.stringify({ taskId: packet.taskId, provider, packet: file, exitCode: res.code, report: res.report, reply: res.reply }, null, 2));
+    const images = dryRun ? [] : imagesOf(root, bridgeView(root, { limit: 50 }).requests.find((x) => x.taskId === packet.taskId));
+    console.log(JSON.stringify({ taskId: packet.taskId, provider, packet: file, exitCode: res.code, report: res.report, reply: res.reply, images }, null, 2));
     return res.code ?? 1;
   }
   const rep = res.report || {};
@@ -145,10 +155,12 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
     console.error(`❌ bridge rejected: ${rep.error}`);
     return res.code ?? 2;
   }
-  const after = bridgeView(root, { limit: 50 }).budget.tasks.find((b) => b.taskId === packet.taskId);
+  const view = bridgeView(root, { limit: 50 });
+  const after = view.budget.tasks.find((b) => b.taskId === packet.taskId);
   console.error(`bridge: ${rep.status || `exit ${res.code}`} · taskStatus ${rep.taskStatus || 'unverified'} (not QA)${after ? ` · budget ${after.used}/${after.max}, left ${after.remaining}` : ''}`);
   if (res.reply) console.log(res.reply);
   else if (res.stderr) console.error(res.stderr);
+  printImages(imagesOf(root, view.requests.find((x) => x.taskId === packet.taskId)));
   return res.code ?? 1;
 };
 

@@ -4,6 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// v1.7.1: hooks spawned by tests inherit this → no detached `handoff.mjs` refresh racing the temp-dir cleanup
+// (hooks/claude-hook.mjs regenHandoff). The one test that checks the refresh itself clears it explicitly.
+process.env.OFFICE_HOOK_HANDOFF = '0';
+
 export const OFFICE_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const TEMPLATE_DIR = path.resolve(OFFICE_DIR, '..');
 
@@ -13,6 +17,15 @@ export const tmpWorkspace = () => {
   for (const f of ['orchestrator', 'dev-lead', 'qa-lead', 'uxui-designer', 'researcher']) fs.writeFileSync(path.join(dir, 'persona', `${f}.md`), `synthetic persona ${f}`);
   fs.mkdirSync(path.join(dir, 'projects'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true });
+  // r19: the default office mode is "viewer"; the legacy suite exercises the console → pinned here. Viewer tests call
+  // viewerWorkspace() (or write their own office/config.json).
+  fs.mkdirSync(path.join(dir, 'office'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'office', 'config.json'), JSON.stringify({ mode: 'console' }));
+  return dir;
+};
+export const viewerWorkspace = (extra = {}) => {
+  const dir = tmpWorkspace();
+  fs.writeFileSync(path.join(dir, 'office', 'config.json'), JSON.stringify({ mode: 'viewer', ...extra }));
   return dir;
 };
 

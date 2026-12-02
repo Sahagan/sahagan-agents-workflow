@@ -44,7 +44,7 @@ const fixture = ({ text = JSONC } = {}) => {
   fs.mkdirSync(path.join(parent, 'lib2'), { recursive: true });
   const wsFile = path.join(parent, 'ws.code-workspace');
   fs.writeFileSync(wsFile, text);
-  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ port: 4777, lang: 'en' }, null, 2));
+  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console', port: 4777, lang: 'en' }, null, 2));
   return { base, home, parent, root, wsFile, app: path.join(parent, 'app'), lib2: path.join(parent, 'lib2'), site: path.join(home, 'proj', 'site'), docs: path.join(home, 'proj', 'docs') };
 };
 const rm = (f) => fs.rmSync(f.base, { recursive: true, force: true });

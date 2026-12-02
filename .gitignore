@@ -22,3 +22,8 @@ Thumbs.db
 *.ttc
 *.woff
 *.woff2
+
+# r20b: the generated SOURCE atlases of the office art pipeline (~19 MB) stay out of git. The build scripts, the
+# built sheets and web/assets are committed; how to get / regenerate the sources: template/office/tools/sprites/README.md
+template/office/tools/sprites/world/source/*.png
+template/office/tools/sprites/cats/source/*.png

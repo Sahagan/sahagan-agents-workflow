@@ -21,7 +21,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { requireWorkspace, parseArgs, CODE_DIR, ensureGitignore, normalizeRole, isOfficeContext, officePaths, readJson } from '../lib/paths.mjs';
+import { requireWorkspace, parseArgs, CODE_DIR, ensureGitignore, normalizeRole, proposesHere, officePaths, readJson } from '../lib/paths.mjs';
 import { writeHandoff, ensureNotes, pickContinueRole } from '../lib/handoff.mjs';
 import { readEvents, appendEvent } from '../lib/events.mjs';
 import { reduce } from '../lib/reducer.mjs';
@@ -51,6 +51,9 @@ export const previousSessionState = (root, env = process.env) => {
 // (a claude→claude continuation used to say "the previous codex session").
 export const previousSessionEngine = (root, env = process.env) => {
   if (env.OFFICE_ENGINE === 'claude' || env.OFFICE_ENGINE === 'codex') return env.OFFICE_ENGINE;
+  // v1.7.1: run from an engine's own terminal session (not the office) → that engine
+  if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX) return 'codex';
+  if (env.CLAUDECODE === '1') return 'claude';
   const last = previousSession(root, env);
   return last && (last.engine === 'claude' || last.engine === 'codex') ? last.engine : null;
 };
@@ -58,7 +61,9 @@ export const previousSessionEngine = (root, env = process.env) => {
 // r16c ❌1: a continuation is a one-shot → Claude runs with the plain text input (exactly a `claude -p`), and its stdin
 // comes from stdinFor(argv) so the two always agree (it used to send text into a --input-format stream-json argv → exit 1).
 export const startContinuation = (root, { to = 'codex', role, dryRun = false, previous = null, from = null, access = 'standard', spawnImpl = spawn } = {}) => {
-  const src = from === 'claude' || from === 'codex' ? from : to === 'codex' ? 'claude' : 'codex';
+  // v1.7.1: unknown source (a bare terminal, no office session) → a neutral "previous session", never a guessed engine
+  const src = from === 'claude' || from === 'codex' ? from : null;
+  const srcLabel = src || 'previous session';
   if (dryRun) {
     // preview only: nothing is written (no handoff.md, no event)
     const r = normalizeRole(role || pickContinueRole(reduce(readEvents(root, { limit: 3000 }), { now: Date.now() }).agents));
@@ -68,10 +73,10 @@ export const startContinuation = (root, { to = 'codex', role, dryRun = false, pr
   const r = normalizeRole(role || picked);
   const argv = chatCommand({ engine: to, role: r, mode: 'work', root, cwd: root, access, input: 'text' });
   const agentId = `handoff-${r}-${to}-${Date.now().toString(36)}`;
-  appendEvent({ engine: to, role: r, agentId, kind: 'handoff', summary: `handoff ${src} → ${to} (${r})`, detail: { from: src, to } }, root);
+  appendEvent({ engine: to, role: r, agentId, kind: 'handoff', summary: `handoff ${srcLabel} → ${to} (${r})`, detail: { from: src, to } }, root);
   // persona + the handoff just written + notes + the explicit state of the previous session (lib/continue.mjs)
   const prompt = buildPrompt(root, r, CONTINUE_INSTRUCTION(src, to, { previous }), { access, engine: to });
-  const child = spawnImpl(process.execPath, [path.join(CODE_DIR, 'bin', 'spawn.mjs'), '--tee', '--stdin', '--workspace', root, '--role', r, '--engine', to, '--agent-id', agentId, '--task', `handoff ${src}→${to}`, '--', ...argv], {
+  const child = spawnImpl(process.execPath, [path.join(CODE_DIR, 'bin', 'spawn.mjs'), '--tee', '--stdin', '--workspace', root, '--role', r, '--engine', to, '--agent-id', agentId, '--task', `handoff ${srcLabel}→${to}`, '--', ...argv], {
     cwd: root,
     env: { ...process.env, OFFICE_WORKSPACE: root },
     stdio: ['pipe', 'inherit', 'inherit'],
@@ -84,8 +89,8 @@ export const startContinuation = (root, { to = 'codex', role, dryRun = false, pr
 // What `continue` does here: 'refuse_ending' | 'propose' | 'spawn'
 export const continueAction = (root, env = process.env, { fullTurn = (r) => fullTurnChat(r) } = {}) => {
   if (env.OFFICE_SESSION_ENDING === '1') return 'refuse_ending';
-  const office = isOfficeContext(env) || Boolean(env.OFFICE_BRIDGE_ROLE) || Number(env.AGENT_BRIDGE_DELEGATION_DEPTH || 0) > 0;
-  if (!office) return 'spawn';
+  // r19: viewer mode → an office-launched env acts like outside the office: the continuation runs directly
+  if (!proposesHere(root, env)) return 'spawn';
   return fullTurn(root) ? 'spawn' : 'propose';
 };
 

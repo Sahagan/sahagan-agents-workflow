@@ -171,6 +171,8 @@ test('server: an approved handoff card opens the continuation chat (handoff + pr
     const bad = writeHandoffProposal(root, { to: 'claude', role: 'nobody-here', by: {} });
     await waitFor(async () => (await req('GET', '/api/proposals')).body.proposals.some((p) => p.id === bad));
     assert.equal((await req('POST', `/api/proposals/${bad}`, { decision: 'approve' })).status, 409, 'invalid → cannot be approved');
+    // v1.7.1 flake: let the continuation turn (detached spawn wrapper) finish before the temp workspace is removed
+    await waitFor(() => srv.chats.running() === 0 && srv.chats.all().every((c) => !c.child));
   } finally {
     await srv.close();
     restore();

@@ -196,7 +196,7 @@ export const deleteUpload = (root, id) => {
   return true;
 };
 
-// Remove uploads (and bridge attachment copies) older than olderThanMs (0 = everything). Returns the count.
+// Remove uploads (and bridge attachment copies, generated-image copies) older than olderThanMs (0 = everything). Returns the count.
 export const cleanUploads = (root, { olderThanMs = 0, now = Date.now() } = {}) => {
   let removed = 0;
   const sweep = (dir, depth = 0) => {
@@ -231,6 +231,7 @@ export const cleanUploads = (root, { olderThanMs = 0, now = Date.now() } = {}) =
   };
   sweep(uploadsDir(root));
   sweep(bridgeAttachmentsDir(root));
+  sweep(path.join(officePaths(root).dir, 'generated')); // v1.7.0: copies of Codex-generated images (lib/codex-images.mjs)
   return removed;
 };
 

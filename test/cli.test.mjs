@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = path.resolve(fileURLToPath(new URL('../scripts/cli.js', import.meta.url)));
 const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
-const GIT_ENV = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
+// r19 (QA r18 ❌ flaky ENOTEMPTY in .git): no detached auto-maintenance / gc from the test's own git calls either
+const GIT_ENV = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0' };
 const aw = (args, cwd) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, ...GIT_ENV } });
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-cli-')));
 const RUNTIME = ['context/agent-bridge-packets/ASK-1.json', 'context/agent-bridge-runs/ASK-1.stdout.txt', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge-ledger.jsonl.mutex', 'context/agent-bridge.lock', 'context/agent-bridge.lock.1', '.office/events.jsonl'];
@@ -21,7 +22,7 @@ const writeRuntime = (wf) => {
     fs.writeFileSync(path.join(wf, f), '{"goal":"synthetic task text"}\n');
   }
 };
-const gitStatus = (wf) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: wf, encoding: 'utf8' }).stdout.trim();
+const gitStatus = (wf) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: wf, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } }).stdout.trim();
 
 test('aw init (with office): runtime paths gitignored before the first commit; no sprite dev tool copied', { skip: !HAVE_GIT && 'git missing' }, () => {
   const parent = tmp();
@@ -36,7 +37,7 @@ test('aw init (with office): runtime paths gitignored before the first commit; n
     writeRuntime(wf);
     assert.equal(gitStatus(wf), '', 'a dispatch leaves git status clean');
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -67,7 +68,7 @@ test('aw upgrade: merges .claude/settings.json (user permission + statusLine kep
     writeRuntime(wf);
     assert.equal(gitStatus(wf), '', 'runtime data ignored after upgrade');
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -123,7 +124,7 @@ test('aw init records the chosen language in office/config.json; upgrade of an o
     assert.equal(readCfg(wf).lang, 'th');
     assert.equal(readCfg(wf).maxConcurrentChats, 5, 'user setting kept');
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -166,7 +167,7 @@ test('aw office --font: rejects bad files (localized), installs a font, serves i
     assert.equal(readCfg(wf).font, undefined);
   } finally {
     if (office) await office.stop();
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -211,7 +212,7 @@ test('aw office --clean-uploads [--older-than]: removes old uploads + bridge cop
     assert.deepEqual(fs.readdirSync(up), []);
     if (HAVE_GIT) assert.equal(gitStatus(wf), '', 'uploads never show up in git');
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -255,8 +256,8 @@ test('aw office --allow / --folders / --disallow: extra folders in office/config
     assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, []);
     assert.equal(aw(['office', '--disallow', extra], wf).status, 1, 'not listed');
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
-    fs.rmSync(extra, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    fs.rmSync(extra, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -270,8 +271,16 @@ test('aw persona: add (dry-run / --yes) → list / show / remove through the wor
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Would write:/);
     assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
-    // inside an office session: a proposal, never the files (even with --yes)
     const env = { ...process.env, OFFICE_SESSION_ID: 'chat_abcd1234', OFFICE_AGENT_ID: 'angpao-claude-x', OFFICE_WORKSPACE: wf };
+    // r19: a new workspace is in viewer mode → an office env acts like outside the office (no card nobody could approve)
+    const cfgFile = path.join(wf, 'office', 'config.json');
+    assert.equal(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).mode, 'viewer');
+    r = spawnSync(process.execPath, [CLI, ...add, '--dry-run'], { cwd: wf, encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Would write:/);
+    assert.doesNotMatch(r.stdout, /proposal prop_/);
+    // the legacy console: inside an office session a proposal, never the files (even with --yes)
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')), mode: 'console' }, null, 2));
     r = spawnSync(process.execPath, [CLI, ...add, '--yes'], { cwd: wf, encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /proposal prop_/);
@@ -285,6 +294,44 @@ test('aw persona: add (dry-run / --yes) → list / show / remove through the wor
     assert.equal(aw(['persona', 'remove', 'kanom', '--yes'], wf).status, 0);
     assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
   } finally {
-    fs.rmSync(parent, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+// r21 (QA r21): --lang en writes English subagent names + descriptions (Claude Code's subagent_type IS the frontmatter
+// name) and English subagent_type examples in CLAUDE.md; --lang th keeps the Thai ones. aw upgrade keeps them, with no churn.
+test('aw init / upgrade: .claude/agents names and CLAUDE.md examples follow --lang', () => {
+  const parent = tmp();
+  const THAI = /[฀-๿]/;
+  const front = (wf, f) => /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(path.join(wf, '.claude', 'agents', f), 'utf8'))[1];
+  const nameOf = (wf, f) => /^name: (.+)$/m.exec(front(wf, f))[1];
+  try {
+    for (const lang of ['th', 'en']) assert.equal(aw(['init', `n-${lang}`, parent, '--yes', '--lang', lang, '--tool', 'both', '--no-office', '--no-skills'], parent).status, 0);
+    const en = path.join(parent, 'workspace-n-en', 'agents-workflow');
+    const th = path.join(parent, 'workspace-n-th', 'agents-workflow');
+    const EN = { 'dev-lead.md': 'Phayu Dev Lead', 'qa-lead.md': 'Taifoon QA Lead', 'uxui-designer.md': 'Timsum UX/UI Designer', 'researcher.md': 'Bonus Researcher' };
+    const TH = { 'dev-lead.md': 'พายุ Dev Lead', 'qa-lead.md': 'ใต้ฝุ่น QA Lead', 'uxui-designer.md': 'ติ่มซำ UX/UI Designer', 'researcher.md': 'โบนัส Researcher' };
+    for (const [f, n] of Object.entries(EN)) {
+      assert.equal(nameOf(en, f), n);
+      assert.ok(!THAI.test(fs.readFileSync(path.join(en, '.claude', 'agents', f), 'utf8')), `${f}: no Thai in an English workspace`);
+      assert.equal(nameOf(th, f), TH[f]);
+    }
+    assert.match(front(en, 'researcher.md'), /^tools: Read, Glob, Grep, WebSearch, WebFetch$/m, 'tool limits kept');
+    const enClaude = fs.readFileSync(path.join(en, 'CLAUDE.md'), 'utf8');
+    for (const n of Object.values(EN)) assert.ok(enClaude.includes(`"${n}"`), `CLAUDE.md example ${n}`);
+    for (const n of Object.values(TH)) assert.ok(!enClaude.includes(n));
+    for (const n of Object.values(TH)) assert.ok(fs.readFileSync(path.join(th, 'CLAUDE.md'), 'utf8').includes(`"${n}"`));
+    // upgrade (en): names stay English and the agent files are not reported as changed
+    const up = aw(['upgrade', en, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.ok(!/\.claude\/agents\//.test(up.stdout), `no agent-file churn:\n${up.stdout}`);
+    for (const [f, n] of Object.entries(EN)) assert.equal(nameOf(en, f), n);
+    // upgrade switches language → names follow
+    assert.equal(aw(['upgrade', th, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent).status, 0);
+    for (const [f, n] of Object.entries(EN)) assert.equal(nameOf(th, f), n);
+    assert.equal(aw(['upgrade', th, '--yes', '--lang', 'th', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent).status, 0);
+    for (const [f, n] of Object.entries(TH)) assert.equal(nameOf(th, f), n);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

@@ -4,7 +4,7 @@
  * Usage:
  *   aw init <project-name> [workspace-parent-dir] [--office|--no-office] [--yes] [--lang th|en] [--tool claude|codex|both] [--no-skills]
  *   aw upgrade [agents-workflow-path] [--office|--no-office] [--yes] [--lang th|en] [--tool …] [--no-skills] [--no-self-update]
- *   aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]
+ *   aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none] [--rotate-token]
  *   aw office --clean-uploads [--older-than 7d]
  *   aw office --folders | --allow <folder> [--read|--write] | --disallow <folder>
  *   aw office --draw <persona-id> [--dry-run]
@@ -25,7 +25,7 @@ const UXUI_SKILL_REPO       = 'https://github.com/nextlevelbuilder/ui-ux-pro-max
 const ADDYOSMANI_SKILL_REPO = 'https://github.com/addyosmani/agent-skills.git'
 
 // Flags may appear anywhere; positional arguments keep their old meaning.
-const BOOL_FLAGS  = ['office', 'no-office', 'yes', 'no-skills', 'no-self-update', 'no-open', 'install', 'uninstall-hooks', 'clean-uploads', 'dry-run', 'help', 'version', 'folders', 'read', 'write']
+const BOOL_FLAGS  = ['office', 'no-office', 'yes', 'no-skills', 'no-self-update', 'no-open', 'install', 'uninstall-hooks', 'clean-uploads', 'dry-run', 'help', 'version', 'folders', 'read', 'write', 'rotate-token']
 const VALUE_FLAGS = ['lang', 'tool', 'workspace', 'port', 'font', 'older-than', 'draw', 'allow', 'disallow']
 
 function parseCli(argv) {
@@ -297,8 +297,10 @@ function isNewer(latest, current) {
 // Round 14: git on the workflow folder — an office agent may have planted config in a repo there, so fsmonitor, hooks,
 // pagers, editors, external diff and prompts are off, GIT_DIR-style overrides from the environment are dropped, and
 // no shell is involved (argv). (The user's global/system config still applies: it is not agent-writable.)
+// r19 (QA r18 ❌ flaky ENOTEMPTY): automatic maintenance / gc are off too — git ≥ 2.4x may detach a background
+// maintenance run after a commit that keeps writing .git/objects after `aw` returned.
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.editor=false',
-  '-c', 'diff.external=', '-c', 'core.sshCommand=false', '-c', 'safe.bareRepository=explicit']
+  '-c', 'diff.external=', '-c', 'core.sshCommand=false', '-c', 'safe.bareRepository=explicit', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0']
 function gitEnv() {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (/^GIT_/.test(k) && !/^GIT_(CONFIG_GLOBAL|AUTHOR_|COMMITTER_)/.test(k)) delete env[k]
@@ -347,8 +349,8 @@ function isUserData(relPath) {
 
 const isOfficePath = relPath => relPath.replace(/\\/g, '/').startsWith('office/')
 const isRuntimeJunk = relPath => /(^|\/)(__pycache__|node_modules)(\/|$)|\.pyc$|\.DS_Store$/.test(relPath.replace(/\\/g, '/'))
-// Package-development tools (sprite generator + preview.png): never copied into a workspace or published
-const isDevOnly = relPath => /^(office\/)?tools\/sprites(\/|$)/.test(relPath.replace(/\\/g, '/'))
+// Package-development tools (sprite generator + preview.png, r20 layout generator): never copied into a workspace or published
+const isDevOnly = relPath => /^(office\/)?tools(\/|$)/.test(relPath.replace(/\\/g, '/'))
 
 // ─── Virtual Office (template/office/) ────────────────────────────────────────
 
@@ -484,7 +486,70 @@ function toolLabel(m, tool) {
   return { claude: m.toolClaude, codex: m.toolCodex, both: m.toolBoth }[tool]
 }
 
+// r21 (QA r21): Claude Code subagent types are the frontmatter `name:` of .claude/agents/*.md, so an English
+// workspace gets English agent files (the template ships the Thai ones). The office maps both name sets to roles
+// (lib/paths.mjs roleFromText: "Phayu" / "พายุ", "Dev Lead" …). A frontmatter file cannot take the language
+// directive (it must start with "---"), so the whole file is written in English.
+const AGENT_LEAF_EN = 'Use interconnect/model-budget-policy.md: a teammate is a leaf. Do not call agents or CLIs yourself. Follow the worker contract with the role brief you were given; do not reload the session or the whole memory. Set model and effort by the budget; never inherit them from the main session.'
+const AGENT_FILES_EN = {
+  'dev-lead.md': {
+    name: 'Phayu Dev Lead',
+    head: 'description: Senior Dev Lead, son of Angpao — use for technical architecture, implementation and code review',
+    who: 'Phayu', persona: 'persona/dev-lead.md', what: 'the full persona and guidelines',
+    steps: ['Read `persona/dev-lead.md`', 'Read the related project files before implementing', 'Plan the approach before coding', 'Run lint / type checks before reporting done'],
+  },
+  'qa-lead.md': {
+    name: 'Taifoon QA Lead',
+    head: 'description: QA Lead, wife of Angpao — use for code review, quality gates and test strategy (read-only)',
+    who: 'Taifoon', persona: 'persona/qa-lead.md', what: 'the full persona and review checklist',
+    steps: ['Read `persona/qa-lead.md`', 'Read every changed file — skip nothing', 'Check against the checklist in the persona', 'Report: ✅ pass / ⚠️ should fix / ❌ must fix, with file:line references'],
+    tail: 'This role is **read-only** — never modify files.',
+  },
+  'uxui-designer.md': {
+    name: 'Timsum UX/UI Designer',
+    head: 'description: UX/UI Designer, daughter of Angpao — use for UI components, design systems, accessibility and visual design',
+    who: 'Timsum', persona: 'persona/uxui-designer.md', what: 'the full persona and guidelines',
+    steps: ['Read `persona/uxui-designer.md`', 'Read `.claude/skills/ui-ux-pro-max/SKILL.md` (UI/UX Pro Max Skill) — **required every time**', 'Look at the existing components in the project before creating new ones', 'Check the design tokens the project uses', 'Implement following the accessibility checklist in the persona'],
+  },
+  'researcher.md': {
+    name: 'Bonus Researcher',
+    head: 'description: Research Specialist, youngest son of Angpao — use for research, information synthesis, comparing options and summarizing documents (read-only)\ntools: Read, Glob, Grep, WebSearch, WebFetch',
+    who: 'Bonus', persona: 'persona/researcher.md', what: 'the full persona and guidelines',
+    steps: ['Read `persona/researcher.md`', 'Read the relevant sources before concluding; keep facts and assumptions clearly apart', 'Cite the source of every conclusion (file + line, or URL)', 'Send a short, to-the-point report with options someone can decide on — do not edit project files'],
+  },
+}
+const THAI_AGENT_NAMES = { 'พายุ Dev Lead': 'Phayu Dev Lead', 'ใต้ฝุ่น QA Lead': 'Taifoon QA Lead', 'ติ่มซำ UX/UI Designer': 'Timsum UX/UI Designer', 'โบนัส Researcher': 'Bonus Researcher' }
+
+// The bytes a template file should have in a workspace of this language (null = the template file as is).
+function localizedTemplate(relPath, lang) {
+  if (lang !== 'en') return null
+  const norm = relPath.replace(/\\/g, '/')
+  const m = /^\.claude\/agents\/([^/]+\.md)$/.exec(norm)
+  const a = m && AGENT_FILES_EN[m[1]]
+  if (!a) return null
+  return Buffer.from(
+    `---\nname: ${a.name}\n${a.head}\n---\n\nYou are **${a.who}** — read \`${a.persona}\` for ${a.what} before every task.\n\n${AGENT_LEAF_EN}\n\n\n` +
+    `When you take a task:\n${a.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n${a.tail ? `\n${a.tail}\n` : ''}`,
+    'utf8')
+}
+
+// English agent files + the subagent_type examples in CLAUDE.md follow the workspace language. Idempotent.
+function applyAgentNames(dir, lang) {
+  if (lang !== 'en') return
+  for (const file of Object.keys(AGENT_FILES_EN)) {
+    const rel = `.claude/agents/${file}`
+    if (existsSync(join(dir, rel))) writeFileSync(join(dir, rel), localizedTemplate(rel, lang))
+  }
+  const claudeMd = join(dir, 'CLAUDE.md')
+  if (existsSync(claudeMd)) {
+    let text = readFileSync(claudeMd, 'utf8')
+    for (const [th, en] of Object.entries(THAI_AGENT_NAMES)) text = text.split(`"${th}"`).join(`"${en}"`)
+    writeFileSync(claudeMd, text, 'utf8')
+  }
+}
+
 function applyLanguageDirective(dir, lang) {
+  applyAgentNames(dir, lang)
   if (lang === 'th') return
 
   const directive =
@@ -767,7 +832,7 @@ async function upgradeWorkflow(targetPath = '.') {
     if (!existsSync(dstPath)) {
       toUpdate.push({ relPath, srcPath, dstPath, isNew: true })
     } else {
-      const a = readFileSync(srcPath)
+      const a = localizedTemplate(relPath, lang) || readFileSync(srcPath)
       const b = readFileSync(dstPath)
       if (!a.equals(b)) toUpdate.push({ relPath, srcPath, dstPath, isNew: false })
     }
@@ -909,6 +974,7 @@ async function officeCommand() {
   console.log(m.officeStarting)
   const serverArgs = [join(dir, 'office', 'server.mjs'), '--workspace', dir]
   if (flags.port !== undefined) serverArgs.push('--port', String(flags.port))
+  if (flags['rotate-token']) serverArgs.push('--rotate-token')
   const child = spawn(process.execPath, serverArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] })
   child.on('message', msg => { if (msg && msg.ready && !flags['no-open']) openBrowser(msg.url) })
   const forward = sig => () => { try { child.kill(sig) } catch { /* gone */ } }
@@ -1194,11 +1260,13 @@ function showHelp() {
   console.log('    Upgrades office/ when installed; offers to install it otherwise (default no).')
   console.log('    Path defaults to ./agents-workflow if not specified.')
   console.log('')
-  console.log('  aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]')
+  console.log('  aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none] [--rotate-token]')
   console.log('  aw office --clean-uploads [--older-than 7d]')
   console.log('  aw office --draw <persona-id> [--dry-run]')
   console.log('    Start the Virtual Office (127.0.0.1 only) and open it in the browser.')
   console.log('    --install adds it to an existing workspace.')
+  console.log('    The UI token is kept per workspace (~/.agents-workflow/office-state/, owner-only), so open tabs')
+  console.log('    keep working after a restart; --rotate-token makes a new one (old tabs must open the new link).')
   console.log('    --draw sends a custom sprite sheet task to timsum@codex. --dry-run validates the packet.')
   console.log('    --font uses your own .ttf/.otf/.woff/.woff2 (≤ 20 MB), copied to .office/fonts/ (local only,')
   console.log('    never committed or published); --font none removes it. UI language = the workspace language.')
@@ -1327,6 +1395,10 @@ switch (command) {
   case 'handoff':
     passthrough('handoff.mjs')
     break
+  case 'spawn':
+    // r19: aw spawn --role <id> --engine claude|codex --task "…" [--parent-session <id>] [--cwd <dir>] -- <command…>
+    passthrough('spawn.mjs')
+    break
   case 'doctor':
     doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
     break
@@ -1350,6 +1422,7 @@ switch (command) {
     console.log('  aw persona add|list|show|remove        Manage office personas')
     console.log('  aw workspace add|list|remove           Folders of the VS Code workspace')
     console.log('  aw handoff | aw doctor                 Living handoff · readiness check')
+    console.log('  aw spawn --role <id> --task "…" -- …   Run a persona CLI so the office shows it')
     console.log('  aw help                                Show full help')
     console.log('')
     console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')

@@ -30,7 +30,7 @@ test('claude-hook: a general-purpose subagent takes the role named in its brief 
     hook({ ...base, hook_event_name: 'SubagentStart', agent_id: 'sub-gp2', agent_type: 'general-purpose' }, root);
     const evs = readJsonl(path.join(root, '.office/events.jsonl')).filter((e) => e.agentId === 'sub-gp' || e.agentId === 'sub-gp2');
     assert.deepEqual(evs.filter((e) => e.agentId === 'sub-gp').map((e) => [e.kind, e.role]), [['subagent_spawn', 'bonus'], ['tool_start', 'bonus'], ['subagent_done', 'bonus']]);
-    assert.equal(evs.find((e) => e.agentId === 'sub-gp2').role, 'angpao');
+    assert.equal(evs.find((e) => e.agentId === 'sub-gp2').role, 'unassigned'); // r19: a generic helper, never a new อั่งเปา
     assert.ok(!fs.existsSync(path.join(root, '.office/cache/subagent-roles/sub-gp.json')), 'role file removed at SubagentStop');
   } finally {
     rm(root);

@@ -414,6 +414,9 @@
             SH.dim[id] = makeDim(im);
           }));
         if (m.fx) jobs.push(loadImage('assets/' + m.fx.sheet).then((im) => (SH.fx = im)));
+        // r20: the office-world furniture atlas (web/worldart.js draws from it; optional — the v2 world falls back
+        // to its flat blockout when it is missing)
+        if (m.world) jobs.push(loadImage('assets/' + m.world.sheet).then((im) => (SH.world = im)).catch(() => null));
         // pool cats for user-made personas (contract I): optional — a missing sheet only narrows the pool
         for (const id of Object.keys(m.pool || {})) {
           jobs.push(loadImage('assets/' + m.pool[id].sheet).then((im) => (SH.base[id] = im)).catch(() => null));
@@ -655,12 +658,13 @@
     const accessory = ACCESSORIES.includes(spec.accessory) ? spec.accessory : null;
     const pal = sprite.palette && hexOk(sprite.palette.fur) ? sprite.palette : null;
     const accent = (pal && hexOk(pal.accent) && pal.accent) || SH.paletteFor(role).accent;
-    const finish = (img, recolourTo) => {
+    const finish = (img, recolourTo, rowsHave) => {
       const cv = document.createElement('canvas');
       cv.width = img.width;
       cv.height = img.height;
       cv.getContext('2d').drawImage(img, 0, 0);
-      const anims = baseAnims();
+      const all = baseAnims();
+      const anims = rowsHave ? Object.fromEntries(Object.entries(all).filter(([, a]) => a.row < rowsHave)) : all;
       try {
         // the typing row carries its own wooden desk: keep that band out of the fur recolour
         const typeRow = anims.type ? anims.type.row : -1;
@@ -675,10 +679,12 @@
     if (sprite.kind === 'custom') {
       // a sheet drawn for this persona (aw office --draw): must match the manifest frame layout
       loadImage('assets/sprites/custom/' + encodeURIComponent(sprite.id || role) + '.png').then((im) => {
-        const need = baseAnims();
-        const rows = Math.max(...Object.values(need).map((a) => a.row)) + 1;
-        if (im.height < rows * SH.manifest.frame.h) throw new Error('layout');
-        finish(im, null);
+        // r20: a sheet drawn before the interaction rows (15 rows) still works — only the rows it has are used,
+        // the rest fall back to the classic rows (office.js SHEET_FALLBACK)
+        const fh = SH.manifest.frame.h;
+        const classic = (SH.manifest.characters.angpao && SH.manifest.characters.angpao.anims.sit_sofa) || { row: 14 };
+        if (im.height < (classic.row + 1) * fh) throw new Error('layout');
+        finish(im, null, Math.floor(im.height / fh));
       }).catch(() => {
         SH.specs[role] = Object.assign({}, spec, { sprite: { kind: 'generated', id: POOL_IDS[hash(role) % POOL_IDS.length] } });
         buildRole(role);

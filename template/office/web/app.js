@@ -212,12 +212,15 @@
   O.Scene.init($('office'), {
     // อั่งเปา → its session (wake a sleeping one); a teammate → the detail drawer (talking to it is Advanced)
     // round 9: อั่งเปา → select its session + open its session card (title, team, Talk / End this session)
+    // r19 (owner bug "every อั่งเปา shows the same session"): a cat opens ITS OWN session — never the selected one as a
+    // fallback (that showed the office session for the VS Code อั่งเปา). No session → its own agent drawer.
     onCatClick: (role, agent, engine, info) => {
       if (role === 'angpao') {
-        const sid = (info && info.sessionId) || (agent && agent.sessionId) || O.Sessions.selected();
-        if (sid && O.Sessions.selected() !== sid) O.Sessions.select(sid);
+        const sid = (info && info.sessionId) || (agent && agent.sessionId) || null;
+        if (sid && !O.isViewer() && O.Sessions.selected() !== sid) O.Sessions.select(sid);
         if (sid) O.Drawer.openSession(sid, $('office'), agent && !agent.resident ? agent : null, info);
-        else O.Sessions.talk($('office'));
+        else if (agent && !agent.resident) O.Drawer.open(agent, info, $('office'));
+        else if (!O.isViewer()) O.Sessions.talk($('office'));
       } else O.Drawer.open(agent, info, $('office'));
     },
     onFocusCat: (text) => {
@@ -227,6 +230,8 @@
   O.Scene.setReducedMotion(mqMotion.matches);
   O.Sessions.init();
   O.Drawer.init();
+  O.Reader.init();
+  O.Monitor.init();
   initAdvanced();
   applyTheme();
   initSound();
@@ -242,10 +247,18 @@
   onMq(mqMotion, () => O.Scene.setReducedMotion(mqMotion.matches));
 
   let lastState = null;
+  let modeTabSet = false;
   const handlers = {
     onState(s) {
       if (!s || typeof s !== 'object') return;
       lastState = s;
+      // r19: viewer (default) | console — CSS hides every control in viewer mode (style.css [data-mode="viewer"])
+      O.setMode(s.mode === 'console' ? 'console' : 'viewer');
+      // r19 viewer: the "All cats" monitor is the panel's first view (the Team tab is the console's)
+      if (!modeTabSet) {
+        modeTabSet = true;
+        O.Panel.selectTab(O.isViewer() ? 'tab-monitor' : 'tab-team');
+      }
       if (s.ui && typeof s.ui === 'object') {
         if (s.ui.lang) O.setServerLang(s.ui.lang);
         applyFont(s.ui.font || null);
@@ -257,12 +270,14 @@
       O.Panel.setState(s);
       O.Console.setState(s);
       O.Drawer.setState(s);
+      O.Monitor.setState(s);
       proposalToasts(s);
     },
     onEvent(e) {
       if (!e || typeof e !== 'object') return;
       O.Scene.onEvent(e);
       O.Panel.onEvent(e);
+      O.Monitor.onEvent(e);
       if (e.type === 'access_request') accessToast(e);
       onProposalEvent(e);
     },
@@ -294,7 +309,11 @@
     if (e.kind !== 'proposal' && e.type !== 'proposal') return;
     if (d.type === 'persona' && d.action === 'applied' && d.op === 'add' && d.target && O.Scene.welcome) O.Scene.welcome(d.target);
     if (d.type === 'sprite' && d.action === 'applied') O.Proposals.drawn(d.target || d.personaId);
-    if (d.proposalId && /^(applied|denied|failed|stale|superseded)$/.test(d.action)) O.Proposals.resolved({ id: d.proposalId, status: d.action === 'failed' ? 'pending' : d.action });
+    if (d.proposalId && /^(applied|denied|failed|stale|superseded)$/.test(d.action)) {
+      const fn = () => O.Proposals.resolved({ id: d.proposalId, status: d.action === 'failed' ? 'pending' : d.action });
+      if (O.ChatLog) O.ChatLog.change(fn);
+      else fn();
+    }
   }
   function proposalToasts(s) {
     const items = s && s.proposals && Array.isArray(s.proposals.items) ? s.proposals.items : [];
@@ -321,6 +340,7 @@
     O.Proposals.setSource(source);
     O.Sessions.setSource(source);
     O.Drawer.setSource(source);
+    O.Reader.setSource(source);
     O.Panel.setMode('mock', reasonKey);
     source.start(handlers);
   }
@@ -340,6 +360,7 @@
     O.Folders.relocalize();
     O.Sessions.relocalize();
     O.Drawer.relocalize();
+    O.Monitor.relocalize();
   });
 
   O.captureToken();
@@ -354,6 +375,7 @@
     O.Proposals.setSource(live);
     O.Sessions.setSource(live);
     O.Drawer.setSource(live);
+    O.Reader.setSource(live);
     live.start(handlers).catch(() => {
       live.stop();
       startMock('mock.reason.fail');

@@ -232,7 +232,10 @@ test('chat: attachments reach each engine, produced image → media event, index
     const media = items.filter((i) => i.event === 'media').map((i) => i.data);
     assert.equal(media.length, 2);
     assert.deepEqual(media[0], { path: `agents-workflow/.office/uploads/${u.id}.png`, url: '/signed/upload', kind: 'attached', bytes: PNG.length, uploadId: u.id });
-    assert.deepEqual(media[1], { path: 'app/img/made.png', url: '/signed/file', kind: 'produced', bytes: PNG.length });
+    // r17b: a produced image carries a per-emit id (eid) — the UI shows an emit heard on two streams once
+    const { eid, ...made } = media[1];
+    assert.match(eid, /^m_/);
+    assert.deepEqual(made, { path: 'app/img/made.png', url: '/signed/file', kind: 'produced', bytes: PNG.length });
     const ca = JSON.parse(fs.readFileSync(path.join(parent, 'claude-argv.json'), 'utf8'));
     assert.ok(ca.argv.includes('--input-format'));
     const msg = JSON.parse(ca.input);
@@ -328,7 +331,7 @@ const req = (port, method, p, { headers = {}, body, raw } = {}) =>
 test('server: POST/DELETE /api/uploads, signed /media URLs, /media/file guard, /api/media/sign, retention at start', { skip: process.platform === 'win32' && 'POSIX symlinks' }, async () => {
   const { parent, root } = workspace();
   fs.mkdirSync(path.join(root, 'office'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ media: { maxUploadBytes: 4096, retentionDays: 1 } }));
+  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console', media: { maxUploadBytes: 4096, retentionDays: 1 } }));
   // an upload older than retentionDays is removed when the server starts
   const stale = saveUpload(root, PNG);
   const past = Date.now() / 1000 - 3 * 86400;

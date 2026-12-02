@@ -1,69 +1,28 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// The procedural fx sheet (speech bubble, thinking dots, alert, z's, envelope, …) → web/assets/sprites/fx.png and the
+// manifest's "fx" entry. Dev tool only (excluded from the npm package).
+//
+// r20: the cats and the furniture are no longer drawn here — they are the approved Codex packs, built by
+// cats/build_cats.py and world/build_sheets.py and imported by import_packs.py (which owns "characters", "pool",
+// "world" and "interactions" in the manifest). This script only rewrites "fx" and keeps everything else.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { Bitmap } from './pixels.mjs';
-import { cats, poolCats, catAnimations, drawCat } from './cats.mjs';
 import { fxAnimations, drawEffect } from './effects.mjs';
-import { drawTiles, tileItems } from './tiles.mjs';
-import { makePreview } from './preview.mjs';
 
-const assets = new URL('../../web/assets/', import.meta.url);
-const spriteDir = new URL('sprites/', assets);
-const poolDir = new URL('pool/', spriteDir);
-const tileDir = new URL('tiles/', assets);
-mkdirSync(poolDir, { recursive: true });
-
-function makeSheet(frame, animations, draw) {
-  const width = Math.max(...animations.map(([, frames]) => frames));
-  const sheet = new Bitmap(width * frame.w, animations.length * frame.h);
-  const samples = [];
-  const anims = {};
-  animations.forEach(([id, frames, fps, loop], row) => {
-    anims[id] = { row, frames, fps, loop };
-    const images = Array.from({ length: frames }, (_, col) => {
-      const sample = draw(id, col);
-      sheet.paste(sample, frame.w * col, frame.h * row);
-      return sample;
-    });
-    samples.push([id, images]);
-  });
-  return { sheet, anims, samples };
-}
-
-const frame = { w: 32, h: 32 };
+const spriteDir = new URL('../../web/assets/sprites/', import.meta.url);
 const fxFrame = { w: 16, h: 16 };
-const characterSamples = [];
-function buildCats(roster, dir, sheetPath) {
-  const entries = {};
-  for (const id of Object.keys(roster)) {
-    const { sheet, anims, samples } = makeSheet(frame, catAnimations, (action, col) => drawCat(id, action, col));
-    entries[id] = { sheet: `${sheetPath}${id}.png`, anims };
-    characterSamples.push([id, samples]);
-    writeFileSync(new URL(`${id}.png`, dir), sheet.png());
-  }
-  return entries;
-}
-const characters = buildCats(cats, spriteDir, 'sprites/');
-const pool = buildCats(poolCats, poolDir, 'sprites/pool/');
 
-const fx = makeSheet(fxFrame, fxAnimations, drawEffect);
-fx.anims.speech_bubble.nineSlice = { left: 7, top: 3, right: 3, bottom: 5 };
-writeFileSync(new URL('fx.png', spriteDir), fx.sheet.png());
+const width = Math.max(...fxAnimations.map(([, frames]) => frames));
+const sheet = new Bitmap(width * fxFrame.w, fxAnimations.length * fxFrame.h);
+const anims = {};
+fxAnimations.forEach(([id, frames, fps, loop], row) => {
+  anims[id] = { row, frames, fps, loop };
+  for (let col = 0; col < frames; col++) sheet.paste(drawEffect(id, col), fxFrame.w * col, fxFrame.h * row);
+});
+anims.speech_bubble.nineSlice = { left: 7, top: 3, right: 3, bottom: 5 };
+writeFileSync(new URL('fx.png', spriteDir), sheet.png());
 
-const tiles = drawTiles();
-const tileFile = new URL('office.png', tileDir);
-const tilePng = tiles.png();
-if (!existsSync(tileFile) || !readFileSync(tileFile).equals(tilePng)) {
-  mkdirSync(tileDir, { recursive: true });
-  writeFileSync(tileFile, tilePng);
-}
-const manifest = {
-  frame,
-  scale: 3,
-  characters,
-  fx: { sheet: 'sprites/fx.png', frame: fxFrame, anims: fx.anims },
-  tiles: { sheet: 'tiles/office.png', tile: { w: 16, h: 16 }, items: tileItems },
-  pool,
-};
-writeFileSync(new URL('manifest.json', spriteDir), JSON.stringify(manifest, null, 2) + '\n');
-
-const preview = makePreview(characterSamples, fx.samples, tiles, tileItems);
-writeFileSync(new URL('./preview.png', import.meta.url), preview.png());
+const manifestUrl = new URL('manifest.json', spriteDir);
+const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
+manifest.fx = { sheet: 'sprites/fx.png', frame: fxFrame, anims };
+writeFileSync(manifestUrl, JSON.stringify(manifest, null, 2) + '\n');
+console.log(`fx: ${Object.keys(anims).length} anims → sprites/fx.png`);

@@ -29,6 +29,7 @@ import { findGitDirs, checkAfterTurn } from './gitguard.mjs';
 import { writeGitProposal } from './proposals.mjs';
 import { createStateStore, stateDirFor, stateDirUnsafe, normalizeAccess, reconcileDelivery, MESSAGE_ID_RE, psInfo } from './fullaccess.mjs';
 import { killTree, stopTree } from './killtree.mjs';
+import { collectGenerated, codexHomeDir } from './codex-images.mjs';
 
 // v1.7.0 — Full access + messages sent while a chat works (office/README.md "Access modes", "Steering").
 //  - access: 'standard' (default) | 'full', per chat, set ONLY by the human (setAccess, token-checked API). Stored in the
@@ -69,6 +70,15 @@ export const titleFromMessage = (text) => {
   const t = typeof text === 'string' ? text.trim() : '';
   if (!t || parseSkillCommand(t)) return null;
   return summarize(t, MAX_TITLE) || null;
+};
+
+// r20 (r19 QA): two sessions must never share an automatic title (two "Session · … 14:21" cats looked alike) →
+// " · 2", " · 3", … on the newer one. `taken` = the titles of the OTHER sessions. A title the user typed is kept as-is.
+export const uniqueTitle = (title, taken) => {
+  const set = taken instanceof Set ? taken : new Set(taken);
+  if (!set.has(title)) return title;
+  for (let n = 2; n < 1000; n += 1) if (!set.has(`${title} · ${n}`)) return `${title} · ${n}`;
+  return title;
 };
 
 // workspaceInfo moved to lib/paths.mjs (round 10: engines.mjs scopes Edit/Write to these folders); re-exported here.
@@ -170,9 +180,11 @@ export const resolveAttachments = (root, ids, max) => {
 
 // sign(kind, ref) → URL: kind "upload" (ref = upload id) | "file" (ref = media path). Given by the server
 // (it owns the HMAC key); tests may pass their own.
-export const createChatManager = ({ root, config, spawnScript = path.join(CODE_DIR, 'bin', 'spawn.mjs'), loginCheck = checkSubscriptionLoginAsync, onChange = () => {}, sign = (kind, ref) => (kind === 'upload' ? `/media/upload/${ref}` : kind === 'upload-file' ? `/download/upload/${ref}` : kind === 'download' ? `/download/file?ref=${Buffer.from(ref).toString('base64url')}` : `/media/file?path=${encodeURIComponent(ref)}`), folders = null, home = homeDir(), proposals = null, stateDir = null, transcripts = {}, platform = process.platform, processInfo = psInfo, kill = undefined, taskkill = undefined }) => {
+export const createChatManager = ({ root, config, spawnScript = path.join(CODE_DIR, 'bin', 'spawn.mjs'), loginCheck = checkSubscriptionLoginAsync, onChange = () => {}, sign = (kind, ref) => (kind === 'upload' ? `/media/upload/${ref}` : kind === 'upload-file' ? `/download/upload/${ref}` : kind === 'download' ? `/download/file?ref=${Buffer.from(ref).toString('base64url')}` : `/media/file?path=${encodeURIComponent(ref)}`), folders = null, home = homeDir(), proposals = null, stateDir = null, transcripts = {}, platform = process.platform, processInfo = psInfo, kill = undefined, taskkill = undefined, codexHome = null, onMedia = () => {} }) => {
   const p = officePaths(root);
   const media = mediaConfig(config);
+  // v1.7.0: where Codex saves generated images ($CODEX_HOME/generated_images/<thread>/); tests pass their own
+  const codexDir = codexHome || codexHomeDir({ home });
   const chats = new Map();
   // v1.7.0: server-private state (stateDir is a server option only — tests; never env / argv / a file)
   const store = createStateStore(stateDir || stateDirFor(root));
@@ -193,6 +205,15 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     Object.assign(chat, transition(chat, 'boot')); // nothing can still be running: active → paused
     chats.set(c.chatId, chat);
   }
+  { // r20: older chats.json may hold duplicate automatic titles → make them distinct (oldest keeps the plain one)
+    const seen = new Set();
+    for (const c of [...chats.values()].filter((x) => x.kind === 'session').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+      if (c.titleSource !== 'user') c.title = uniqueTitle(c.title, seen);
+      seen.add(c.title);
+    }
+  }
+  const otherTitles = (chat) => new Set([...chats.values()].filter((c) => c !== chat && c.kind === 'session').map((c) => c.title));
+  const autoTitled = (chat, title) => uniqueTitle(title, otherTitles(chat));
   const roots = () => allowedRoots(folders ? folders() : workspaceInfo(root).folders);
   const requests = new Map(); // access-request id → request (round 11)
 
@@ -344,25 +365,60 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       const red = summarize(t, MAX_TITLE);
       if (!red) throw new ChatError(400, 'title is empty');
       Object.assign(chat, { title: red, titleSource: 'user' });
-    } else Object.assign(chat, chat.autoTitle ? { title: chat.autoTitle, titleSource: 'message' } : { title: defaultTitle(chat.createdAt), titleSource: 'default' });
+    } else Object.assign(chat, chat.autoTitle ? { title: autoTitled(chat, chat.autoTitle), titleSource: 'message' } : { title: autoTitled(chat, defaultTitle(chat.createdAt)), titleSource: 'default' });
     persist();
     onChange(chat);
     return { sessionId: chat.chatId, title: chat.title, titleSource: chat.titleSource };
   };
 
+  // v1.7.0: the same produced image (same file, unchanged) already shown in this chat in the last 10 min is not shown again (a bridge reply pushed it
+  // mid-turn, then the agent names the same file in its answer).
+  const SEEN_MS = 10 * 60 * 1000;
+  // keyed by path + size + mtime: an image rewritten under the same name (a new chart.png) is shown again
+  const seenRecently = (chat, rel) => {
+    const now = Date.now();
+    let stamp = '';
+    try {
+      const st = fs.statSync(path.resolve(path.dirname(root), rel));
+      stamp = `${st.size}:${st.mtimeMs}`;
+    } catch {
+      stamp = '-';
+    }
+    const key = `${rel}\n${stamp}`;
+    if (!chat.mediaSeen) chat.mediaSeen = new Map();
+    for (const [k, t] of chat.mediaSeen) if (now - t > SEEN_MS) chat.mediaSeen.delete(k);
+    if (chat.mediaSeen.has(key)) return true;
+    chat.mediaSeen.set(key, now);
+    return false;
+  };
+
   // Media event → SSE + chats.json index (path + kind only) + a filename-free office event (🖼️ in the timeline).
-  const emitMedia = (chat, { rel, kind, bytes, ext, uploadId = null, file = false, mime = null }) => {
+  // source: who drew a produced image ('codex' = Codex's image tool) → the UI's "drawn by Codex" caption
+  const emitMedia = (chat, { rel, kind, bytes, ext, uploadId = null, file = false, mime = null, via = 'console', log = true, source = null }) => {
+    if (kind === 'produced' && seenRecently(chat, rel)) return false;
     const url = kind === 'attached' && uploadId ? sign(file ? 'upload-file' : 'upload', uploadId) : sign('file', rel);
-    emit(chat, 'media', { path: rel, url, kind, bytes, ...(uploadId ? { uploadId } : {}), ...(file ? { file: true, name: path.basename(rel), ext, mime } : {}) });
+    // eid (produced only — the UI shows those): one id per emit, so a tab hearing it on two streams (turn stream +
+    // the /api/events chat_media broadcast) shows it once
+    const data = { ...(kind === 'produced' ? { eid: randomId('m_') } : {}), path: rel, url, kind, bytes, ...(source ? { source } : {}), ...(uploadId ? { uploadId } : {}), ...(file ? { file: true, name: path.basename(rel), ext, mime } : {}) };
+    emit(chat, 'media', data);
+    // r17c: produced images also go to the server's /api/events (token-holding tabs only; never events.jsonl), so a
+    // chat with NO open turn (aw ask --no-wait, Codex finishing a picture late) shows them without an extra stream
+    if (kind === 'produced') try {
+      onMedia(chat, data);
+    } catch {
+      /* best effort */
+    }
     // index: skip paths the redactor would change (they carry personal data) — the live stream still shows them
     if (summarize(rel, 1024) === rel) {
       chat.media = [...(chat.media || []).filter((m) => m.path !== rel), { path: rel, kind, at: new Date().toISOString() }].slice(-MAX_MEDIA_INDEX);
     }
-    try {
-      appendEvent({ engine: chat.engine, role: chat.role, agentId: chat.agentId || 'console', kind: 'media', summary: file ? `📎 attached file (.${ext})` : `🖼️ ${kind === 'attached' ? 'attached' : 'produced'} image (.${ext})`, detail: { media: kind, ext, bytes, via: 'console', ...(file ? { file: true } : {}) } }, root);
+    // the bridge ledger already puts a 🖼️ in the timeline for a pushed bridge image (log: false)
+    if (log) try {
+      appendEvent({ engine: chat.engine, role: chat.role, agentId: chat.agentId || 'console', kind: 'media', summary: file ? `📎 attached file (.${ext})` : `🖼️ ${kind === 'attached' ? 'attached' : 'produced'} image (.${ext})`, detail: { media: kind, ext, bytes, via, ...(file ? { file: true } : {}) } }, root);
     } catch {
       /* timeline is best-effort */
     }
+    return true;
   };
 
   // async: the login check runs a CLI (cached 10 min) and must never block the server's event loop.
@@ -414,14 +470,14 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       const kind = kindOf(root, role) === 'orchestrator' ? 'session' : 'direct';
       const now = new Date().toISOString();
       chat = { chatId: randomId('chat_'), sessionKey: null, role, engine, mode, cwd: dir, title: summarize(text, MAX_TITLE), status: 'idle', updatedAt: now, createdAt: now, agentId: null, kind, buffer: [], subscribers: new Set(), child: null };
-      if (kind === 'session') Object.assign(chat, { state: 'active', sessionId: chat.chatId, team: [], title: defaultTitle(now), titleSource: 'default', autoTitle: null });
+      if (kind === 'session') Object.assign(chat, { state: 'active', sessionId: chat.chatId, team: [], title: autoTitled(chat, defaultTitle(now)), titleSource: 'default', autoTitle: null });
       else chat.sessionId = link ? link.chatId : null;
       chats.set(chat.chatId, chat);
       if (access === 'full') store.setAccess(chat.chatId, 'full', { engine, role, cwd: dir, sessionKey: null });
     } else if (chat.kind !== 'session' && link) chat.sessionId = link.chatId;
     // a session is named by the user's first real message (not "/session-start", not a server-made prompt)
     const real = auto ? null : titleFromMessage(text);
-    if (chat.kind === 'session' && real && chat.titleSource === 'default') Object.assign(chat, { title: real, titleSource: 'message', autoTitle: real });
+    if (chat.kind === 'session' && real && chat.titleSource === 'default') Object.assign(chat, { title: autoTitled(chat, real), titleSource: 'message', autoTitle: real });
     chat.mode = mode;
     // resolved BEFORE the new session id is set (a full record made for a new chat is bound to "no session yet")
     const boundAtDispatch = accessOf(chat) === 'full';
@@ -437,7 +493,7 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
       throw err;
     }
     const turnSkill = skill?.name || null;
-    const context = isNew ? (engine === 'codex' && mode === 'work' && turnAccess !== 'full' ? `${buildContext(root, role, mode)}\n\n${ACCESS_NOTE}` : buildContext(root, role, mode, turnAccess, engine)) : null;
+    const context = isNew ? (engine === 'codex' && mode === 'work' && turnAccess !== 'full' ? `${buildContext(root, role, mode, 'standard', engine)}\n\n${ACCESS_NOTE}` : buildContext(root, role, mode, turnAccess, engine)) : null;
     // standard Claude turns load no project settings → the office expands "/skill" itself (lib/skills.mjs)
     const inline = skill && engine === 'claude' && turnAccess !== 'full' ? skillBody(root, 'claude', skill.name) : null;
     const { prompt, systemPrompt } = turnPrompt({ engine, text, context, skill, inline });
@@ -541,7 +597,7 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
           const d = resolveDownload(f.abs, turnRoots.read, { maxBytes: media.maxServeBytes });
           const inWs = turnRoots.workspace.find((w) => d.file === w || d.file.startsWith(w + path.sep));
           const display = inWs ? path.relative(path.dirname(inWs), d.file).split(path.sep).join('/') : displayPath(d.file, home);
-          emit(chat, 'file', { path: d.file, display, name: d.name, bytes: d.bytes, ext: d.ext, action: f.action, url: sign('download', d.file) });
+          emit(chat, 'file', { eid: randomId('f_'), path: d.file, display, name: d.name, bytes: d.bytes, ext: d.ext, action: f.action, url: sign('download', d.file) });
           n += 1;
         } catch {
           /* gone, outside, or too big — no chip */
@@ -578,9 +634,21 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     const pending = new Set();
     const shown = new Set();
     let answer = '';
+    // v1.7.0: Codex's built-in image tool saves outside the workspace and `exec --json` reports nothing for it → list
+    // THIS turn's thread folder (thread id from the trusted stream) and copy new images into .office/generated/.
+    const turnStartedMs = Date.now() - 2000;
+    const flushGenerated = () => {
+      if (engine !== 'codex' || !chat.sessionKey || (isNew && !sessionSeen)) return; // a resumed turn keeps its thread
+      for (const m of collectGenerated(root, chat.sessionKey, { codexHome: codexDir, sinceMs: turnStartedMs, maxBytes: media.maxServeBytes })) {
+        if (shown.has(m.abs)) continue;
+        shown.add(m.abs);
+        emitMedia(chat, { rel: m.rel, kind: 'produced', bytes: m.bytes, ext: m.ext, via: 'codex-imagegen', source: 'codex' });
+      }
+    };
     const flushMedia = (extra = []) => {
+      flushGenerated();
       if (!pending.size && !extra.length) return;
-      const found = resolveProduced(root, [...pending, ...extra], [dir, root], allowed, { maxBytes: media.maxServeBytes });
+      const found = resolveProduced(root, [...pending, ...extra], [dir, root, path.dirname(root)], allowed, { maxBytes: media.maxServeBytes }); // + the workspace folder (v1.7.0)
       for (const m of found) {
         if (shown.has(m.abs)) continue;
         shown.add(m.abs);
@@ -940,5 +1008,23 @@ export const createChatManager = ({ root, config, spawnScript = path.join(CODE_D
     return true;
   };
 
-  return { emitTo, resolveAccess, pendingAccess, start, stop, forceEnd, list, setAccess, accessOf, cancelQueued, sendQueued, interrupt, queue: openQueue, stateDir: store.dir, fullAgents: () => [...chats.values()].filter((c) => c.child && c.turnAccess === 'full').map((c) => c.agentId), sessions, setSession, patch, rename, subscribe, running, stopAll, get: (id) => chats.get(id), all: () => [...chats.values()] };
+  // v1.7.0: images a bridge worker produced for this chat (aw ask from inside it) → shown in THIS chat too. items are
+  // media paths (relative to the workspace folder) the server already checked; each is re-resolved here.
+  const pushMedia = (chatId, items = []) => {
+    const chat = chats.get(chatId);
+    if (!chat) return 0;
+    let n = 0;
+    for (const it of items.slice(0, 8)) {
+      try {
+        const [m] = resolveProduced(root, [path.resolve(path.dirname(root), String(it.path || ''))], [root], roots(), { maxBytes: media.maxServeBytes });
+        if (m && emitMedia(chat, { rel: m.rel, kind: 'produced', bytes: m.bytes, ext: m.ext, via: 'bridge', log: false, source: it.generated ? 'codex' : null })) n += 1;
+      } catch {
+        /* gone / outside — nothing shown */
+      }
+    }
+    if (n) persist();
+    return n;
+  };
+
+  return { emitTo, pushMedia, resolveAccess, pendingAccess, start, stop, forceEnd, list, setAccess, accessOf, cancelQueued, sendQueued, interrupt, queue: openQueue, stateDir: store.dir, fullAgents: () => [...chats.values()].filter((c) => c.child && c.turnAccess === 'full').map((c) => c.agentId), sessions, setSession, patch, rename, subscribe, running, stopAll, get: (id) => chats.get(id), all: () => [...chats.values()] };
 };

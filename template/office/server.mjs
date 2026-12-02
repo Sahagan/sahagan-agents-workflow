@@ -11,10 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { CODE_DIR, requireWorkspace, officePaths, ensureDir, ensureGitignore, readJson, parseArgs, loadConfig, workspaceLang, ENGINES, ROLE_INFO } from './lib/paths.mjs';
 import { roster as loadTeam, isRole, roleIds, kindOf, ORCHESTRATOR } from './lib/team.mjs';
 import { planEnd, teamOf, teamSnapshot, resumeInfo, isRunning, effectiveState, SessionError, START_SKILL, END_SKILL, END_POLICIES } from './lib/sessions.mjs';
-import { assignSeats } from './lib/seats.mjs';
+import { createWorld } from './lib/world.mjs';
 import { hasSkill } from './lib/skills.mjs';
 import { configuredFont, fontState } from './lib/fonts.mjs';
-import { appendEvent, readEvents, tailEvents, compactEvents } from './lib/events.mjs';
+import { appendEvent, readEvents, tailEvents, compactEvents, pathRoots, scrubEventPaths } from './lib/events.mjs';
+import { scrubPaths } from './lib/redact.mjs';
 import { mergePersistedLimits } from './lib/limits.mjs';
 import { reduce } from './lib/reducer.mjs';
 import { writeHandoff, ensureNotes, pickContinueRole } from './lib/handoff.mjs';
@@ -31,6 +32,15 @@ import { mergedFolders, checkFolder, addWorkspaceFolder, removeWorkspaceFolder, 
 import { PersonaError } from './lib/persona.mjs';
 import { drawTask, installSprite, DrawError, MANIFEST_REL, SPRITE_ID_RE } from './lib/draw.mjs';
 import { killTree } from './lib/killtree.mjs';
+import { officeToken, stateDirFor } from './lib/fullaccess.mjs';
+import { readThreads, threadsDir, externalSessions, EXT_SESSION_RE, threadKey, getThread } from './lib/threads.mjs';
+import { readPage, readSince, peekTitle, TranscriptError, PAGE_ITEMS } from './lib/transcript.mjs';
+import { codexHomeDir, isThreadImagePath } from './lib/codex-images.mjs';
+
+// r19 — VIEWER MODE (office/config.json "mode": "viewer", the default): the office only shows what each cat does. Every
+// endpoint that starts, stops, steers, ends, hands off, approves or changes access answers 403 "viewer mode"; these
+// stay open: GET state / events SSE / roster / media / downloads / fonts / transcript + the read-only POSTs below.
+const VIEWER_POSTS = new Set(['/api/media/sign', '/api/transcript/watch']);
 
 const HOST = '127.0.0.1';
 const WEB_DIR = path.join(CODE_DIR, 'web');
@@ -64,6 +74,8 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   const config = loadConfig(root);
   const lang = workspaceLang(root, config);
   const media = mediaConfig(config);
+  const viewer = config.mode === 'viewer';
+  const idleMs = Math.round(Number(chatOptions.externalIdleMs) > 0 ? Number(chatOptions.externalIdleMs) : config.externalIdleMinutes * 60000);
   ensureDir(p.context);
   ensureGitignore(root);
   ensureNotes(root);
@@ -103,7 +115,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   const clients = new Set();
 
   // bridge ledger → view + synthesized events; re-derived only when the ledger / lock files change
-  let view = bridgeView(root, { limit: 200 });
+  let view = bridgeView(root, { limit: 200, ...(chatOptions.codexHome ? { codexHome: chatOptions.codexHome } : {}) });
   let ledEvents = ledgerEvents(root, view);
   let ledgerSig = '';
   const fileSig = (f) => {
@@ -137,20 +149,56 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     for (const c of chats ? chats.all() : []) if (c.agentId) out[c.agentId] = { chatId: c.chatId, sessionId: c.kind === 'session' ? c.chatId : c.sessionId || null, kind: c.kind, title: c.title };
     return out;
   };
+  // r19: the thread index (lib/threads.mjs), re-read only when its folder changes
+  let threadCache = { sig: '', map: new Map() };
+  const threadIndex = () => {
+    const sig = fileSig(threadsDir(root));
+    if (sig !== threadCache.sig) threadCache = { sig, map: readThreads(root) };
+    return threadCache.map;
+  };
+  const transcriptOpts = { home, ...(chatOptions.codexHome ? { codexSessions: path.join(chatOptions.codexHome, 'sessions') } : {}) };
   // full reducer output (agents with feed/files/media) + sessions + seats
   let lastSeats = null;
+  const world = createWorld(root, config);
+  let scrubCache = { at: 0, opts: null };
+  const scrubOpts = (now) => {
+    if (!scrubCache.opts || now - scrubCache.at > 5000) scrubCache = { at: now, opts: { roots: pathRoots(root), home } };
+    return scrubCache.opts;
+  };
   const snapshot = (now = Date.now()) => {
     const merged = [...events, ...ledEvents].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-    const sessions = chats ? chats.sessions(now) : [];
-    const keepSessions = new Set(sessions.filter((x) => x.state !== 'ended').map((x) => x.sessionId));
+    const officeSessions = (chats ? chats.sessions(now) : []).map((x) => ({ ...x, source: 'office' }));
+    const keepSessions = new Set(officeSessions.filter((x) => x.state !== 'ended').map((x) => x.sessionId));
     const reg = registry();
     const r = reduce(merged, { now, registry: reg, chats: chatAgents(), keepSessions });
+    // r21 (r21 QA): task / report also come from the spawn registry, the bridge ledger, chat titles and older logs —
+    // the same path rule as event ingestion, once more on the way out (no absolute path in /api/state)
+    const po = scrubOpts(now);
+    for (const a of r.agents) {
+      if (a.task) a.task = scrubPaths(a.task, po);
+      if (a.report) a.report = scrubPaths(a.report, po);
+      if (a.activity) a.activity = scrubPaths(a.activity, po);
+      for (const f of a.feed || []) if (typeof f.text === 'string') f.text = scrubPaths(f.text, po);
+    }
+    r.timeline = r.timeline.map((ev) => scrubEventPaths({ ...ev, detail: { ...(ev.detail || {}) } }, po));
+    // r19: VS Code / terminal / Codex sessions outside the console → their own session records (one per thread)
+    const threads = threadIndex();
+    const titles = new Map();
+    for (const a of r.agents) {
+      if (a.sessionId || a.parentAgentId || a.role !== ORCHESTRATOR || !a.threadId) continue;
+      const rec = threads.get(threadKey(a.engine, a.threadId));
+      const t = rec ? peekTitle(rec, transcriptOpts) : null;
+      if (t) titles.set(`ext-${a.engine === 'codex' ? 'codex' : 'claude'}-${a.threadId}`, t);
+    }
+    const external = externalSessions(r.agents, { now, idleMs, threads, titles });
+    const sessions = [...officeSessions, ...external];
     const team = loadTeam(root);
     for (const a of r.agents) a.stop = stopInfo(a, reg);
     // round 12: the last seats are remembered so a visitor keeps its seat (same as web/seats.js `prev`)
-    const { seats, layout } = assignSeats({ agents: r.agents, sessions, roles: team.roles, now, roomByTask: config.roomByTask !== false, prev: lastSeats });
+    // r20: the world (classic map | v2 S/M/L) picks the room capacities; v2 sizes itself from this demand (lib/world.mjs)
+    const { seats, layout } = world.seats({ agents: r.agents, sessions, roles: team.roles, now, roomByTask: config.roomByTask !== false, prev: lastSeats, bossSeats: config.bossSeats });
     lastSeats = seats;
-    return { ...r, limits: mergePersistedLimits(r.limits, root, now), sessions, seats, layout, team, reg };
+    return { ...r, limits: mergePersistedLimits(r.limits, root, now), sessions, seats, layout, team, reg, threads };
   };
   // Stop semantics per delegation path (contract C)
   const stopInfo = (a, reg) => {
@@ -164,8 +212,16 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     return { supported: false, reason: 'no_process' };
   };
   const lite = (a) => {
-    const { feed, files, media, ...rest } = a;
+    const { feed, files, media, firstPrompt, ...rest } = a;
     return { ...rest, feed: feed.slice(-3), filesCount: files.length, mediaCount: media.length };
+  };
+  // r19: the Claude usage gauge in viewer mode has no console stream of its own: it is shown only while a read-only source
+  // (the statusline — terminal sessions —, a stream-json run, or the transcript) reported within the last 6 hours
+  const GAUGE_FRESH_MS = 6 * 3600 * 1000;
+  const gaugeOf = (limits, now) => {
+    const c = limits.claude || {};
+    const fresh = c.updatedAt && now - Date.parse(c.updatedAt) < GAUGE_FRESH_MS && c.source !== 'unknown' && c.source !== 'manual';
+    return { claude: viewer ? (fresh ? 'shown' : 'hidden') : 'shown', claudeReason: viewer && !fresh ? 'no_readonly_source' : null, codex: 'shown' };
   };
   const buildState = () => {
     const now = Date.now();
@@ -173,10 +229,12 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     return {
       workspace: path.basename(path.dirname(root)) || path.basename(root),
       now: new Date(now).toISOString(),
+      mode: config.mode,
+      gauge: gaugeOf(limits, now),
       roles: rolesRoster(root),
       rosterWarnings: team.warnings.slice(0, 20),
       agents: agents.map(lite),
-      sessions: sessions.map(({ team: t, ...x }) => ({ ...x, teamCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId).length, runningCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId && isRunning(a)).length })),
+      sessions: sessions.map(({ team: t, threadId, ...x }) => ({ ...x, teamCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId).length, runningCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId && isRunning(a)).length })),
       seats,
       layout,
       limits,
@@ -246,6 +304,14 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   const broadcast = (list) => {
     for (const ev of list) for (const c of clients) send(c, 'evt', ev);
   };
+  // r17c: a chat's produced image → every tab on /api/events that connected WITH the office token (the stream itself is
+  // public; paths + signed URLs are not). Each tab keeps only its open chat's. Live only: never written to events.jsonl.
+  const tokenClients = new Set();
+  const broadcastChatMedia = (chat, d) => {
+    if (!tokenClients.size || !d?.eid || d.file) return;
+    const out = { chatId: chat.chatId, eid: d.eid, path: d.path, url: d.url, kind: d.kind, bytes: d.bytes, ...(d.source ? { source: d.source } : {}) };
+    for (const c of tokenClients) send(c, 'chat_media', out);
+  };
   const ingest = (newEvents) => {
     if (!newEvents.length) return;
     // round 12: `aw persona add|remove` inside a session logs a proposal → load + validate it, show the card
@@ -270,16 +336,38 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     if (!force && sig === ledgerSig) return;
     ledgerSig = sig;
     try {
-      view = bridgeView(root, { limit: 200 });
+      view = bridgeView(root, { limit: 200, ...(chatOptions.codexHome ? { codexHome: chatOptions.codexHome } : {}) });
       const seen = new Set(ledEvents.map((e) => e.id));
       ledEvents = ledgerEvents(root, view);
-      broadcast(ledEvents.filter((e) => !seen.has(e.id)));
+      const fresh = ledEvents.filter((e) => !seen.has(e.id));
+      broadcast(fresh);
+      pushBridgeMedia(fresh);
       scheduleState();
       scheduleHandoff();
     } catch {
       /* keep serving */
     }
   };
+  // v1.7.0: a bridge reply's images (a Codex worker's generated picture, or images it names) also appear in the chat that
+  // asked — the caller's agent id (requestedBy.agentId, set by bin/spawn.mjs for console turns), else its session chat.
+  // Only NEW ledger media (the startup snapshot is never replayed); chats.pushMedia re-resolves every path.
+  function pushBridgeMedia(fresh) {
+    if (!chats) return;
+    const reqIds = new Set(fresh.filter((e) => e.kind === 'media' && e.detail?.reqId).map((e) => e.detail.reqId));
+    for (const reqId of reqIds) {
+      const r = view.requests.find((x) => x.reqId === reqId);
+      if (!r?.media?.length) continue;
+      const all = chats.all();
+      const target = (r.fromAgentId && all.find((c) => c.agentId === r.fromAgentId)) || (r.sessionId && chats.get(r.sessionId)) || null;
+      if (target) {
+        try {
+          chats.pushMedia(target.chatId, r.media);
+        } catch {
+          /* best effort */
+        }
+      }
+    }
+  }
   pollLedger(true);
   const pollTimer = setInterval(() => {
     pollEvents();
@@ -351,7 +439,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     }
   }
   proposals.scan();
-  chats = createChatManager({ root, config, onChange: onChatChange, sign, ...chatOptions, home, loginCheck, proposals });
+  chats = createChatManager({ root, config, onChange: onChatChange, onMedia: broadcastChatMedia, sign, ...chatOptions, home, loginCheck, proposals });
 
   // ---- sessions (contract A/G/H) -------------------------------------------------------------
   const END_MESSAGE = `/${END_SKILL}`;
@@ -371,8 +459,9 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     handoff = { updatedAt: new Date().toISOString(), markdown: fs.readFileSync(p.handoff, 'utf8') };
     const list = chats.sessions();
     const prev = (previousSessionId && list.find((x) => x.sessionId === previousSessionId)) || list[0] || null;
-    const from = ENGINES.includes(fromEngine) ? fromEngine : ENGINES.includes(prev?.engine) ? prev.engine : to === 'codex' ? 'claude' : 'codex';
-    appendEvent({ engine: to, role: r, agentId: `handoff-${r}-${to}`, kind: 'handoff', summary: `handoff ${from} → ${to} (${r})`, detail: { from, to } }, root);
+    // v1.7.1: unknown → null (a neutral "previous session"), never a guessed "the other engine"
+    const from = ENGINES.includes(fromEngine) ? fromEngine : ENGINES.includes(prev?.engine) ? prev.engine : null;
+    appendEvent({ engine: to, role: r, agentId: `handoff-${r}-${to}`, kind: 'handoff', summary: `handoff ${from || 'previous session'} → ${to} (${r})`, detail: { from, to } }, root);
     pollEvents();
     const started = await chats.start({ role: r, engine: to, message: CONTINUE_INSTRUCTION(from, to, { previous: prev ? prev.state : null }), cwd, mode: 'work', auto: true });
     return { role: r, previous: prev ? prev.state : null, ...started };
@@ -487,6 +576,59 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     return snap.sessions.map((x) => (x.state === 'ended' ? x : { ...x, team: teamSnapshot(teamOf(snap.agents, { chatId: x.sessionId, agentId: x.agentId })) }));
   };
 
+  // ---- r19: transcript reader (read-only; server-side index only; never in events.jsonl / the public state) ----------
+  const codexHome = chatOptions.codexHome || codexHomeDir({ home });
+  const readerCtx = {
+    root,
+    home,
+    // a Codex image_gen savedPath → bytes, only for THIS thread's generated_images folder (lib/codex-images.mjs rules)
+    imageFile: (threadId, p0) => (isThreadImagePath(codexHome, threadId, p0) ? readNoFollow(p0, 1536 * 1024) : null),
+  };
+  // { agent } or { session } → the thread record (or null). Only ids the current snapshot knows (workspace scope).
+  const threadFor = ({ agent, session }, snap = snapshot()) => {
+    const threads = snap.threads;
+    if (typeof session === 'string' && session) {
+      const m = EXT_SESSION_RE.exec(session);
+      if (m) return snap.sessions.some((x) => x.sessionId === session) ? threads.get(threadKey(m[1], m[2])) || null : null;
+      const ses = snap.sessions.find((x) => x.sessionId === session);
+      if (!ses || !ses.agentId) return null;
+      agent = ses.agentId;
+    }
+    if (typeof agent !== 'string' || !agent) return null;
+    const a = snap.agents.find((x) => x.agentId === agent);
+    if (!a) return null;
+    let best = null;
+    for (const r of threads.values()) if (r.agentId === agent && (!best || String(r.updatedAt) > String(best.updatedAt))) best = r;
+    if (!best && a.threadId) best = threads.get(threadKey(a.engine, a.threadId)) || null;
+    return best;
+  };
+  const transcriptPage = (q) => {
+    const rec = threadFor(q);
+    if (!rec) throw new TranscriptError(404, 'no_transcript', 'no transcript for this cat');
+    const limit = Math.max(10, Math.min(200, Number(q.limit) || PAGE_ITEMS));
+    const page = readPage(rec, { before: q.before === undefined || q.before === null || q.before === '' ? null : Number(q.before), limit, ctx: readerCtx, ...transcriptOpts });
+    return { key: threadKey(rec.engine, rec.threadId), engine: rec.engine, nested: Boolean(rec.parentThreadId), ...page };
+  };
+  // live tail over the EXISTING /api/events stream (no extra EventSource): a token tab gets `hello {client}`, then
+  // POST /api/transcript/watch { client, agent|session, offset, ino } → `transcript` events with new items for that tab
+  const watchers = new Map(); // client id → { res, rec, key, cursor }
+  const pollTranscripts = () => {
+    for (const [id, w] of watchers) {
+      if (!w.rec) continue;
+      try {
+        const r = readSince(w.rec, w.cursor, { ctx: readerCtx, ...transcriptOpts });
+        w.cursor = r.cursor;
+        if (r.reset || r.items.length) send(w.res, 'transcript', { key: w.key, items: r.items, reset: r.reset, offset: r.cursor.offset });
+      } catch {
+        send(w.res, 'transcript', { key: w.key, items: [], gone: true });
+        w.rec = null;
+      }
+      if (!clients.has(w.res)) watchers.delete(id);
+    }
+  };
+  const transcriptTimer = setInterval(pollTranscripts, 1000);
+  transcriptTimer.unref?.();
+
   // GET /api/agent/:id — the teammate drawer (signed media URLs; never raw text)
   const agentDetail = (agentId) => {
     const snap = snapshot();
@@ -533,7 +675,9 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       ...a,
       media: out.filter((m) => !m.path || m.url),
       parent: parent ? { agentId: parent.agentId, role: parent.role, engine: parent.engine } : a.parentAgentId ? { agentId: a.parentAgentId } : null,
-      session: session ? { sessionId: session.sessionId, title: session.title, state: session.state, engine: session.engine } : null,
+      session: session ? { sessionId: session.sessionId, title: session.title, titleFull: session.titleFull || session.title, state: session.state, engine: session.engine, source: session.source || null, external: Boolean(session.external), createdAt: session.createdAt || null } : null,
+      transcript: Boolean(threadFor({ agent: agentId }, snap)),
+      mode: config.mode,
       chatId: chat ? chat.chatId : null,
       ...resumeInfo(a, chat || null, isRunning(a)), // { resumable, resumeReason }
       injectable: false, // a running headless agent cannot take new messages (contract C)
@@ -622,7 +766,9 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       let body = data;
       if (path.basename(file) === 'index.html') {
         // Same-origin pages can read the token; cross-origin pages cannot (no CORS headers are ever sent).
-        const meta = `<meta name="office-token" content="${token}">`;
+        // r19: viewer mode never injects it — the map is public on loopback, but transcripts / media need the link that
+        // `aw office` prints (?token=…, kept in sessionStorage). Console mode keeps the v1.6 meta for its control tabs.
+        const meta = viewer ? `<meta name="office-mode" content="viewer">` : `<meta name="office-token" content="${token}">`;
         const html = data.toString('utf8');
         body = html.includes('</head>') ? html.replace('</head>', `${meta}\n</head>`) : `${meta}\n${html}`;
       }
@@ -860,9 +1006,28 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       if (req.method === 'GET' && route === '/api/events') {
         sseHead(res);
         clients.add(res);
+        // ?token= (optional): this tab may also hear chat_media (paths + signed URLs); a wrong token just doesn't
+        let clientId = null;
+        if (url.searchParams.get('token') && !authorize(req, url)) {
+          tokenClients.add(res);
+          clientId = crypto.randomBytes(12).toString('hex');
+          watchers.set(clientId, { res, rec: null, key: null, cursor: null });
+          send(res, 'hello', { client: clientId });
+        }
         send(res, 'state', buildState());
-        req.on('close', () => clients.delete(res));
+        req.on('close', () => {
+          clients.delete(res);
+          tokenClients.delete(res);
+          if (clientId) watchers.delete(clientId);
+        });
         return undefined;
+      }
+
+      // r19: GET /api/transcript?agent=<id>|session=<id>[&before=<byte>&limit=n] — the read-only reader (token only)
+      if (req.method === 'GET' && route === '/api/transcript') {
+        const denied = authorize(req, url);
+        if (denied) return json(res, 403, { ok: false, error: denied });
+        return json(res, 200, { ok: true, ...transcriptPage({ agent: url.searchParams.get('agent'), session: url.searchParams.get('session'), before: url.searchParams.get('before'), limit: url.searchParams.get('limit') }) });
       }
 
       // private GETs: chat list, chat stream, workspace folders, skills (token via header or ?token=)
@@ -883,7 +1048,8 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
         try {
           sub = chats.subscribe(chatId, (item) => send(res, item.event, item.data));
         } catch (err) {
-          send(res, 'error', { message: err.message });
+          // fatal: the tab closes this stream (no EventSource auto-reconnect loop on an unknown chat)
+          send(res, 'error', { message: err.message, fatal: true });
           return res.end();
         }
         const ping = setInterval(() => res.write(': ping\n\n'), 15000);
@@ -892,6 +1058,11 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
           sub.unsubscribe();
         });
         return undefined;
+      }
+
+      // r19: viewer mode → nothing that starts / stops / steers / ends / hands off / approves / changes access
+      if (viewer && route.startsWith('/api/') && req.method !== 'GET' && !(req.method === 'POST' && VIEWER_POSTS.has(route))) {
+        return json(res, 403, { ok: false, error: 'viewer mode', code: 'viewer_mode' });
       }
 
       // PATCH /api/sessions/:id {title} — rename (string) or reset to the automatic title (null / "")
@@ -990,6 +1161,20 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
         const denied = authorize(req, url);
         if (denied) return json(res, 403, { ok: false, error: denied });
         const body = await readBody(req);
+
+        // r19: POST /api/transcript/watch { client, agent | session, offset, ino } — follow one transcript on this tab's SSE
+        if (route === '/api/transcript/watch') {
+          const w = watchers.get(String(body.client || ''));
+          if (!w) return json(res, 404, { ok: false, error: 'unknown client — reconnect', code: 'unknown_client' });
+          if (!body.agent && !body.session) {
+            Object.assign(w, { rec: null, key: null, cursor: null });
+            return json(res, 200, { ok: true, watching: null });
+          }
+          const rec = threadFor({ agent: body.agent, session: body.session });
+          if (!rec) return json(res, 404, { ok: false, error: 'no transcript for this cat', code: 'no_transcript' });
+          Object.assign(w, { rec, key: threadKey(rec.engine, rec.threadId), cursor: { offset: Number(body.offset) || 0, ino: Number(body.ino) || 0 } });
+          return json(res, 200, { ok: true, watching: w.key });
+        }
 
         // POST /api/media/sign { items: [{ path } | { uploadId }] } → fresh signed URLs (old ones expire).
         if (route === '/api/media/sign') {
@@ -1154,6 +1339,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       if (err instanceof ProposalError) return json(res, err.status, { ok: false, error: err.message, code: err.code, ...(err.th ? { error_th: err.th } : {}) });
       if (err instanceof PersonaError) return json(res, err.status, { ok: false, error: err.message, error_th: err.th, code: err.code });
       if (err instanceof DrawError) return json(res, 400, { ok: false, error: err.message, code: err.code });
+      if (err instanceof TranscriptError) return json(res, err.status, { ok: false, error: err.message, code: err.code });
       if (err.closeAfter) {
         // 413: answer first, then drop the connection (the rest of the body is never read).
         res.writeHead(err.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
@@ -1169,6 +1355,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       clearInterval(pollTimer);
       clearInterval(heartbeat);
       clearInterval(endTimer);
+      clearInterval(transcriptTimer);
       if (codexTimer) clearInterval(codexTimer);
       clearTimeout(stateTimer);
       clearTimeout(handoffTimer);
@@ -1190,20 +1377,46 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     throw err;
   }
 
-  return { server, port: actualPort, token, root, lang, close, buildState, url: `http://${HOST}:${actualPort}/?token=${token}` };
+  return { server, port: actualPort, token, root, lang, close, buildState, chats, url: `http://${HOST}:${actualPort}/?token=${token}` };
 };
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const args = parseArgs(process.argv.slice(2), { booleans: ['no-codex'] });
-  startServer({ workspace: args.workspace, port: args.port !== undefined ? Number(args.port) : undefined, watchCodex: !args['no-codex'], warmLogin: true })
+  const args = parseArgs(process.argv.slice(2), { booleans: ['no-codex', 'rotate-token'] });
+  // v1.7.1: the token persists per workspace in the server-private state dir (lib/fullaccess.mjs officeToken), so an
+  // open tab survives a restart. startServer() itself (tests) still defaults to a random per-start token.
+  const tokenInfo = (() => {
+    try {
+      const root = requireWorkspace(args.workspace);
+      let writeRoots = [];
+      try {
+        writeRoots = accessRoots(root).write;
+      } catch {
+        writeRoots = [root];
+      }
+      return officeToken(stateDirFor(root), { rotate: Boolean(args['rotate-token']), writeRoots, defer: true });
+    } catch {
+      return { token: crypto.randomBytes(24).toString('hex'), persisted: false, rotated: false };
+    }
+  })();
+  startServer({ workspace: args.workspace, port: args.port !== undefined ? Number(args.port) : undefined, watchCodex: !args['no-codex'], warmLogin: true, token: tokenInfo.token })
     .then(({ url, root, lang, close, buildState }) => {
       const th = lang === 'th';
+      // r19: a rotated token is saved only now that this server is listening (QA r18 ⚠️)
+      if (tokenInfo.pending) {
+        const ok = tokenInfo.commit();
+        tokenInfo.rotated = ok;
+        tokenInfo.persisted = ok;
+      }
       const font = buildState().ui.font;
       console.log(`🐱 Virtual Office — ${root}`);
       console.log(`   UI: ${url}`);
+      if (tokenInfo.rotated) console.log(th ? '   🔑 เปลี่ยน token แล้ว — แท็บเก่าต้องเปิดลิงก์ด้านบนใหม่' : '   🔑 New token — old tabs must open the link above again');
+      else if (tokenInfo.pending) console.log(th ? '   ⚠️  บันทึก token ใหม่ไม่ได้ — ใช้ได้เฉพาะรอบนี้' : '   ⚠️  Could not save the new token — it lasts for this run only');
+      else if (!tokenInfo.persisted) console.log(th ? '   ⚠️  token ใช้ได้เฉพาะรอบนี้ (เก็บไว้ในโฟลเดอร์ state ส่วนตัวไม่ได้)' : '   ⚠️  This token lasts for this run only (could not keep it in the private state folder)');
       if (font) console.log(th ? `   ฟอนต์: ${font.name} (${font.url}, เก็บในเครื่องเท่านั้น)` : `   Font: ${font.name} (${font.url}, local only)`);
-      console.log(th ? '   เฉพาะเครื่องนี้ (127.0.0.1) · ต้องใช้ token ในลิงก์จึงจะสั่งงานได้ · กด Ctrl+C เพื่อปิด' : '   Local only (127.0.0.1) · the token in the link is needed to send work · Ctrl+C to stop');
+      if (buildState().mode === 'viewer') console.log(th ? '   เฉพาะเครื่องนี้ (127.0.0.1) · โหมดดูอย่างเดียว: สั่งงานใน VS Code / terminal แล้วมาดูที่นี่ · เปิดด้วยลิงก์ด้านบน (มี token) จึงอ่าน transcript ได้ · กด Ctrl+C เพื่อปิด' : '   Local only (127.0.0.1) · viewer mode: command in VS Code / a terminal, watch here · open the link above (it carries the token) to read transcripts · Ctrl+C to stop');
+      else console.log(th ? '   เฉพาะเครื่องนี้ (127.0.0.1) · ต้องใช้ token ในลิงก์จึงจะสั่งงานได้ · กด Ctrl+C เพื่อปิด' : '   Local only (127.0.0.1) · the token in the link is needed to send work · Ctrl+C to stop');
       if (process.send) process.send({ ready: true, url });
       const stop = () => close().then(() => process.exit(0));
       process.on('SIGINT', stop);
@@ -1217,6 +1430,7 @@ if (isMain) {
         /* no workspace → English */
       }
       if (err.code === 'EADDRINUSE') console.error(th ? '❌ port ถูกใช้อยู่ — ลอง: aw office --port 0  (หรือ --port 4778)' : '❌ port in use — try: aw office --port 0  (or --port 4778)');
+      if (tokenInfo.pending) console.error(th ? '   token เดิมยังใช้อยู่ (ยังไม่ได้เปลี่ยน เพราะ office ไม่ได้เริ่ม)' : '   The token was NOT rotated (the office did not start) — the current one still works');
       else console.error(th ? `❌ office server ผิดพลาด: ${err.message}` : `❌ office server: ${err.message}`);
       process.exit(1);
     });

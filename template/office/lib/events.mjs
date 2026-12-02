@@ -1,8 +1,9 @@
 // Append / read / tail the redacted JSONL event log (.office/events.jsonl).
 import fs from 'node:fs';
 import path from 'node:path';
-import { officePaths, ensureDir, randomId, normalizeRole, normalizeEngine } from './paths.mjs';
-import { summarize, redactDeep } from './redact.mjs';
+import os from 'node:os';
+import { officePaths, ensureDir, randomId, normalizeRole, normalizeEngine, workspaceInfo } from './paths.mjs';
+import { summarize, redactDeep, scrubPaths } from './redact.mjs';
 
 export const KINDS = [
   'session_start', 'turn_start', 'turn_end', 'prompt', 'tool_start', 'tool_end', 'status', 'subagent_spawn',
@@ -23,6 +24,10 @@ export const makeEvent = (partial = {}) => {
     for (const key of ['turnId', 'callId', 'parentAgentId']) {
       if (validCodexId(partial.detail?.[key])) detail[key] = partial.detail[key];
     }
+  } else if (validCodexId(partial.detail?.parentAgentId)) {
+    // r19: a parent given as a Claude session id (spawn --parent-session / CLAUDE_CODE_SESSION_ID) is a join key too —
+    // an all-digit UUID used to come out as "[card]-[card]" and the child lost its session
+    detail.parentAgentId = partial.detail.parentAgentId;
   }
   for (const k of Object.keys(detail)) if (detail[k] === undefined || detail[k] === null) delete detail[k];
   return {
@@ -35,14 +40,47 @@ export const makeEvent = (partial = {}) => {
     sessionId: partial.sessionId ? String(partial.sessionId).slice(0, 120) : null, // the ENGINE's session / thread id
     // the office session (= the อั่งเปา console chat id) that summoned this agent; inherited by nested delegation
     officeSessionId: SESSION_ID_RE.test(partial.officeSessionId || '') ? partial.officeSessionId : null,
+    // r19: where the session runs (lib/source.mjs) — office | vscode | cli | codex; omitted when unknown
+    ...(['office', 'vscode', 'cli', 'codex'].includes(partial.source) ? { source: partial.source } : {}),
     kind: KINDS.includes(partial.kind) ? partial.kind : 'status',
     summary: summarize(partial.summary || ''),
     detail,
   };
 };
 
+// r21 (r21 QA): the path roots for scrubPaths — workflow root → ".", each project root of the .code-workspace → its
+// folder name (both the given and the real path, so /tmp vs /private/tmp both match). Home is added by the caller.
+const realOr = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+export const pathRoots = (root) => {
+  if (!root) return [];
+  const out = [];
+  const add = (p, label) => {
+    for (const x of [p, realOr(p)]) if (x && !out.some((o) => o[0] === x)) out.push([x, label]);
+  };
+  add(path.resolve(root), '.');
+  try {
+    for (const f of workspaceInfo(root).folders) add(path.resolve(f.path), path.basename(f.path));
+  } catch {
+    /* the workflow root alone */
+  }
+  return out;
+};
+// Free text that becomes agents[].task / report (and the feed): no absolute path is ever stored.
+const PATH_TEXT_KEYS = ['brief', 'report', 'task', 'error'];
+export const scrubEventPaths = (ev, opts) => {
+  ev.summary = scrubPaths(ev.summary, opts);
+  for (const k of PATH_TEXT_KEYS) if (typeof ev.detail?.[k] === 'string') ev.detail[k] = scrubPaths(ev.detail[k], opts);
+  return ev;
+};
+
 export const appendEvent = (partial, root) => {
-  const ev = makeEvent(partial);
+  const ev = scrubEventPaths(makeEvent(partial), { roots: pathRoots(root), home: os.homedir() });
   const { events } = officePaths(root);
   ensureDir(path.dirname(events));
   fs.appendFileSync(events, `${JSON.stringify(ev)}\n`);

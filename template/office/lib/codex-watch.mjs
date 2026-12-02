@@ -9,6 +9,18 @@ import { fromCodexRateLimits, recordLimit, textLooksLimited } from './limits.mjs
 import { shortCommand, execInputSummary } from './redact.mjs';
 import { matchRoleId, roster } from './team.mjs';
 import { codexNotifyDir, codexOwnersDir } from './codex-ingest.mjs';
+import { codexSource } from './source.mjs';
+import { registerThread } from './threads.mjs';
+
+// r19 (viewer): a top-level Codex thread whose session_meta.cwd is inside the workflow root and that was started from the
+// VS Code extension (originator codex_vscode / source vscode) or the interactive CLI is admitted on its own — it is the
+// user's อั่งเปา there. `codex exec` threads (source exec: bridge workers, scripts) are admitted only when a wrapper
+// (bin/spawn.mjs) registered them in codex-thread-owners/, or through notify. Discovery is a BOUNDED index: today and
+// yesterday every tick, and every DISCOVER_MS the newest DISCOVER_DAYS day folders by file mtime, so an old thread
+// resumed today is found too.
+const DISCOVER_MS = 30_000;
+const DISCOVER_DAYS = 30;
+const ORCHESTRATOR = 'angpao';
 
 const RECENT_MS = 6 * 3600 * 1000;
 const HELPER = 'unassigned';
@@ -41,6 +53,21 @@ const recentRollouts = (base) => {
     day.setDate(day.getDate() - back);
     const dir = path.join(base, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
     for (const f of entries(dir)) if (f.isFile() && f.name.startsWith('rollout-') && f.name.endsWith('.jsonl')) out.push(path.join(dir, f.name));
+  }
+  return out;
+};
+
+// newest day folders first: sessions/YYYY/MM/DD
+const dayDirs = (base, max) => {
+  const out = [];
+  const num = (d) => entries(d).filter((e) => e.isDirectory() && /^\d+$/.test(e.name)).map((e) => e.name).sort().reverse();
+  for (const y of num(base)) {
+    for (const m of num(path.join(base, y))) {
+      for (const d of num(path.join(base, y, m))) {
+        out.push(path.join(base, y, m, d));
+        if (out.length >= max) return out;
+      }
+    }
   }
   return out;
 };
@@ -97,7 +124,8 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
       const child = meta.source?.subagent?.thread_spawn;
       // Keep structural metadata only. In particular, session_meta can carry base instructions.
       files.set(meta.id, {
-        file, cwd: meta.cwd, ts: meta.timestamp, parent: child?.parent_thread_id,
+        file, cwd: meta.cwd, ts: meta.timestamp, parent: child?.parent_thread_id, source: codexSource(meta),
+        exec: meta.source === 'exec' || meta.originator === 'codex_exec',
         agentPath: [child?.agent_path, meta.agent_path].find((value) => typeof value === 'string'),
         agentRole: child?.agent_role || meta.agent_role,
       });
@@ -110,7 +138,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
   const emit = (threadId, owner, partial) => {
     const ev = appendEvent({
       engine: 'codex', role: owner.role, agentId: owner.agentId, sessionId: threadId,
-      officeSessionId: owner.officeSessionId, ...partial,
+      officeSessionId: owner.officeSessionId, source: owner.source || (owner.officeSessionId ? 'office' : undefined), ...partial,
       detail: { ...(owner.parentAgentId ? { parentAgentId: owner.parentAgentId } : {}), ...partial.detail },
     }, root);
     onEvent(ev);
@@ -129,7 +157,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
   };
 
   const done = (threadId, owner, f, { ts, exitCode, report }) => {
-    if (!owner.parentAgentId || f.done || (f.startedAt && Date.parse(ts) < Date.parse(f.startedAt))) return;
+    if (!owner.parentAgentId || owner.wrapped || f.done || (f.startedAt && Date.parse(ts) < Date.parse(f.startedAt))) return;
     emit(threadId, owner, {
       ts, kind: 'subagent_done', summary: report || (exitCode ? 'Codex helper failed' : 'Codex helper finished'),
       detail: { via: 'subagent', exitCode, report },
@@ -157,6 +185,15 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     const pl = o?.payload || {};
     const ts = o?.timestamp;
     if (o?.type === 'event_msg') {
+      // r19: the title = the first real user display item (never a raw role:user response row)
+      if (pl.type === 'item_completed' && pl.item?.type === 'UserMessage' && !f.titled) {
+        const text = Array.isArray(pl.item.content) ? pl.item.content.map((c) => c?.text || '').join(' ') : '';
+        if (text.trim()) {
+          f.titled = true;
+          dirty = true;
+          registerThread(root, { engine: 'codex', threadId, title: text });
+        }
+      }
       if (pl.type === 'user_message' && pl.message) emit(threadId, owner, { ts, kind: 'prompt', summary: pl.message });
       else if (pl.type === 'task_started') {
         f.startedAt = ts;
@@ -227,7 +264,9 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
       const old = saved.files?.[meta.file];
       // Preserve old cursors; the old watcher recorded stops without a turn id.
       f = state.threads[threadId] = { file: meta.file, offset: old?.mine ? old.offset : 0, calls: {}, children: {} };
-      if (owner.parentAgentId) {
+      // r19: the thread index (transcript reader, cat → thread); the path is re-validated on every read
+      registerThread(root, { engine: 'codex', threadId, agentId: owner.agentId, parentAgentId: owner.parentAgentId, officeSessionId: owner.officeSessionId, transcriptPath: meta.file, cwd: typeof meta.cwd === 'string' ? meta.cwd : undefined, source: owner.source || meta.source, role: owner.role });
+      if (owner.parentAgentId && !owner.wrapped) {
         emit(threadId, owner, { ts: meta.ts, kind: 'subagent_spawn', summary: 'Codex helper started', detail: { via: 'subagent' } });
       } else if (!old?.mine) emit(threadId, owner, { ts: meta.ts, kind: 'session_start', summary: 'codex session' });
       dirty = true;
@@ -255,6 +294,15 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     if (f.file) rememberFile(f.file);
   }
 
+  let lastDiscover = 0;
+  const discover = () => {
+    if (Date.now() - lastDiscover < DISCOVER_MS) return;
+    lastDiscover = Date.now();
+    for (const dir of dayDirs(sessionsDir, DISCOVER_DAYS)) {
+      for (const e of entries(dir)) if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) rememberFile(path.join(dir, e.name), { recent: true });
+    }
+  };
+
   const tick = ({ rollouts = true } = {}) => {
     const owners = new Map();
     for (const chat of Object.values(readJson(p.chats, {}))) {
@@ -265,7 +313,8 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
       const id = path.basename(f.name, '.json');
       if (!f.isFile() || !f.name.endsWith('.json') || !validCodexId(id) || owners.has(id)) continue;
       const owner = readJson(path.join(codexOwnersDir(root), f.name), null);
-      if (owner?.agentId) owners.set(id, owner);
+      // r19: a wrapper (bin/spawn.mjs) owns this run's process lifecycle → the rollout never emits spawn / done for it
+      if (owner?.agentId) owners.set(id, { ...owner, wrapped: true });
     }
     const notifications = entries(notifyDir).filter((f) => f.isFile() && f.name.endsWith('.json')).map((f) => {
       const file = path.join(notifyDir, f.name);
@@ -273,6 +322,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
     });
     if (rollouts || notifications.length) {
       for (const file of recentRollouts(sessionsDir)) rememberFile(file, { recent: true });
+      if (rollouts) discover();
       const wanted = new Set([...(rollouts ? owners.keys() : []), ...notifications.map(({ note }) => note?.threadId)]);
       for (const meta of files.values()) if (meta.parent) wanted.add(meta.parent);
       for (const id of wanted) {
@@ -291,13 +341,26 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
         for (const id of wanted) lastArchiveLookup.set(id, Date.now());
       }
     }
+    // r19: a top-level external thread is the user's อั่งเปา over there (no longer a nameless helper)
     for (const [id, f] of Object.entries(state.threads)) {
-      if (f.external && !owners.has(id)) owners.set(id, { agentId: `codex-${id}`, role: HELPER });
+      if (f.external && !owners.has(id)) owners.set(id, { agentId: `codex-${id}`, role: ORCHESTRATOR, source: files.get(id)?.source || 'codex' });
     }
     for (const { note } of notifications) {
       const meta = files.get(note?.threadId);
       if (note?.external && meta && !meta.parent && typeof meta.cwd === 'string' && isInside(meta.cwd, root) && !owners.has(note.threadId)) {
-        owners.set(note.threadId, { agentId: `codex-${note.threadId}`, role: HELPER });
+        owners.set(note.threadId, { agentId: `codex-${note.threadId}`, role: ORCHESTRATOR, source: meta.source || 'codex' });
+      }
+    }
+    if (rollouts) {
+      for (const [id, meta] of files) {
+        if (owners.has(id) || meta.parent || meta.exec || !['vscode', 'cli'].includes(meta.source)) continue;
+        if (typeof meta.cwd !== 'string' || !isInside(meta.cwd, root)) continue;
+        owners.set(id, { agentId: `codex-${id}`, role: ORCHESTRATOR, source: meta.source });
+        const f = state.threads[id];
+        if (f && !f.external) {
+          f.external = true;
+          dirty = true;
+        }
       }
     }
 
@@ -315,7 +378,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), onE
         const match = [id, meta.agentPath].find((key) => Object.hasOwn(children, key) && children[key]);
         const role = (match && children[match]) ||
           matchRoleId(root, meta.agentPath?.split('/').at(-1)) || matchRoleId(root, meta.agentRole) || HELPER;
-        owner = { agentId: `codex-${id}`, role, parentAgentId: parent.agentId, officeSessionId: parent.officeSessionId };
+        owner = { agentId: `codex-${id}`, role, parentAgentId: parent.agentId, officeSessionId: parent.officeSessionId, source: parent.source };
       }
       if (!owner) return null;
       resolved.set(id, owner);

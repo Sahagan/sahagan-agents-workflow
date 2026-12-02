@@ -159,12 +159,12 @@ test('seats: office.roam false, roomByTask false, idle teammates and the orchest
   assert.equal(seatOf(orch, 'o1').room, 'head');
 });
 
-test('seats: a second open session sits at the far side of the meeting table (r9 tag overlap)', () => {
+test('seats: open sessions take the boss desks newest first (r19 — no longer the meeting table)', () => {
   const sess = (id, ms) => ({ sessionId: id, agentId: `angpao-${id}`, state: 'active', status: 'done', updatedAt: at(ms) });
   const r = assignSeats({ sessions: [sess('chat_aaaa1', 2), sess('chat_bbbb1', 1), sess('chat_cccc1', 0)], roles: ROLES, now: T0 });
   const s = r.seats.map((x) => [x.room, x.index, x.reason]);
-  assert.deepEqual(s, [['head', 0, 'home'], ['meeting', MEETING_ORDER[0], 'home'], ['meeting', MEETING_ORDER[1], 'home']]);
-  assert.notEqual(MEETING_ORDER[0], 0);
+  assert.deepEqual(s, [['head', 0, 'home'], ['head', 1, 'home'], ['head', 2, 'home']]);
+  assert.ok(MEETING_ORDER.length >= 1, 'the meeting table stays for welcomes');
 });
 
 // ---- roster --------------------------------------------------------------------------------------

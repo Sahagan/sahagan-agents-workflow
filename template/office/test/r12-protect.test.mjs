@@ -27,6 +27,7 @@ const fixture = () => {
   for (const f of ['orchestrator', 'dev-lead', 'qa-lead', 'uxui-designer', 'researcher']) fs.writeFileSync(path.join(root, 'persona', `${f}.md`), `synthetic persona ${f}`);
   fs.writeFileSync(path.join(root, 'WORKFLOW.md'), '# synthetic');
   fs.writeFileSync(path.join(root, 'office', 'server.mjs'), '// synthetic');
+  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console' })); // r19: the console's rules
   fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', 'agent_bridge.py'), path.join(root, 'scripts', 'agent_bridge.py'));
   for (const f of ['worker-contract.md', 'no-mcp.json', 'model-budget-policy.json']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'interconnect', f), path.join(root, 'interconnect', f));
   fs.mkdirSync(path.join(parent, 'app'));
@@ -180,7 +181,7 @@ const req = (port, method, p, { headers = {}, body, raw } = {}) =>
 
 test('media (r11 ⚠️): an oversized non-image upload says "file", re-signing an over-cap file says too_big', async () => {
   const f = fixture();
-  fs.writeFileSync(path.join(f.root, 'office', 'config.json'), JSON.stringify({ port: 4777, lang: 'en', media: { maxUploadBytes: 2048, maxServeBytes: 2048 } }));
+  fs.writeFileSync(path.join(f.root, 'office', 'config.json'), JSON.stringify({ mode: 'console', port: 4777, lang: 'en', media: { maxUploadBytes: 2048, maxServeBytes: 2048 } }));
   const big = path.join(f.root, 'projects', 'big.csv');
   fs.writeFileSync(big, 'x'.repeat(4096));
   const srv = await startServer({ workspace: f.root, port: 0, watchCodex: false, quiet: true });

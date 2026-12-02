@@ -32,8 +32,25 @@
   };
 
   const spot = (key, room, pos, via, kind) => ({ key, room, pos, via: via || [], kind: kind || 'stand' });
+  /* r19 — BOSS ROOM (ห้องหัวหน้า): one desk per open อั่งเปา session (lib/seats.mjs, office/config.json "bossSeats",
+   * 1–6; index 0 = the main desk). THIS TABLE IS THE ONE PLACE TO EDIT — the seats, the furniture and the hand-in spots
+   * are all derived from it (the next concept-art round moves these numbers, nothing else):
+   *   seat  = where the cat sits (its feet), behind the desk · desk = the furniture box (top-left x, y, width)
+   *   via   = walking waypoints from the room hub (50,86) — up the centre aisle (x 40..60, under the door), then along
+   *           the lane y 68 between the main desk and the front row · front = where a teammate stands to hand in its report
+   * Layout: the big main desk in the middle; the front row has 2 desks each side of the aisle; a 6th desk sits right of
+   * the main desk. Only the first `bossSeats` desks are drawn (setBossSeats), so 1 seat = the classic room. */
+  const BOSS_DESKS = [
+    { seat: P(52, 54), desk: { x: 24, y: 50, w: 54 }, via: [P(50, 68), P(20, 68), P(20, 44), P(52, 44)], front: P(54, 68) },
+    { seat: P(30, 78), desk: { x: 20, y: 74, w: 20 }, via: [P(50, 68), P(30, 68)], front: P(33, 89) },
+    { seat: P(70, 78), desk: { x: 60, y: 74, w: 20 }, via: [P(50, 68), P(70, 68)], front: P(67, 89) },
+    { seat: P(10, 78), desk: { x: 1, y: 74, w: 18 }, via: [P(50, 68), P(10, 68)], front: P(13, 89) },
+    { seat: P(90, 78), desk: { x: 81, y: 74, w: 19 }, via: [P(50, 68), P(90, 68)], front: P(87, 89) },
+    { seat: P(91, 54), desk: { x: 82, y: 50, w: 18 }, via: [P(50, 68), P(80, 68), P(80, 44), P(91, 44)], front: P(91, 68) },
+  ];
+  let bossCap = 1; // desks drawn (state.layout.rooms.head)
   const SEATS = {
-    head: [spot('head0', 'head', P(52, 54), [P(18, 86), P(18, 44), P(52, 44)], 'desk')],
+    head: BOSS_DESKS.map((d, i) => Object.assign(spot('head' + i, 'head', d.seat, d.via, 'desk'), { front: d.front })),
     dev: [
       spot('dev0', 'dev', P(126, 54), [P(141, 86), P(141, 44), P(126, 44)], 'desk'),
       spot('dev1', 'dev', P(162, 54), [P(141, 86), P(141, 44), P(162, 44)], 'desk'),
@@ -82,11 +99,12 @@
     spot('corX2', 'corridor', P(236, LANE)),
   ];
   // round 8 (contract F): head 1 + meeting table 4 · dev 4 · qa 2 · design 2 · research 2 · living rows of 8
+  // r19: the meeting spots (a welcomed newcomer stands here) moved to the aisle / lane — the front row has desks now
   const MEETING = [
-    spot('meet0', 'head', P(78, 74), [P(76, 86)], 'meeting'),
-    spot('meet1', 'head', P(96, 84), [P(76, 86), P(96, 88)], 'meeting'),
-    spot('meet2', 'head', P(84, 88), [P(76, 88)], 'meeting'),
-    spot('meet3', 'head', P(68, 84), [P(68, 88)], 'meeting'),
+    spot('meet0', 'head', P(60, 67), [P(50, 68)], 'meeting'),
+    spot('meet1', 'head', P(44, 89), [], 'meeting'),
+    spot('meet2', 'head', P(57, 89), [], 'meeting'),
+    spot('meet3', 'head', P(40, 67), [P(50, 68)], 'meeting'),
   ];
   // living room row 0 = the lounge: sofa ×3, bean bags ×2, floor cushions ×3 (same order as lib/seats.mjs LIVING_ROW)
   const LIVING0 = [
@@ -377,10 +395,9 @@
     screen: { x: 67, y: 42, w: 9, h: 7, style: 'code', seat: 'head0' },
     lamp: { x: 30, y: 44 },
     draw(g, env) {
-      const x = 22;
-      const y = 50;
-      deskBase(g, x, y, 60, '#8a4a2a', '#a8603a', '#6a351c');
-      R(g, x + 2, y + 9, 56, 1, '#f6c945');
+      const { x, y, w } = BOSS_DESKS[0].desk;
+      deskBase(g, x, y, w, '#8a4a2a', '#a8603a', '#6a351c');
+      R(g, x + 2, y + 9, w - 4, 1, '#f6c945');
       // gold name plate
       R(g, 44, y + 9, 16, 3, '#f6c945');
       R(g, 45, y + 10, 14, 1, '#b0801c');
@@ -398,9 +415,41 @@
       paws(g, this, env, 52, y);
     },
   };
+  /** r19: a secondary boss desk (BOSS_DESKS[i], drawn while i < bossSeats) — same dark wood + gold trim as the main
+   *  desk, a little red lamp, a closed laptop (its lid faces us) and the paws on it; the doze animation works at any seat */
+  function bossDesk(i) {
+    const d = BOSS_DESKS[i];
+    const { x, y, w } = d.desk;
+    const sx = d.seat.x;
+    const lampX = sx < 50 ? x + 1 : x + w - 5; // the lamp on the wall side, clear of the aisle
+    return {
+      y: y + 13,
+      seat: 'head' + i,
+      boss: i,
+      draw(g, env) {
+        if (i >= bossCap) return;
+        deskBase(g, x, y, w, '#8a4a2a', '#a8603a', '#6a351c');
+        R(g, x + 2, y + 9, w - 4, 1, '#f6c945');
+        R(g, sx - 3, y + 9, 6, 3, '#f6c945'); // name plate
+        R(g, sx - 2, y + 10, 4, 1, '#b0801c');
+        // red desk lamp
+        R(g, lampX, y - 1, 4, 2, '#3a2a1a');
+        R(g, lampX + 1, y - 5, 1, 4, '#3a2a1a');
+        R(g, lampX - 1, y - 8, 6, 3, '#d62a35');
+        R(g, lampX, y - 9, 4, 1, '#f6c945');
+        // laptop lid (back side) with a gold dot
+        R(g, sx - 5, y - 3, 11, 5, '#2a2e3a');
+        R(g, sx - 5, y - 3, 11, 1, '#3a3f4f');
+        R(g, sx, y - 1, 1, 1, '#f6c945');
+        R(g, sx - 6, y + 2, 13, 1, '#5d6478');
+        paws(g, this, env, sx, y);
+      },
+    };
+  }
   const meetingTable = {
     y: 80,
     draw(g) {
+      if (bossCap >= 5) return; // the 5th desk takes its corner
       R(g, 82, 70, 18, 6, '#a8713f');
       R(g, 83, 69, 16, 1, '#c78b55');
       R(g, 82, 76, 18, 2, '#6e4628');
@@ -689,8 +738,7 @@
     },
   };
   const FIXTURES = [
-    pendant(91, 42, 6), // head: over the meeting table (short drop: clears the standing spot behind it)
-    standLamp(6, 90, 18), // head: corner floor lamp (left of the walk to the desk)
+    pendant(40, 24, 6), // head: by the bookshelf (r19: the front row of boss desks took the corner lamp's place)
     pendant(141, 22, 9), // dev: over the left aisle
     pendant(177, 22, 9), // dev: over the right aisle
     pendant(268, 22, 9), // qa lab: over the centre aisle
@@ -731,6 +779,7 @@
     { y: 40, draw: (g) => bookshelf(g, 3, 40, 18, 28) },
     { y: 44, draw: (g) => plant(g, 88, 44) },
     headDesk,
+    ...BOSS_DESKS.slice(1).map((d, i) => bossDesk(i + 1)),
     meetingTable,
     devDesk(108, 'dev0', 126),
     devDesk(144, 'dev1', 162),
@@ -925,12 +974,13 @@
   const WHITE = 'rgba(205,225,255,'; // cool-white ceiling light (dev / QA)
   /** fixed room lights (every room has at least one — see test/r16-lights.test.mjs); each `room` names ROOMS */
   const ROOM_LIGHTS = [
-    // head office: desk lamp (always on at night), meeting-table pendant, corner floor lamp
+    // head office: the main desk lamp (always on at night), the pendant by the bookshelf, a warm ceiling wash over the
+    // front row and the right corner (each occupied boss desk adds its own desk-lamp pool — buildLights)
     { room: 'head', x: 31, y: 44, r: 22, c: WARM, a: 0.5 },
-    { room: 'head', x: 91, y: 74, r: 28, c: WARM, a: 0.5 },
-    { room: 'head', x: 91, y: 52, r: 5, c: WARM, a: 0.7 },
-    { room: 'head', x: 6, y: 76, r: 22, c: WARM, a: 0.45 },
-    { room: 'head', x: 6, y: 69, r: 5, c: WARM, a: 0.7 },
+    { room: 'head', x: 40, y: 40, r: 26, c: WARM, a: 0.45 },
+    { room: 'head', x: 40, y: 33, r: 5, c: WARM, a: 0.7 },
+    { room: 'head', x: 50, y: 80, r: 34, c: WARM, a: 0.38 },
+    { room: 'head', x: 90, y: 66, r: 24, c: WARM, a: 0.36 },
     // dev: two aisle pendants
     { room: 'dev', x: 141, y: 50, r: 30, c: WHITE, a: 0.42 },
     { room: 'dev', x: 177, y: 50, r: 30, c: WHITE, a: 0.42 },
@@ -1054,7 +1104,7 @@
       const v = VISITOR[room === 'research' ? 'library' : room];
       if (v) return v[i % v.length];
     }
-    if (room === 'head') return SEATS.head[0];
+    if (room === 'head') return SEATS.head[i] || SEATS.head[0];
     if (room === 'meeting') return MEETING[i % MEETING.length];
     if (room === 'research') return SEATS.library[i] || OVERFLOW.library[(i - SEATS.library.length) % OVERFLOW.library.length];
     if (room === 'living') {
@@ -1095,6 +1145,23 @@
     W, H, BASE_H, LANE, ROOMS, SEATS, OVERFLOW, VISITOR, LOUNGE, LIVING0, MEETING, DOOR, MAILBOX, SPOT_BY_KEY, FURNITURE,
     pathBetween, paintBackground, drawEmissive, applyLightmap, drawSunbeams, setRows, spotFor,
     extraRows: () => extraRows,
+    /** r19: boss desks (BOSS_DESKS — edit seats there) and how many are drawn (state.layout.rooms.head, 1–6) */
+    BOSS_DESKS,
+    setBossSeats(n) {
+      const v = Math.max(1, Math.min(BOSS_DESKS.length, Number(n) || 1));
+      if (v === bossCap) return false;
+      bossCap = v;
+      return true;
+    },
+    bossSeats: () => bossCap,
+    /** r19: which room a world point is in (a cat re-routed mid-walk starts from there) */
+    roomAt(x, y) {
+      for (const k of ['head', 'dev', 'qa', 'design', 'lounge', 'entrance', 'library', 'corridor', 'annex']) {
+        const r = ROOMS[k];
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return k;
+      }
+      return 'corridor';
+    },
     /** r16: the night light pools for an env (tests) and a cache reset for a resized lightmap canvas */
     lights: (env) => buildLights(env),
     FIXTURES,

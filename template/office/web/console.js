@@ -199,8 +199,7 @@
       const item = { type: 'start', k: chat.access === 'full' ? 'fa.set.full' : 'fa.set.std', v: { when: r.applies === 'next_turn' ? '@fa.when.next' : '@fa.when.now' } };
       log(chat.chatId, item);
       if (current === chat) {
-        $('csLog').append(renderItem(item));
-        scrollEnd();
+        appendItems(item);
       }
     } catch (err) {
       // 400 confirm_required · 409 state_unsafe → the server's message says why
@@ -340,20 +339,29 @@
     if (!transcripts.has(chatId)) transcripts.set(chatId, []);
     transcripts.get(chatId).push(item);
   }
-  function renderTranscript() {
-    const box = O.clear($('csLog'));
-    streamingNode = null;
-    const items = current ? transcripts.get(current.chatId) || [] : [];
-    if (!current) {
-      box.append(el('div', { class: 'cs-empty' },
-        el('p', null, el('strong', { text: O.t('cs.emptyTitle', { name: O.roleName(sel.role) }) })),
-        el('p', { class: 'muted', text: O.t('cs.emptyHelp') })));
-    } else if (!items.length && current.status !== 'running') {
-      box.append(el('p', { class: 'cs-note', text: O.t('cs.noHistory') }));
+  /** rebuild the log. Opening / switching a chat jumps to the latest (default); opts.keep (a language switch,
+   *  the same chat redrawn) holds the reader's place instead */
+  function renderTranscript(opts) {
+    const keep = !!(opts && opts.keep);
+    const build = () => {
+      const box = O.clear($('csLog'));
+      streamingNode = null;
+      const items = current ? transcripts.get(current.chatId) || [] : [];
+      if (!current) {
+        box.append(el('div', { class: 'cs-empty' },
+          el('p', null, el('strong', { text: O.t('cs.emptyTitle', { name: O.roleName(sel.role) }) })),
+          el('p', { class: 'muted', text: O.t('cs.emptyHelp') })));
+      } else if (!items.length && current.status !== 'running') {
+        box.append(el('p', { class: 'cs-note', text: O.t('cs.noHistory') }));
+      }
+      for (const it of items) box.append(renderItem(it));
+      if (current && handedOff.has(current.chatId)) box.append(el('p', { class: 'cs-note cs-note-handoff', text: O.t('cs.handedOffNote') }));
+    };
+    if (keep) follow(build);
+    else {
+      build();
+      scrollEnd();
     }
-    for (const it of items) box.append(renderItem(it));
-    if (current && handedOff.has(current.chatId)) box.append(el('p', { class: 'cs-note cs-note-handoff', text: O.t('cs.handedOffNote') }));
-    scrollEnd();
   }
   /** system lines are stored as {k, v}: values starting with '@' are i18n keys, '@role:<id>' a role name;
    *  keys listed in `sep` get a ' · ' in front when they are not empty */
@@ -384,7 +392,8 @@
     if (it.type === 'note') return el('p', { class: 'cs-note cs-note-soft', role: 'status', text: sysText(it) });
     if (it.type === 'media') {
       return el('div', { class: 'cs-media', dataset: { engine: it.engine || '' } },
-        el('p', { class: 'cs-media-from' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaFrom', { name: O.roleName(it.role) }) })),
+        el('p', { class: 'cs-media-from' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaFrom', { name: O.roleName(it.role) }) }),
+          it.source === 'codex' ? el('span', { class: 'cs-media-by' }, el('span', { 'aria-hidden': 'true', text: '· ' }), el('span', { text: O.t('cs.drawnByCodex') })) : null),
         O.Media.thumb(it.m, { caption: true }),
         it.m.path ? O.Folders.fileActions(it.m) : null);
     }
@@ -482,11 +491,20 @@
     }
     if (!current || current.chatId !== chatId) return;
     const node = findQNode(q.id);
-    if (node) node.replaceWith(renderItem(it));
-    else if (isNew) {
-      streamingNode = null;
-      $('csLog').append(renderItem(it));
+    // only send() passes extra (the human's own send). The SSE 'queue' event usually drew the bubble before the POST
+    // replied — the own send still always jumps to it.
+    const plan = CS.queuedPlan({ own: !!extra, drawn: !!node, isNew });
+    if (plan === 'force') {
+      if (node) node.replaceWith(renderItem(it));
+      else {
+        streamingNode = null;
+        logBox().append(renderItem(it));
+      }
       scrollEnd();
+    } else if (plan === 'redraw') follow(() => node.replaceWith(renderItem(it))); // in place: hold the reader's place
+    else if (plan === 'append') {
+      streamingNode = null;
+      appendItems(it); // from another tab / after a reload
     }
   }
   function findQNode(id) {
@@ -496,11 +514,13 @@
   /** redraw the open chat's queued bubbles (running ↔ idle changes their buttons) */
   function refreshQueue() {
     if (!current) return;
-    for (const it of transcripts.get(current.chatId) || []) {
-      if (!it.qid) continue;
-      const node = findQNode(it.qid);
-      if (node) node.replaceWith(renderItem(it));
-    }
+    follow(() => {
+      for (const it of transcripts.get(current.chatId) || []) {
+        if (!it.qid) continue;
+        const node = findQNode(it.qid);
+        if (node) node.replaceWith(renderItem(it));
+      }
+    });
   }
   async function cancelQueued(chatId, id) {
     if (!source) return;
@@ -543,23 +563,137 @@
     }
   }
 
-  let stick = true; // the reader is at the bottom of the log → keep following new content
-  function scrollEnd() {
-    const box = $('csLog');
-    box.scrollTop = box.scrollHeight;
-    stick = true;
+  /* ---------------- scroll follow (v1.7.1) ----------------
+   * The log follows new content only while the reader is at / near the bottom (O.ChatScroll.step).
+   * Reading further up keeps the place (an anchor node + its offset survives appends and re-renders)
+   * and new content raises the "New messages (N)" pill. Forced jumps: own send, opening / switching a
+   * chat, the pill. Programmatic scrolls are remembered so the scroll listener never mistakes them for the reader. */
+  const CS = O.ChatScroll;
+  let follow$ = { stick: true, unread: 0, pill: false };
+  let progTop = null; // the scrollTop we set last; the scroll event that reports it is ours, not the reader's
+  let lastTop = 0;
+  let smoothing = false; // a smooth jump (pill) is running: its in-between scroll events are ours too
+  let smoothTimer = 0;
+  let touching = false; // a finger is on the log
+  let anchor = null; // the reader's place, kept fresh on every scroll: {node, index, off}
+  const logBox = () => $('csLog');
+  const metrics = (b) => ({ scrollTop: b.scrollTop, scrollHeight: b.scrollHeight, clientHeight: b.clientHeight });
+  function setTop(b, top) {
+    b.scrollTop = top;
+    progTop = b.scrollTop; // the browser clamps; remember what it really is
+    lastTop = b.scrollTop;
+  }
+  function anchorOf(b) {
+    const top = b.scrollTop;
+    const kids = b.children;
+    for (let i = 0; i < kids.length; i++) {
+      const c = kids[i];
+      if (c.offsetTop + c.offsetHeight > top) return { node: c, index: i, off: c.offsetTop - top };
+    }
+    return null;
+  }
+  function restoreAnchor(b, a) {
+    if (!a) return;
+    const node = a.node && a.node.isConnected && a.node.parentNode === b ? a.node : b.children[Math.min(a.index, b.children.length - 1)];
+    if (!node) return;
+    const top = node.offsetTop - a.off;
+    if (Math.abs(b.scrollTop - top) >= 1) setTop(b, top);
+    anchor = anchorOf(b);
+  }
+  /** the forced jump to the latest (own send, open / switch chat, the pill) */
+  function scrollEnd(smooth) {
+    const b = logBox();
+    follow$ = CS.step(follow$, { type: 'force' }).state;
+    renderPill();
+    clearTimeout(smoothTimer);
+    if (smooth && !O.prefersReducedMotion() && typeof b.scrollTo === 'function') {
+      smoothing = true;
+      progTop = null;
+      b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' });
+      // a safety net: end the smooth phase even if the browser never reports the bottom
+      smoothTimer = setTimeout(() => {
+        smoothing = false;
+        if (follow$.stick) setTop(b, b.scrollHeight);
+      }, 900);
+      return;
+    }
+    smoothing = false;
+    setTop(b, b.scrollHeight);
+    anchor = null;
+  }
+  /** change the log, then follow it (at the bottom) or hold the reader's place (scrolled up).
+   *  items: what was added (counted for the pill); grew: the last message grew (a streaming delta) */
+  function follow(fn, items, grew) {
+    const b = logBox();
+    const a = follow$.stick ? null : anchorOf(b) || anchor;
+    if (fn) fn();
+    const r = CS.step(follow$, { type: 'content', items: items || [], grew: !!grew });
+    follow$ = r.state;
+    if (r.action === 'bottom') {
+      // a running smooth jump lands at the (new) bottom by itself; a finger on the log owns it until it lifts
+      if (!smoothing && !touching) setTop(b, b.scrollHeight);
+    } else if (r.action === 'keep') restoreAnchor(b, a);
+    renderPill();
+  }
+  /** append rendered items for the open chat and follow (or hold the place) */
+  function appendItems(...items) {
+    const list = items.filter(Boolean);
+    follow(() => logBox().append(...list.map(renderItem)), list);
+  }
+  function onLogScroll() {
+    const b = logBox();
+    if (progTop != null && Math.abs(b.scrollTop - progTop) < 1) {
+      progTop = null; // our own scroll
+      lastTop = b.scrollTop;
+      return;
+    }
+    progTop = null;
+    if (smoothing) {
+      if (CS.gap(metrics(b)) >= 2) return; // still gliding down
+      smoothing = false;
+      clearTimeout(smoothTimer);
+    }
+    follow$ = CS.step(follow$, { type: 'scroll', prevTop: lastTop, metrics: metrics(b) }).state;
+    lastTop = b.scrollTop;
+    anchor = follow$.stick ? null : anchorOf(b);
+    renderPill();
+  }
+  /** the reader takes the wheel during a smooth jump → it is theirs again */
+  function cancelSmooth() {
+    if (!smoothing) return;
+    smoothing = false;
+    clearTimeout(smoothTimer);
+  }
+  let pillAnnounced = false;
+  function renderPill(force) {
+    const p = $('csNewPill');
+    if (!p) return;
+    const show = !!follow$.pill;
+    if (!force && p.hidden === !show && p.dataset.n === String(follow$.unread)) return;
+    const hadFocus = document.activeElement === p;
+    p.hidden = !show;
+    p.dataset.n = String(follow$.unread);
+    $('csNewPillText').textContent = follow$.unread ? O.t('cs.newMsgsN', { n: follow$.unread }) : O.t('cs.newMsgs');
+    // announce once when it appears — never once per streamed word
+    const live = $('csNewLive');
+    if (show && !pillAnnounced) live.textContent = O.t('cs.newMsgsLive');
+    if (!show) live.textContent = '';
+    pillAnnounced = show;
+    if (!show && hadFocus) $('csInput').focus(); // the pill vanished under the keyboard focus
   }
   function appendDelta(text) {
-    const box = $('csLog');
-    if (!streamingNode) {
-      streamingText = '';
-      const body = el('div', { class: 'md cs-md' });
-      streamingNode = el('div', { class: 'cs-msg cs-bot', dataset: { engine: current.engine } }, body);
-      box.append(streamingNode);
-    }
-    streamingText += (streamingText && !/\s$/.test(streamingText) && !/^\s/.test(text) ? '\n\n' : '') + text;
-    O.renderMarkdown(streamingNode.firstChild, streamingText);
-    scrollEnd();
+    const box = logBox();
+    const fresh = !streamingNode; // a new reply bubble counts as one new message; later deltas only grow it
+    follow(() => {
+      if (!streamingNode) {
+        streamingText = '';
+        const body = el('div', { class: 'md cs-md' });
+        streamingNode = el('div', { class: 'cs-msg cs-bot', dataset: { engine: current.engine } }, body);
+        box.append(streamingNode);
+      }
+      streamingText += (streamingText && !/\s$/.test(streamingText) && !/^\s/.test(text) ? '\n\n' : '') + text;
+      O.renderMarkdown(streamingNode.firstChild, streamingText);
+    }, fresh ? [{ type: 'assistant' }] : [], true);
   }
 
   /* ---------------- controls ---------------- */
@@ -664,7 +798,7 @@
         renderTranscript();
       } else {
         $('csLog').append(renderItem(userItem));
-        scrollEnd();
+        scrollEnd(); // the human's own send: always jump to it
       }
       current.status = 'running';
       // a stream kept open between turns already carries this turn
@@ -673,7 +807,8 @@
       loadChats();
       return r;
     } catch (err) {
-      showError(O.t('cs.sendFail', { msg: O.errMsg(err) }));
+      // v1.7.1: a stale token gets its own clear banner (not "send failed: <raw server error>"); the draft is kept
+      showError(err && err.code === 'STALE_TOKEN' ? O.errMsg(err) : O.t('cs.sendFail', { msg: O.errMsg(err) }));
       throw err;
     } finally {
       $('csSend').disabled = false;
@@ -696,6 +831,50 @@
     open(c.role, null, c.engine, from);
     resume({ chatId: c.chatId, sessionKey: c.sessionKey || null, role: c.role, engine: c.engine, mode: c.mode || 'work', status: c.status });
     if (c.status === 'running' && (!closeStream || !streamingNode)) attach(c.chatId);
+  }
+
+  /* ---------------- r17b: produced media / files (turn stream or /api/events chat_media) ---------------- */
+  // the turn stream and the /api/events chat_media broadcast both carry an image produced while a turn runs: show each emit
+  // once — by its server emit id (eid). No eid (older server / the mock, one stream per event): always shown.
+  const seenPush = new Set();
+  function firstSight(d) {
+    const key = d && d.eid;
+    if (!key) return true;
+    if (seenPush.has(key)) return false;
+    seenPush.add(key);
+    if (seenPush.size > 400) seenPush.delete(seenPush.values().next().value);
+    return true;
+  }
+  function showMedia(chatId, chat, d) {
+    if (!d || d.kind !== 'produced' || !d.url) return;
+    if (d.file === true || (d.mime && !/^image\//.test(d.mime))) return showFile(chatId, chat, d);
+    if (!firstSight(d)) return;
+    const item = { type: 'media', role: chat.role, engine: chat.engine, source: d.source === 'codex' ? 'codex' : null, m: { url: d.url, path: d.path || '', bytes: d.bytes, kind: 'produced', name: O.Media.baseName(d.path) } };
+    log(chatId, item);
+    if (current && current.chatId === chatId) {
+      streamingNode = null;
+      appendItems(item); // follow rules: at the bottom → follow; reading above → hold the place + pill
+    }
+  }
+  function showFile(chatId, chat, d) {
+    if (!d || !d.path || !firstSight(d)) return;
+    const f = { path: d.path, display: d.display, name: d.name || O.Media.baseName(d.path), bytes: d.bytes, mime: d.mime, ext: d.ext, op: d.action || d.op, url: d.downloadUrl || d.url };
+    const item = { type: 'file', role: chat.role, f };
+    log(chatId, item);
+    if (current && current.chatId === chatId) {
+      streamingNode = null;
+      appendItems(item);
+    }
+  }
+  /** r17c: images pushed while NO turn is open (`aw ask --no-wait`, Codex finishing a picture after the turn ended)
+   *  arrive on the tab's one /api/events stream as chat_media {chatId, eid, …}; only the open chat's are shown, through
+   *  showMedia (eid de-dupe: the same emit on a turn stream shows once). No extra EventSource per tab. */
+  let offChatMedia = null;
+  function listenChatMedia() {
+    if (offChatMedia) offChatMedia();
+    offChatMedia = source && source.onChatMedia ? source.onChatMedia((d) => {
+      if (current && d.chatId === current.chatId) showMedia(current.chatId, current, d);
+    }) : null;
   }
 
   function attach(chatId) {
@@ -734,9 +913,7 @@
         const risk = p.access && p.access !== 'readonly' && d.access !== 'full' && !list.some((x) => x.type === 'risk') ? { type: 'risk' } : null;
         if (risk) log(chatId, risk);
         if (current && current.chatId === chatId) {
-          $('csLog').append(renderItem(item));
-          if (risk) $('csLog').append(renderItem(risk));
-          scrollEnd();
+          appendItems(item, risk);
         }
       },
       delta(d) {
@@ -754,22 +931,13 @@
         log(chatId, { type: 'tool', tool: d.tool, summary: d.summary });
         if (current && current.chatId === chatId) {
           streamingNode = null;
-          $('csLog').append(renderItem({ type: 'tool', tool: d.tool, summary: d.summary }));
-          scrollEnd();
+          appendItems({ type: 'tool', tool: d.tool, summary: d.summary });
         }
       },
       /** images: "attached" ones are already in the user's bubble; "produced" ones get their own card.
        *  (The cat's eureka comes from the office event of the same media — office.js.) */
       media(d) {
-        if (!d || d.kind !== 'produced' || !d.url) return;
-        if (d.file === true || (d.mime && !/^image\//.test(d.mime))) return d.kind === 'produced' ? this.file(d) : undefined;
-        const item = { type: 'media', role: chat.role, engine: chat.engine, m: { url: d.url, path: d.path || '', bytes: d.bytes, kind: 'produced', name: O.Media.baseName(d.path) } };
-        log(chatId, item);
-        if (current && current.chatId === chatId) {
-          streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
-        }
+        showMedia(chatId, chat, d);
       },
       /** round 11: the agent was refused a path outside the allowed folders → ask the owner */
       access(d) {
@@ -778,13 +946,12 @@
         log(chatId, item);
         if (current && current.chatId === chatId) {
           streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
+          appendItems(item);
         }
         if (O.Sound) O.Sound.play('waiting');
       },
       accessResolved(d) {
-        O.Folders.resolved(d);
+        O.ChatLog.change(() => O.Folders.resolved(d));
       },
       /** round 12: a persona draft or a protected-path file proposal → an approval card */
       proposal(d, kind) {
@@ -793,25 +960,16 @@
         log(chatId, item);
         if (current && current.chatId === chatId) {
           streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
+          appendItems(item);
         }
         if (O.Sound) O.Sound.play('waiting');
       },
       proposalResolved(d) {
-        O.Proposals.resolved(d);
+        O.ChatLog.change(() => O.Proposals.resolved(d));
       },
       /** round 11: a file the agent created/edited inside the allowed folders → ⬇ / Save to… */
       file(d) {
-        if (!d || !d.path) return;
-        const f = { path: d.path, display: d.display, name: d.name || O.Media.baseName(d.path), bytes: d.bytes, mime: d.mime, ext: d.ext, op: d.action || d.op, url: d.downloadUrl || d.url };
-        const item = { type: 'file', role: chat.role, f };
-        log(chatId, item);
-        if (current && current.chatId === chatId) {
-          streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
-        }
+        showFile(chatId, chat, d);
       },
       error(d) {
         // v1.7.0: a queued message could not start yet (e.g. all chat slots busy) — a soft note, it retries by itself
@@ -820,8 +978,7 @@
         log(chatId, item);
         if (current && current.chatId === chatId) {
           streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
+          appendItems(item);
         }
       },
       /** v1.7.0: a message sent while the chat works changed state (queued / sending / delivered / cancelled / uncertain) */
@@ -864,8 +1021,7 @@
         }
         if (current && current.chatId === chatId) {
           streamingNode = null;
-          $('csLog').append(renderItem(item));
-          scrollEnd();
+          appendItems(item);
           renderControls();
           refreshQueue();
         }
@@ -1091,6 +1247,7 @@
   O.Console = {
     init(opts) {
       source = opts.source || null;
+      listenChatMedia();
       $('csClose').addEventListener('click', close);
       $('console').addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -1158,14 +1315,60 @@
       O.clear(document.querySelector('#csAttachPdpa .pdpa-icon')).append(O.icon('shield', 12));
       O.clear(document.querySelector('#csDrop .drop-icon')).append(O.icon('clip', 32));
       initDrop();
-      $('csLog').addEventListener('scroll', () => {
-        const b = $('csLog');
-        stick = b.scrollHeight - b.scrollTop - b.clientHeight < 48;
+      $('csLog').addEventListener('scroll', onLogScroll, { passive: true });
+      // the reader grabs the log during a smooth jump → stop treating its scroll events as ours
+      for (const t of ['wheel', 'touchstart', 'pointerdown', 'keydown']) $('csLog').addEventListener(t, cancelSmooth, { passive: true });
+      // reading intent lands before its scroll event: a delta in the same frame must not pull the reader back down
+      const intentUp = () => {
+        if (logBox().scrollTop <= 0) return; // nothing above to read
+        follow$ = CS.step(follow$, { type: 'intent', up: true }).state;
+      };
+      $('csLog').addEventListener('wheel', (e) => {
+        if (e.deltaY < 0) intentUp();
+      }, { passive: true });
+      $('csLog').addEventListener('keydown', (e) => {
+        if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey)) intentUp();
       });
-      // a lazy thumbnail finished loading: keep following the bottom if the reader was there
+      $('csLog').addEventListener('touchstart', () => {
+        touching = true;
+      }, { passive: true });
+      for (const t of ['touchend', 'touchcancel']) $('csLog').addEventListener(t, () => {
+        touching = false;
+        // content that arrived under the finger did not move the log: still following → catch up to the bottom now
+        // (a flick still gliding up reports its own scroll events and unsticks the log first)
+        const b = logBox();
+        if (follow$.stick && !smoothing && CS.gap(metrics(b)) >= 1) setTop(b, b.scrollHeight);
+      }, { passive: true });
+      // in-place card / thumbnail changes made outside this file (access + proposal cards decided elsewhere, a broken
+      // image swapped for its note) go through follow(): Safari has no CSS scroll anchoring to hold the place for us
+      O.ChatLog = {
+        change(fn, node) {
+          if (node && !(node.isConnected && logBox().contains(node))) return fn();
+          follow(fn);
+        },
+      };
+      // a lazy thumbnail finished loading: follow the bottom if the reader is there, else hold their place
       $('csLog').addEventListener('load', (e) => {
-        if (e.target && e.target.tagName === 'IMG' && stick) scrollEnd();
+        if (!e.target || e.target.tagName !== 'IMG') return;
+        const b = logBox();
+        if (follow$.stick) {
+          if (!smoothing) setTop(b, b.scrollHeight);
+        } else restoreAnchor(b, anchor);
       }, true);
+      // the log's box changes size (composer grows / shrinks, queue hint, window resize): keep the bottom or the place
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => {
+          const b = logBox();
+          if (follow$.stick) {
+            if (!smoothing && !touching) setTop(b, b.scrollHeight);
+          } else restoreAnchor(b, anchor);
+        }).observe($('csLog'));
+      }
+      O.clear($('csNewPill').querySelector('.cs-newpill-ico')).append(O.icon('down', 12));
+      $('csNewPill').addEventListener('click', () => {
+        scrollEnd(true);
+        $('csInput').focus();
+      });
       document.querySelectorAll('input[name="csEngine"]').forEach((i) => i.addEventListener('change', () => {
         if (current && current.engine !== i.value) setCurrent(null);
         sel.engine = i.value;
@@ -1192,6 +1395,7 @@
     setSource(s) {
       if (source && source !== s) clearAttachments(); // uploads belong to the old source
       source = s;
+      listenChatMedia();
       workspace = null;
       O.Media.setSource(s);
       if (skillSug) skillSug.reset();
@@ -1220,7 +1424,7 @@
         }
       } catch (err) {
         if (!(err && (err.status === 404 || /unknown endpoint|not found/i.test(O.errMsg(err))))) {
-          showError(O.t('cs.sendFail', { msg: O.errMsg(err) }));
+          showError(err && err.code === 'STALE_TOKEN' ? O.errMsg(err) : O.t('cs.sendFail', { msg: O.errMsg(err) }));
           throw err;
         }
         r = await sendText('/session-start'); // a server without POST /api/session: the skill as the first turn
@@ -1277,7 +1481,8 @@
       renderPermissions();
       renderFolders();
       renderChatList();
-      renderTranscript();
+      renderTranscript({ keep: true }); // same chat, new language: keep the reader's place
+      renderPill(true);
     },
     isHandedOff: (chatId) => handedOff.has(chatId),
     /** the console is showing this chat right now (its stream carries its own access cards) */

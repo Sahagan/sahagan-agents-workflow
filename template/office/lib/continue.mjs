@@ -4,9 +4,11 @@
 // itself: the new chat summarises and waits for the human.
 export const CONTINUE_INSTRUCTION = (from, to, { previous = null } = {}) => {
   const ended = previous === 'ended';
+  // v1.7.1: from = null (source engine unknown, e.g. a bare terminal) → a neutral "the previous session"
+  const src = from === 'claude' || from === 'codex' ? from : null;
   return [
-    `## Handoff: continue from ${from} — you are now running on ${to}`,
-    `- State: the previous ${from} session ${ended ? 'has ENDED (the user closed it)' : previous ? `is ${previous}` : 'state is unknown'}. The user asked for this handoff.`,
+    `## Handoff: continue from ${src || 'the previous session'} — you are now running on ${to}`,
+    `- State: the previous ${src ? `${src} ` : ''}session ${ended ? 'has ENDED (the user closed it)' : previous ? `is ${previous}` : 'state is unknown'}. The user asked for this handoff.`,
     '- The shared context above (.office/context/handoff.md, context/handoff.template.md layout) and the notes are what you know — read them in full.',
     ended
       ? '- Because that session ENDED: do NOT resume its tasks, do NOT dispatch teammates and do NOT start new work on your own. Summarise where things stand (done / not done / next step) in a few lines, then stop and wait for the user to tell you what to do.'

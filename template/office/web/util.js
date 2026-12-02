@@ -228,6 +228,7 @@
     minus: ['........', '........', '........', '.######.', '.######.', '........', '........', '........'],
     fit: ['###..###', '#......#', '#......#', '........', '........', '#......#', '#......#', '###..###'],
     copy: ['#####...', '#...#...', '#.#####.', '#.#...#.', '###...#.', '..#...#.', '..#####.', '........'],
+    down: ['...##...', '...##...', '...##...', '...##...', '##.##.##', '.######.', '..####..', '...##...'],
     download: ['...##...', '...##...', '...##...', '.######.', '..####..', '...##...', '........', '########'],
     pencil: ['......##', '.....###', '....###.', '...###..', '..###...', '.###....', '##......', '###.....'],
     brush: ['.......#', '......##', '.....##.', '....##..', '..###...', '.####...', '####....', '##......'],
@@ -393,6 +394,49 @@
       },
     };
   };
+  /* ---------- r19: where a session runs (Office / VS Code / CLI / Codex) — one pixel badge everywhere ----------
+   * The same bitmaps draw the canvas tags over the cats (office.js) and the DOM badges (drawer, session strip, monitor),
+   * so a source always looks the same. Colours: --src-* tokens in style.css (white text ≥ 5.3:1 on each). */
+  O.SRC_ICON = {
+    vscode: ['..#...#.#..', '.#....#..#.', '#....#....#', '.#..#....#.', '..#.#...#..'], // </>  (an editor)
+    cli: ['#......', '.#.....', '..#....', '.#.....', '#..###.'], // >_  (a terminal)
+    office: ['#.....#', '##...##', '#######', '#.###.#', '#######'], // a cat head (the office itself)
+    codex: ['...#...', '..###..', '.#####.', '..###..', '...#...'], // a spark
+  };
+  const SRC_KEYS = { office: 'src.office', vscode: 'src.vscode', cli: 'src.cli', codex: 'src.codex' };
+  O.SRC_KEYS = SRC_KEYS;
+  O.sourceLabel = (src) => (SRC_KEYS[src] ? O.t(SRC_KEYS[src]) : '');
+  /** the pixel icon as crisp inline SVG (height `px` css px) */
+  O.srcIcon = function (src, px) {
+    const rows = O.SRC_ICON[src];
+    if (!rows) return null;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    const w = rows[0].length;
+    svg.setAttribute('viewBox', `0 0 ${w} ${rows.length}`);
+    svg.setAttribute('width', String(Math.round(((px || 10) * w) / rows.length)));
+    svg.setAttribute('height', String(px || 10));
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    let d = '';
+    rows.forEach((r, y) => {
+      for (let x = 0; x < r.length; x++) if (r[x] === '#') d += `M${x} ${y}h1v1h-1z`;
+    });
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'currentColor');
+    svg.append(path);
+    return svg;
+  };
+  /** <span class="src-badge" data-src>icon + label</span> — the label is real text (screen readers read "VS Code") */
+  O.sourceBadge = function (src, opts) {
+    if (!SRC_KEYS[src]) return null;
+    const b = O.el('span', { class: 'src-badge' + (opts && opts.compact ? ' src-badge-sm' : ''), dataset: { src }, title: O.t('src.aria', { src: O.t(SRC_KEYS[src]) }) });
+    b.append(O.srcIcon(src, opts && opts.compact ? 8 : 9), O.el('span', { class: 'src-badge-text', text: O.t(SRC_KEYS[src]) }));
+    return b;
+  };
+
   O.refreshLabels();
   O.onLang(O.refreshLabels);
 })();

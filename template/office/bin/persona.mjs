@@ -13,7 +13,7 @@
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { requireWorkspace, parseArgs, isOfficeContext, workspaceLang } from '../lib/paths.mjs';
+import { requireWorkspace, parseArgs, proposesHere, workspaceLang } from '../lib/paths.mjs';
 import { planAdd, planRemove, writePersona, removePersona, listPersonas, showPersona, readDraftFile, specInput, PersonaError, personaMessage } from '../lib/persona.mjs';
 import { writePersonaProposal } from '../lib/proposals.mjs';
 import { fullTurnChat } from '../lib/fullturn.mjs';
@@ -125,7 +125,8 @@ export const main = async (argv = process.argv.slice(2), env = process.env, { fu
   // an office-launched agent or a bridge worker never writes directly — it proposes
   // v1.7.0: inside a FULL-access console turn the command acts like outside the office (no card — the user chose "no
   // approvals"); the check is process ancestry vs. the server-private state, never env (lib/fullturn.mjs)
-  const office = (isOfficeContext(env) || Boolean(env.OFFICE_BRIDGE_ROLE) || Number(env.AGENT_BRIDGE_DELEGATION_DEPTH || 0) > 0) && !fullTurn(root);
+  // r19: viewer mode (office/config.json "mode") → an office-launched env acts like outside the office (lib/paths.mjs proposesHere)
+  const office = proposesHere(root, env) && !fullTurn(root);
   try {
     if (!cmd || args.help) {
       console.log(m.usage);

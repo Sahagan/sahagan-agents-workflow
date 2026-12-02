@@ -296,7 +296,7 @@ test('proposals: persona snapshot is rebuilt from the validated input; disk tamp
 test('proposals: protected-file write → diff, risk, high-risk confirm, stale check, one-time, symlinks / .git / non-protected refused', () => {
   const root = tmpWorkspace();
   try {
-    fs.mkdirSync(path.join(root, 'office'));
+    fs.mkdirSync(path.join(root, 'office'), { recursive: true });
     fs.writeFileSync(path.join(root, 'office', 'config.json'), '{\n  "port": 4777\n}\n');
     const store = createProposalStore({ root, log: false });
     const p = store.fromWrite({ abs: path.join(root, 'office', 'config.json'), tool: 'Edit', input: { old_string: '4777', new_string: '4778' }, by: { role: 'phayu' } });

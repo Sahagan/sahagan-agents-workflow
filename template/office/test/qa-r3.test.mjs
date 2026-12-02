@@ -111,7 +111,7 @@ test('❌2 bridge runtime paths are gitignored (idempotent; tolerant of leading/
         fs.writeFileSync(path.join(root, f), 'x');
       }
       const st = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).stdout;
-      assert.equal(st.trim().split('\n').filter((l) => !/\.gitignore|persona\/|projects\//.test(l)).join('\n'), '');
+      assert.equal(st.trim().split('\n').filter((l) => !/\.gitignore|persona\/|projects\/|office\/config\.json/.test(l)).join('\n'), '');
     }
   } finally {
     rm(root);

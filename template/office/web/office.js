@@ -3,9 +3,11 @@
 (function () {
   'use strict';
   const O = (window.Office = window.Office || {});
-  const Wd = O.World;
+  let Wd = O.World; // r20: swapped for O.World2.get(size) when the server runs the v2 world (applyWorld)
+  const WK = O.WorldKit;
   const S = O.Sprites;
   const SH = O.Sheets;
+  const Cam = O.Camera; // r18: zoom / pan / follow math (web/camera.js)
   const PX = 2; // sheet pixels per world unit
   const FRAME_MS = 1000 / 14; // scene tick (~14 fps); sprite frames follow each anim's own fps
   const SPEED = 42; // world units per second (time-based, so dropped frames never slow a walk)
@@ -14,6 +16,7 @@
   const CAT_H = { angpao: 13, phayu: 13, taifoon: 12, timsum: 11, bonus: 12 }; // visible height in units at 1× (sheet)
   const MIN_CSS_PER_UNIT = 1.6; // mobile floor: 26-unit cat × 1.6 ≈ 42 css px
   const SLEEP_AFTER_MS = 20000; // sofa sitters doze off after this long idle
+  const DOZE_AFTER_MS = 15000; // r19 (owner: KEEP) an idle อั่งเปา dozes at its boss desk — any boss seat, not only the main one
   const CELEBRATE_MS = 2600;
   const WELCOME_STAY_MS = 5500; // round 12: a new persona walks in, waves at อั่งเปา, stays this long, then heads out until it has work
   const WELCOME_CAP_MS = 30000; // never longer than this (path blocked / tab hidden)
@@ -25,7 +28,17 @@
     scope: { sessionId: null, showAll: false }, sessions: [], lastState: null, follow: null, sheetVer: 0,
     hoverId: null, focusId: null, tick: 0, last: 0, night: true, reduced: false, initialized: false,
     s: 1, dpr: 1, mailFlagUntil: 0, onCatClick: null, onFocusCat: null, raf: 0,
+    // r18 camera: cam {S, cx, cy} · view {w, h} device px · lim {min, max} · goal / goalS = eased targets
+    cam: null, view: { w: 0, h: 0 }, lim: { min: 1, max: 4 }, goal: null, goalS: null, camTouched: false, camDirty: false,
+    vis: { x0: 0, y0: 0, x1: 0, y1: 0 }, wide: true, drag: null, pinch: null, ui: {},
   };
+  // r20 — v2 world: the interaction plan per cat (WorldKit.planCat), slot reservations (never two cats on one bed)
+  const v2 = () => !!(Wd && Wd.v2);
+  const slots = WK ? new WK.SlotBook() : null;
+  // r20: which way a sheet row is drawn (side rows face right, the painter faces its easel on the left); a seated /
+  // walking cat facing the other way is mirrored. Rows not listed are front / back views (never mirrored).
+  const NATIVE_FACING = { walk_side: 1, carry_side: 1, deliver: 1, paint: -1 };
+  const SHEET_FALLBACK = { sleep_bed: 'sleep', doze_desk: 'sleep', perch: 'sleep', paint: 'type', read: 'type', lab: 'type', drink: 'idle', bench_sit: 'sit_sofa', stretch: 'raise_paw', deliver: 'talk', boss_desk: 'idle' };
   const now = () => performance.now();
   const snd = (name) => O.Sound && O.Sound.play(name);
   const useSheet = (role) => SH && SH.has(role);
@@ -68,6 +81,7 @@
       this.pose = null; // work | idle | sleep-desk | laptop | nap
       this.dimmed = false; // another session's cat (show-all view)
       this.pendingReport = false;
+      this.activity = null; // r20 v2: what it does at its spot (type / paint / read / lab / sleep_bed / perch / …)
       this.quiet = !!(opts && opts.quiet);
       this.update(agent);
       this.quiet = false;
@@ -181,6 +195,9 @@
       this.onArrive();
     }
     onArrive() {
+      // r20: a v2 slot says which way the cat faces there (paint faces the easel on its left, deliver faces the desk)
+      if (this.loc && this.loc.facing === 'left') this.facing = -1;
+      else if (this.loc && this.loc.facing === 'right') this.facing = 1;
       if (this.seat && this.seat.welcome && !this.waved && !this.removeOnArrive) {
         this.waved = true;
         this.play('raise_paw', 2600);
@@ -223,6 +240,13 @@
     walking(t) {
       return this.path.length > 0 && t >= this.waitUntil;
     }
+    /** r19: an orchestrator with nothing running dozes at its boss desk (paused sessions get pose sleep-desk anyway).
+     *  VS Code / terminal sessions doze first and only walk out after the long idle timeout (server: "away"). */
+    dozing(t) {
+      if (this.role !== 'angpao' || !this.atDesk() || this.loc.room !== 'head') return false;
+      const st = this.status();
+      return (st === 'idle' || st === 'done') && t - this.statusAt > DOZE_AFTER_MS;
+    }
     seated() {
       return !this.path.length && this.loc && this.target && this.loc.key === this.target.key;
     }
@@ -241,17 +265,23 @@
         if (this.errand && this.errand.carry && this.dir === 'side') return 'carry_side';
         return this.dir === 'side' ? 'walk_side' : this.dir === 'down' ? 'walk_down' : 'walk_up';
       }
-      if (this.oneShot && t < this.oneShot.until) return this.oneShot.name;
+      if (this.oneShot && t < this.oneShot.until) return this.sheetAnim(this.oneShot.name);
       this.oneShot = null;
       const st = this.status();
-      // seat poses from the server (contract F/G): asleep at the desk, napping, working on a laptop
-      if (this.seated()) {
+      // r20 v2: seated at its own spot → the furniture activity (status poses — waiting / error / limited — still win)
+      if (v2() && this.seated() && !this.errand && this.activity && !['waiting', 'error', 'limited'].includes(st)) {
+        if (!(st === 'done' && t - this.statusAt < CELEBRATE_MS) && t >= this.talkUntil) return this.sheetAnim(this.activity);
+      }
+      // seat poses from the server (contract F/G): asleep at the desk, napping, working on a laptop — only at its OWN
+      // seat (r19: a cat handing in its report stands awake at the boss's desk, it naps after)
+      if (this.seated() && !this.errand) {
         if (this.pose === 'sleep-desk') return 'sleep';
         if (this.pose === 'nap') return t - this.statusAt < 2500 && this.loc.kind !== 'cushion' ? 'sit_sofa' : 'sleep';
         if (this.pose === 'laptop' && (st === 'working' || st === 'thinking')) return st === 'working' ? 'type' : 'think';
       }
       if (st === 'done' && t - this.statusAt < CELEBRATE_MS) return 'celebrate';
       if (t < this.talkUntil) return 'talk';
+      if (this.dozing(t)) return 'sleep';
       switch (st) {
         case 'working':
           return this.atDesk() ? 'type' : 'talk';
@@ -270,6 +300,11 @@
           return 'idle';
         }
       }
+    }
+    /** r20: the new interaction rows (sleep_bed, paint, …) fall back to the closest classic row on an older sheet */
+    sheetAnim(name) {
+      if (!useSheet(this.role) || SH.anim(this.role, name)) return name;
+      return SHEET_FALLBACK[name] || 'idle';
     }
     statusBubble() {
       const a = this.agent;
@@ -340,7 +375,10 @@
       layout = r.layout;
     }
     seats = seats.concat(welcomeSeats(seats));
+    applyWorld(layout && layout.world);
     if (scene.low && Wd.setRows((layout && layout.livingRows) || 1)) rebuildBuffers();
+    // r19: as many boss desks as the boss room has seats (office/config.json bossSeats → layout.rooms.head)
+    if (Wd.setBossSeats) Wd.setBossSeats((layout && layout.rooms && layout.rooms.head) || 1);
     const instant = !scene.initialized;
     scene.initialized = true;
     const byId = new Map(agents.map((a) => [a.agentId, a]));
@@ -406,15 +444,26 @@
         c.play('celebrate', 1600);
         c.say(O.t('bubble.bye'), 'done', 2600);
         c.waitUntil = now() + 1700;
+      } else if (c.role === 'angpao' && ses && ses.state === 'away') {
+        // r19: a VS Code / terminal session idle past externalIdleMinutes — it stretches and strolls out through the
+        // corridor and the front door (the same path every cat uses); it walks back in on its next event
+        c.play('raise_paw', 1200);
+        c.say(O.t('bubble.away'), 'activity', 2600);
+        c.waitUntil = now() + 1300;
       }
     }
-    assignTargets(instant);
+    // r19 (owner bug "a finished cat wanders the living room before it reports"): the report errand starts BEFORE the
+    // new seats are assigned. assignTargets() used to send the cat toward its nap seat first (desk → lounge), and the
+    // errand only queued behind that walk (lounge → boss room). Now the errand owns the cat: desk → its own อั่งเปา's desk
+    // (shortest corridor route), hand in the report, THEN the nap seat (assign() only records it as `home`).
     for (const c of scene.ents.values()) {
       if (!c.pendingReport) continue;
       c.pendingReport = false;
+      if (instant) continue;
       const boss = bossOf(c);
-      if (boss && !instant) startErrand(c, 'angpao', null, { kind: 'reply', target: boss, line: O.t('bubble.report'), onDeliver: (d) => d.eureka(O.t('bubble.gotIt')) });
+      if (boss) startErrand(c, 'angpao', null, { kind: 'reply', target: boss, line: O.t('bubble.report'), report: true, onDeliver: (d) => d.eureka(O.t('bubble.gotIt')) });
     }
+    assignTargets(instant);
   }
   function endWelcomeIn(role, ms) {
     const w = scene.welcomes.get(role);
@@ -465,9 +514,131 @@
   }
 
   function assignTargets(instant) {
+    if (v2()) return assignTargetsV2(instant);
     for (const c of scene.ents.values()) {
       if (c.removeOnArrive || !c.seat) continue;
       c.assign(Wd.spotFor(c.seat.room, c.seat.index, c.seat.kind), {}, instant);
+    }
+  }
+
+  /* ---------------- r20: the v2 world (S / M / L) ---------------- */
+  const worldCfg = () => (scene.world && scene.world.cfg) || (WK ? WK.worldConfig() : {});
+  /** layout.world from the server → the matching world; a size change keeps every cat where it was (same room, same
+   *  relative spot in the new map), re-fits the camera, and lets the cats walk to their new seats — no teleport */
+  // ?world=s|m|l (preview / QA / art work, also with ?mock=1) forces the v2 world of that size; ?world=classic the r19 map
+  const FORCED_WORLD = (() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('world');
+      const qp = new URLSearchParams(window.location.search);
+      const w = q === 'classic' ? { engine: 'classic' } : ['s', 'm', 'l'].includes(q) ? { engine: 'v2', size: q } : null;
+      // QA: &dozeAfter=<s> / &bedAfter=<min> shorten the orchestrator's desk doze → office bed timers
+      if (w && w.engine === 'v2' && qp.get('dozeAfter')) w.dozeAfterSeconds = Number(qp.get('dozeAfter'));
+      if (w && w.engine === 'v2' && qp.get('bedAfter')) w.bedAfterMinutes = Number(qp.get('bedAfter'));
+      return w;
+    } catch {
+      return null;
+    }
+  })();
+  function applyWorld(w0) {
+    if (!O.World2 || !WK) return;
+    const w = FORCED_WORLD ? Object.assign({}, w0 || {}, FORCED_WORLD) : w0;
+    const want = w && w.engine === 'v2' ? O.World2.get(w.size) : null;
+    scene.world = w && w.engine === 'v2' ? { size: w.size, cfg: WK.worldConfig({ bedAfterMinutes: w.bedAfterMinutes, dozeAfterSeconds: w.dozeAfterSeconds }) } : null;
+    const next = want || O.World;
+    if (next === Wd) return;
+    const prev = Wd;
+    Wd = next;
+    if (slots) slots.clear();
+    for (const c of scene.ents.values()) {
+      const p = prev && prev.v2 && next.v2 ? WK.mapPoint(prev.L, next.L, { x: c.x, y: c.y }) : { x: next.DOOR.pos.x, y: next.DOOR.pos.y };
+      if (!scene.initialized) Object.assign(p, { x: next.DOOR.pos.x, y: next.DOOR.pos.y });
+      c.x = p.x;
+      c.y = p.y;
+      c.loc = { key: 'here', room: Wd.roomAt ? Wd.roomAt(p.x, p.y) : 'corridor', pos: { x: p.x, y: p.y }, via: [], kind: 'stand' };
+      c.path = [];
+      c.heading = null;
+      c.queued = null;
+      c.target = null;
+      if (c.errand) c.errand = null; // the hand-in spot belonged to the old map; the report bubble already showed
+    }
+    if (scene.low) rebuildBuffers();
+    // camera: keep following a cat (it is still on screen); otherwise show the whole new office
+    if (scene.cam && !scene.follow) zoomFit();
+  }
+  /** what a cat should do now (WorldKit.planCat) — a boss sleeps in ITS OWN office bed, a resting teammate takes a
+   *  reserved rest slot (bed, cat tree, bench, cooler, sofa), a worker its station */
+  function planSpot(c) {
+    const seat = c.seat;
+    const st = c.status();
+    const boss = seat.role === 'angpao' && seat.room === 'head';
+    const idleMs = O.isRunningAgent(c.agent) ? 0 : now() - c.statusAt;
+    const plan = WK.planCat({ boss, status: st, pose: seat.pose, room: seat.room, idleMs }, worldCfg());
+    if (boss) {
+      const desk = Wd.spotFor('head', seat.index);
+      if (slots) slots.release(c.id);
+      return { spot: plan.place === 'bed' && desk.bed ? desk.bed : desk, activity: plan.activity };
+    }
+    if (plan.place === 'station' && seat.room !== 'meeting') {
+      const own = stationOf(c);
+      if (own) {
+        if (slots) slots.release(c.id);
+        return { spot: own, activity: plan.activity };
+      }
+      return overflowSpot(c, plan.activity); // r20b: more workers than stations — never a work loop in a bed
+    }
+    if (seat.room === 'meeting' || seat.welcome) {
+      if (slots) slots.release(c.id);
+      return { spot: Wd.spotFor('meeting', seat.index), activity: 'idle' };
+    }
+    if (plan.activity) return overflowSpot(c, plan.activity); // working, but seated in the lounge (no station)
+    // rest: random but stable among the free rest slots (beds / cat tree / bench / cooler equally; the sofa last)
+    const ids = Wd.REST.map((x) => x.key);
+    const id = slots ? slots.pick(c.id, ids, (k) => (Wd.slotSpot(k).activity === 'sit_sofa' ? 1 : 0)) : null;
+    const spot = id ? Wd.slotSpot(id) : Wd.spotFor('living', seat.index);
+    return { spot, activity: spot.activity }; // resting: the slot decides (sleep_bed / perch / bench_sit / drink / sit_sofa)
+  }
+  /** r20b: the station slot a worker's seat names (null: none, or a seat index beyond the stations → a rest slot) */
+  function stationOf(c) {
+    const seat = c.seat;
+    if (!seat || seat.welcome || ['head', 'meeting', 'living'].includes(seat.room)) return null;
+    const sp = Wd.spotFor(seat.room, seat.index, seat.kind);
+    return sp && sp.key && !WK.isRestSlot(Wd.L, sp.key) ? sp : null;
+  }
+  /** r20b (QA r20: a cat "typed" in its bed / at the water cooler): a working cat with no station of its own takes a
+   *  spare desk or library table nobody is seated at (works there), else a bench / sofa (thinks), else the hall */
+  let claimedStations = new Set();
+  function overflowSpot(c, want) {
+    const cands = WK.overflowCandidates(Wd.L, claimedStations, want);
+    const act = new Map(cands.map((x) => [x.id, x.activity]));
+    const id = slots ? slots.pick(c.id, cands.map((x) => x.id), (k) => (act.get(k) === 'think' ? 1 : 0)) : cands.length ? cands[0].id : null;
+    if (id) return { spot: Wd.slotSpot(id), activity: act.get(id) };
+    if (slots) slots.release(c.id);
+    return { spot: Wd.HALL[WK.hash(String(c.id)) % Wd.HALL.length], activity: 'think' };
+  }
+  function assignTargetsV2(instant) {
+    if (slots) slots.retain([...scene.ents.values()].filter((c) => !c.removeOnArrive && c.seat).map((c) => c.id));
+    // stations owned by a seated worker stay free for it (an overflow cat never takes a desk its owner comes back to)
+    claimedStations = new Set();
+    for (const c of scene.ents.values()) {
+      if (c.removeOnArrive || !c.seat) continue;
+      const own = stationOf(c);
+      if (own) claimedStations.add(own.key);
+    }
+    for (const c of scene.ents.values()) {
+      if (c.removeOnArrive || !c.seat) continue;
+      const p = planSpot(c);
+      const prevAct = c.activity;
+      const moving = !c.target || c.target.key !== p.spot.key;
+      // getting up from a sleep: stretch first, then walk (the walk waits for the stretch)
+      const wake = !instant && WK.wakeAnim(prevAct, p.activity);
+      const wasSeated = c.seated();
+      c.activity = p.activity;
+      c.assign(p.spot, {}, instant);
+      // after assign (it resets the walk delay): the stretch plays where it slept, then the walk starts
+      if (wake && wasSeated && !scene.reduced) {
+        c.play('stretch', 1100);
+        if (moving) c.waitUntil = Math.max(c.waitUntil, now() + 1100);
+      }
     }
   }
 
@@ -495,11 +666,17 @@
   /** standing spot in front of a cat's desk (or next to it when it is not at a desk) */
   let errandSeq = 0;
   function errandSpot(target, role) {
+    // r20 v2: a report goes to the deliver slot in front of the boss's OWN office desk (asleep on the bed or not)
+    if (v2() && target && target.role === 'angpao' && target.seat && target.seat.room === 'head') {
+      const desk = Wd.spotFor('head', target.seat.index);
+      if (desk && desk.deliver) return Object.assign({}, desk.deliver, { key: 'errand' + ++errandSeq });
+    }
     let pos;
     let room;
     if (target && target.loc) {
       room = target.loc.room;
-      pos = target.atDesk() ? { x: target.loc.pos.x + 2, y: target.loc.pos.y + 15 } : { x: target.x + 12, y: target.y + 2 };
+      // r19: a boss desk names its own hand-in spot (world.js BOSS_DESKS[].front) — in front of THAT desk, never in a wall
+      pos = target.atDesk() ? (target.loc.front ? { x: target.loc.front.x, y: target.loc.front.y } : { x: target.loc.pos.x + 2, y: target.loc.pos.y + 15 }) : { x: target.x + 12, y: target.y + 2 };
     } else {
       const s = (Wd.SEATS[(O.ROLES[role] || {}).room] || [])[0];
       if (!s) return null;
@@ -529,7 +706,17 @@
     if (!from.home && from.target) from.home = { spot: from.target, opts: {} };
     from.errand = Object.assign({ stage: 'go', carry: true, spot, toRole, toEngine, t0: now() }, opts || {});
     from.target = null;
+    // r19: never queue the errand behind a walk already under way (that was the lounge detour) — re-route from here
+    if (from.path.length) {
+      const here = { key: 'here', room: Wd.roomAt ? Wd.roomAt(from.x, from.y) : from.loc ? from.loc.room : 'corridor', pos: { x: from.x, y: from.y }, via: [], kind: 'stand' };
+      from.path = [];
+      from.queued = null;
+      from.heading = null;
+      from.loc = here;
+    }
     from.setTarget(spot, {}, false);
+    // a finished teammate celebrates at its desk first, then carries the report over
+    if (opts && opts.report && from.agent && from.agent.status === 'done') from.waitUntil = now() + CELEBRATE_MS;
     return true;
   }
   function errandArrived(c) {
@@ -537,6 +724,10 @@
     e.stage = 'talk';
     const target = e.target && scene.ents.get(e.target.id) === e.target ? e.target : findCat(e.toRole, e.toEngine);
     if (target) c.facing = target.x < c.x ? -1 : 1;
+    if (v2() && e.report) {
+      if (e.spot && e.spot.facing === 'right') c.facing = 1;
+      c.play('deliver', 1900);
+    }
     c.talk(1900);
     c.say(e.line || O.t('bubble.ask'), e.kind === 'reply' ? 'done' : 'request', 2000);
     snd('talk');
@@ -680,26 +871,32 @@
   function buildEnv(t) {
     const seats = new Map();
     const roleStatus = {};
+    const busy = new Set(); // r20 v2: furniture with a cat working at it (its screens / canvas animate)
     let doorOpen = false;
     let anyError = false;
     for (const c of scene.ents.values()) {
       if (c.hidden) continue;
       const st = c.status();
+      if (c.loc && c.loc.furniture && c.seated() && (st === 'working' || st === 'thinking')) busy.add(c.loc.furniture);
       if (!roleStatus[c.role] || st === 'working') roleStatus[c.role] = st;
       if (st === 'error') anyError = true;
       if (c.atDesk()) seats.set(c.loc.key, { cat: c, status: t < c.talkUntil && st !== 'working' ? 'thinking' : st, engine: c.engine() });
-      if (Math.abs(c.x - 280) < 16 && c.y > 178) doorOpen = true;
+      // r20b: the v2 layouts name their own front door (world2 atFrontDoor); 280/178 is the classic map's door
+      if (Wd.v2 ? Wd.atFrontDoor(c.x, c.y) : Math.abs(c.x - 280) < 16 && c.y > 178) doorOpen = true;
     }
     const tsWorking = roleStatus.timsum === 'working';
     return {
-      seats, roleStatus, doorOpen, tick: scene.tick, reduced: scene.reduced, night: scene.night, now: Date.now(),
+      seats, roleStatus, busy, doorOpen, tick: scene.tick, reduced: scene.reduced, night: scene.night, now: Date.now(),
       qaFail: anyError, mailFlag: t < scene.mailFlagUntil, sheets: !!(SH && SH.ready),
       artProgress: tsWorking ? (scene.tick % 70) / 70 : 0.99,
+      bg: scene.bg, px: PX, // r20b: the wall occluders (world2 OCCLUDERS) copy their art back from the painted background
     };
   }
 
   const toPx = (g) => g.setTransform(1, 0, 0, 1, 0, 0);
   const toUnits = (g) => g.setTransform(PX, 0, 0, PX, 0, 0);
+  /** a world-unit coordinate on the low-res buffer's pixel grid (1 / PX units) */
+  const snapPx = (v) => Math.round(v * PX) / PX;
 
   function drawCat(g, c, t) {
     if (c.dimmed) g.globalAlpha = 0.35;
@@ -712,7 +909,8 @@
   function drawCatInner(g, c, t) {
     const st = c.status();
     const walking = c.walking(t);
-    if (!c.atDesk()) {
+    // a floor shadow — not for a cat sitting IN furniture (bed, bench, cat-tree perch, sofa: the piece carries it)
+    if (!c.atDesk() && !(v2() && c.seated() && c.loc && c.loc.activity && c.loc.activity !== 'deliver' && c.loc.activity !== 'drink')) {
       toPx(g);
       g.fillStyle = 'rgba(0,0,0,0.22)';
       const w = (c.role === 'timsum' ? 14 : 18) * (useSheet(c.role) ? CAT_K : 1);
@@ -735,18 +933,23 @@
         c.animName = name;
         c.animT0 = t;
       }
-      const a = SH.anim(c.role, name);
-      let fr = SH.frameAt(a, c.animT0, t, scene.reduced && !walking);
+      // r20 v2: a coder sits in front of its dual desk seen from behind (the back-view row, slow: head bob while it
+      // types; its chair back covers the legs)
+      const backView = v2() && name === 'type' && c.seated() && c.loc && c.loc.facing === 'up';
+      const row = backView ? 'walk_up' : name;
+      const a = SH.anim(c.role, row);
+      let fr = backView ? (scene.reduced ? 0 : Math.floor((t - c.animT0) / 380) % 2) * 2 : SH.frameAt(a, c.animT0, t, scene.reduced && !walking);
       if (name === 'error' && !scene.reduced) fr = Math.floor((t - c.animT0) / 400) % 2; // keep the alarm readable
-      const flip = (walking || name === 'talk' || name === 'carry_side') && c.facing < 0 && (name === 'walk_side' || name === 'carry_side');
+      const native = NATIVE_FACING[name];
+      const flip = !!native && c.facing !== native;
       toPx(g);
       if (c.flip && t - c.flip.t0 < 240 && !scene.reduced) {
         const ga = g.globalAlpha;
         g.globalAlpha = ga * 0.5;
-        SH.drawCat(g, c.role, name, fr, c.x * PX, c.y * PX - 2 * CAT_K, flip, st === 'limited', CAT_K);
+        SH.drawCat(g, c.role, row, fr, c.x * PX, c.y * PX - 2 * CAT_K, flip, st === 'limited', CAT_K);
         g.globalAlpha = ga;
       }
-      SH.drawCat(g, c.role, name, fr, c.x * PX, c.y * PX, flip, st === 'limited', CAT_K, c.dimmed ? 0.35 : 1);
+      SH.drawCat(g, c.role, row, fr, c.x * PX, c.y * PX, flip, st === 'limited', CAT_K, c.dimmed ? 0.35 : 1);
       if (c.pose === 'laptop' && walking) {
         // round 10: on the way to the task room (or the living room) with a closed laptop held under an arm
         toUnits(g);
@@ -840,20 +1043,28 @@
       toUnits(g);
       // engine badge (+ instance index); residents have no engine yet
       const engine = c.engine();
-      const ib = !c.agent.resident && ((c.agent.index && c.agent.index > 1) || (c.agent.index === 1 && roleCount(c.role) > 1)) ? S.index[Math.min(9, c.agent.index || 1)] : null;
-      const atDesk = c.atDesk();
+      // r19: no "#n" on อั่งเปา — each one carries its session title + source tag instead (the old index counted stale cats)
+      const ib = c.role !== 'angpao' && !c.agent.resident && ((c.agent.index && c.agent.index > 1) || (c.agent.index === 1 && roleCount(c.role) > 1)) ? S.index[Math.min(9, c.agent.index || 1)] : null;
+      // r20 v2: a coder seen from behind (in front of its monitors) wears the head tag, not a desk nameplate
+      const atDesk = c.atDesk() && c.loc.facing !== 'up';
       let by = top - 6;
       let tagLeft = cx - 4; // left edge of the head tag (the Full access marker sits clear of it)
+      let tagRight = cx + 4; // right edge of the head tag (the carried envelope sits clear of it)
       if (engine) {
         // at a desk the engine badge is the desk nameplate (unit scale); elsewhere a half-size tag above the head
         const badge = S.badges[engine] || S.badges.claude;
-        const k = atDesk ? 1 : 0.5;
+        // r19: the front-row boss desks are only 20 units apart — their nameplates are half size so they never touch
+        // r20 v2: every boss has a whole private office — full-size nameplates, set right of centre so the report
+        // handed in from the left (cats.json deliver) stays in view
+        const k = atDesk && (v2() || !(c.loc.room === 'head' && c.loc.key !== 'head0')) ? 1 : 0.5;
         const bw = badge.width * k;
         const iw = ib ? ib.width * k : 0;
         const gw = atDesk ? bw : bw + (ib ? iw + 1 : 0);
-        const bx = cx - gw / 2;
+        // r20b: snapped to the buffer's pixel grid — a half-size tag at a quarter-unit x lost font columns ("CLA DE")
+        const bx = snapPx(cx - gw / 2 + (v2() && atDesk && c.loc.room && /^office/.test(c.loc.room) ? 12 : 0));
         by = atDesk ? Math.round(c.y) + 1 : top - 5;
         if (!atDesk) tagLeft = bx;
+        tagRight = bx + gw;
         let drawn = false;
         if (c.flip && !scene.reduced) {
           const p = (t - c.flip.t0) / 800;
@@ -868,14 +1079,14 @@
         }
         if (!drawn) g.drawImage(badge, bx, by, bw, badge.height * k);
         if (ib) {
-          if (atDesk) g.drawImage(ib, cx - (ib.width * 0.5) / 2, top - 5, ib.width * 0.5, ib.height * 0.5);
+          if (atDesk) g.drawImage(ib, snapPx(cx - (ib.width * 0.5) / 2), top - 5, ib.width * 0.5, ib.height * 0.5);
           else if (!drawn) g.drawImage(ib, bx + bw + 0.5, by, iw, ib.height * k);
         }
       }
       if (isFullCat(c)) drawFullMarker(g, Math.floor(Math.min(cx - 13, tagLeft - 10)), top - 5);
       // hover / keyboard focus marker
-      if (scene.follow === c.id && !c.walking(t)) {
-        // followed cat: a soft pulsing floor ring
+      if (scene.follow === c.id) {
+        // followed / selected cat: a soft pulsing floor ring (r18: also while it walks — the camera is on it)
         const r = scene.reduced ? 0 : scene.tick % 14 < 7 ? 1 : 0;
         g.fillStyle = 'rgba(246,201,69,0.55)';
         g.fillRect(cx - 9 - r, Math.round(c.y) + 1, 18 + 2 * r, 1);
@@ -904,8 +1115,13 @@
         else if (st === 'error') SH.drawFx(g, 'error', fxFrame('error', 0, t), fxX, fxY);
         else if (st === 'waiting') SH.drawFx(g, 'alert', fxFrame('alert', 0, t), fxX, fxY - (scene.reduced || scene.tick % 8 < 4 ? 0 : 2));
         else if (st === 'thinking' && !c.walking(t) && t >= c.talkUntil) SH.drawFx(g, 'thinking_dots', fxFrame('thinking_dots', 0, t), fxX + 2, fxY - 2);
-        else if (c.animName === 'sleep') SH.drawFx(g, 'zz', fxFrame('zz', 0, t), fxX, fxY + 4);
-        if (c.errand && c.errand.carry && c.walking(t) && c.dir !== 'side') SH.drawFx(g, 'envelope', fxFrame('envelope', 0, t), cx * PX, (top - 3) * PX);
+        else if (c.animName === 'sleep' || c.animName === 'sleep_bed') SH.drawFx(g, 'zz', fxFrame('zz', 0, t), fxX, fxY + (c.animName === 'sleep_bed' ? 8 : 4)); // doze_desk has its z's in the row
+        // r20b: the carried report rides right of the head tag (centred on it covered the engine name: "CLA✉")
+        if (c.errand && c.errand.carry && c.walking(t) && c.dir !== 'side') {
+          const ex = engine && !atDesk ? tagRight + 5 : cx;
+          const ey = engine && !atDesk ? by + 3 : top - 3;
+          SH.drawFx(g, 'envelope', fxFrame('envelope', 0, t), ex * PX, ey * PX);
+        }
         continue;
       }
       // fallback props
@@ -950,7 +1166,7 @@
     toUnits(g);
   }
   function headroom(c) {
-    const hasIdx = !c.agent.resident && ((c.agent.index || 1) > 1 || (c.agent.index === 1 && roleCount(c.role) > 1));
+    const hasIdx = c.role !== 'angpao' && !c.agent.resident && ((c.agent.index || 1) > 1 || (c.agent.index === 1 && roleCount(c.role) > 1));
     if (c.agent.resident) return 3;
     return c.atDesk() && !hasIdx ? 2 : 7;
   }
@@ -1035,19 +1251,37 @@
     ctx.textBaseline = 'alphabetic';
     const lm = textBox(ctx, lf);
     const placed = [];
-    const labels = Wd.extraRows() ? LABELS.concat([['annex', 4, Wd.BASE_H + 3]]) : LABELS;
+    const labels = Wd.LABELS ? Wd.LABELS : Wd.extraRows() ? LABELS.concat([['annex', 4, Wd.BASE_H + 3]]) : LABELS;
+    // r20 (r19 QA: labels hid behind session tags and the "Following" chip at large sizes): the session tags first,
+    // then each room label slides along its wall until it clears every tag and the chip (hidden if it cannot)
+    drawSessionTags(ctx, s, css, []);
+    const blocks = (scene.tagLayout || []).map((tg) => ({ x: tg.x, y: tg.y, w: tg.w, h: tg.h + 2 }));
+    const chip = scene.ui && scene.ui.chip && !scene.ui.chip.hidden ? scene.ui.chip.getBoundingClientRect() : null;
+    if (chip && scene.vis) {
+      const r = scene.canvas.getBoundingClientRect();
+      const k = scene.view.w / r.width;
+      blocks.push({ x: (chip.left - r.left) * k + scene.vis.x0, y: (chip.top - r.top) * k + scene.vis.y0, w: chip.width * k, h: chip.height * k });
+    }
+    const hit = (a) => blocks.some((b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y);
+    ctx.font = `600 ${lf}px ${O.uiFont()}`;
     for (const [k, lx, ly] of labels) {
       const txt = O.t(Wd.ROOMS[k].labelKey);
       const w = ctx.measureText(txt).width + lf * 0.8;
       const h = Math.round(lm.asc + lm.desc + lf * 0.45);
-      placed.push({ x: lx * s, y: ly * s, w, h });
+      const room = Wd.ROOMS[k];
+      const maxX = room ? (room.x + room.w) * s - w : lx * s;
+      const box = { x: lx * s, y: ly * s, w, h };
+      while (hit(box) && box.x + lf <= maxX) box.x += lf;
+      if (hit(box)) continue;
+      placed.push(box);
       ctx.fillStyle = 'rgba(18,16,30,0.78)';
-      ctx.fillRect(Math.round(lx * s), Math.round(ly * s), Math.round(w), Math.round(h));
+      ctx.fillRect(Math.round(box.x), Math.round(box.y), Math.round(w), Math.round(h));
       ctx.fillStyle = '#f6f1ff';
-      ctx.fillText(txt, Math.round(lx * s + lf * 0.4), Math.round(ly * s + (h - lm.asc - lm.desc) / 2 + lm.asc));
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(txt, Math.round(box.x + lf * 0.4), Math.round(box.y + (h - lm.asc - lm.desc) / 2 + lm.asc));
     }
-
-    drawSessionTags(ctx, s, css, placed);
+    for (const b of blocks) placed.push(b);
 
     ctx.font = `600 ${fontPx}px ${O.uiFont()}`;
     const list = [];
@@ -1087,29 +1321,33 @@
       const a = c.agent;
       const txt = a.resident
         ? O.t('scene.tip.resident', { name: O.roleName(a.role), job: (O.ROLES[a.role] || {}).job || '', state: c.status() === 'thinking' ? O.t('scene.tip.talking') : O.t('scene.tip.free') })
-        : `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''} · ${O.engineLabel(c.engine())}${a.taskType && O.taskTypeLabel(a.taskType) ? ' · ' + O.taskTypeLabel(a.taskType) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}${a.activity && !poseText(c) ? ' — ' + O.truncate(O.srvText(a.activity, a), 28) : ''}`;
+        : c.role === 'angpao' && sessionOfCat(c)
+          ? `${O.roleName('angpao')} · ${sessionOfCat(c).titleFull || (O.sessionTitle ? O.sessionTitle(sessionOfCat(c)) : sessionOfCat(c).title || '')}${O.sourceLabel && O.sourceLabel(sessionOfCat(c).source) ? ' · ' + O.sourceLabel(sessionOfCat(c).source) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}`
+          : `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''} · ${O.engineLabel(c.engine())}${a.taskType && O.taskTypeLabel(a.taskType) ? ' · ' + O.taskTypeLabel(a.taskType) : ''} · ${poseText(c) || O.STATUS[a.status] || a.status}${a.activity && !poseText(c) ? ' — ' + O.truncate(O.srvText(a.activity, a), 28) : ''}`;
       list.push({ text: txt, type: 'tip', ax: c.x * s, ay: (c.top() - headroom(c) - 5) * s, prio: 1 });
     }
     list.sort((a, b) => (b.prio || 0) - (a.prio || 0) || a.ay - b.ay);
     const pad = Math.round(fontPx * 0.5);
     const bm = textBox(ctx, fontPx);
     const H = Math.round(bm.asc + bm.desc + pad * 0.9);
-    const cw = scene.canvas.width;
+    const vis = scene.vis; // r18: the on-screen rect in HUD coords (camera) — bubbles stay inside the view
     for (const b of list) {
+      // a cat (or floater) off screen: no bubble pinned to the view edge pointing at nothing
+      if (b.ax < vis.x0 || b.ax > vis.x1 || b.ay < vis.y0 - H || b.ay > vis.y1 + H * 3) continue;
       const w = Math.max(b.minW ? (b.minW * fontPx) / 12 : 0, ctx.measureText(b.text).width + pad * 2);
-      const x = Math.max(2, Math.min(cw - w - 2, b.ax - w / 2));
+      const x = Math.max(vis.x0 + 2, Math.min(vis.x1 - w - 2, b.ax - w / 2));
       let y = b.ay - H - (b.bounce && !scene.reduced && scene.tick % 8 < 4 ? Math.round(2 * scene.dpr) : 0);
       for (let guard = 0; guard < 8; guard++) {
         const hit = placed.find((p) => x < p.x + p.w + 2 && x + w + 2 > p.x && y < p.y + p.h + 2 && y + H + 2 > p.y);
         if (!hit) break;
         y = hit.y - H - 3;
       }
-      y = Math.max(2, y);
+      y = Math.max(vis.y0 + 2, y);
       b.rx = x;
       b.ry = y;
       b.w = w;
       b.tail = Math.abs(y - (b.ay - H)) < H * 1.5;
-      const r = drawBubble(ctx, b, fontPx, css * scene.dpr);
+      const r = drawBubble(ctx, b, fontPx, Math.min(css, 3) * scene.dpr); // borders stay thin when zoomed in
       placed.push({ x, y, w: r.w, h: r.h });
     }
   }
@@ -1122,59 +1360,160 @@
     const cs = getComputedStyle(document.documentElement);
     const v = (n, d) => (cs.getPropertyValue(n) || '').trim() || d;
     tagColors.at = t;
-    tagColors.v = { onBg: v('--tag-on-bg', '#f4c542'), onFg: v('--tag-on-fg', '#1a1424'), offBg: v('--tag-off-bg', 'rgba(18,16,30,0.82)'), offFg: v('--tag-off-fg', '#c2bad8'), edge: v('--tag-edge', '#0b0a12') };
+    tagColors.v = {
+      onBg: v('--tag-on-bg', '#f4c542'), onFg: v('--tag-on-fg', '#1a1424'), offBg: v('--tag-off-bg', 'rgba(18,16,30,0.82)'), offFg: v('--tag-off-fg', '#c2bad8'), edge: v('--tag-edge', '#0b0a12'),
+      // r19: source badge colours (style.css --src-*)
+      src: { office: v('--src-office', '#6a48f0'), vscode: v('--src-vscode', '#1a5fd6'), cli: v('--src-cli', '#3a3f4b'), codex: v('--src-codex', '#0b7a53') },
+      srcFg: v('--src-fg', '#ffffff'),
+    };
     return tagColors.v;
   }
+  /** r19: the session record an orchestrator cat sits for (state.sessions, incl. VS Code / terminal / Codex ones) */
+  function sessionOfCat(c) {
+    const sid = (c.seat && c.seat.sessionId) || (c.agent && c.agent.sessionId);
+    return sid ? (scene.sessions || []).find((x) => x.sessionId === sid) || null : null;
+  }
+  const SRC_SHORT = { office: 'src.short.office', vscode: 'src.short.vscode', cli: 'src.short.cli', codex: 'src.short.codex' };
+  /** a pixel icon (util.js O.SRC_ICON) at device px (x, y), `u` device px per icon pixel */
+  function drawSrcIcon(ctx, src, x, y, u) {
+    const rows = O.SRC_ICON && O.SRC_ICON[src];
+    if (!rows) return 0;
+    rows.forEach((r, j) => {
+      for (let i = 0; i < r.length; i++) if (r[i] === '#') ctx.fillRect(x + i * u, y + j * u, u, u);
+    });
+    return rows[0].length * u;
+  }
+  /**
+   * r19 — the tag over every อั่งเปา: [source badge: pixel icon + "VS Code"] "อั่งเปา · <session title ≤ 28>".
+   * Several orchestrators share the boss room, so tags must not pile up (owner: readable, not cluttered):
+   *   · the followed cat always gets its full tag (drawn first, others move out of its way); hovering / Tab-focusing a cat
+ *     shows its full title in the tooltip;
+   *   · zoomed in (≥ 3.4 css px per unit) or a lone อั่งเปา → full tags wherever they fit;
+   *   · otherwise a tag that would collide collapses to just its source badge, and a badge that still collides is
+   *     staggered upward — the title is one hover / Tab / zoom away (and always in the monitor list + reader header).
+   */
   function drawSessionTags(ctx, s, css, placed) {
     const byId = new Map((scene.sessions || []).map((x) => [x.sessionId, x]));
     const pal = tagPalette();
     const f = Math.round(Math.max(11, Math.min(13, css * 3.4)) * scene.dpr);
+    const u = Math.max(1, Math.round(scene.dpr));
+    const iu = Math.max(1, Math.round((f * 0.72) / 5)); // icon pixel (5 rows ≈ 0.72 × the font size)
     ctx.font = `700 ${f}px ${O.uiFont()}`;
     const m = textBox(ctx, f);
     const pad = Math.round(f * 0.45);
     const H = Math.round(m.asc + m.desc + f * 0.5);
-    const cw = scene.canvas.width;
-    // the selected session's tag first so the others move out of its way
-    const cats = [...scene.ents.values()].sort((a, b) => (a.dimmed ? 1 : 0) - (b.dimmed ? 1 : 0));
+    const vis = scene.vis;
+    const layout = [];
+    const rank = (c) => (scene.follow === c.id ? 3 : scene.hoverId === c.id || scene.focusId === c.id ? 2 : 0) + (c.dimmed ? -1 : 0);
+    const cats = [...scene.ents.values()].filter((c) => !c.hidden && c.role === 'angpao' && !c.removeOnArrive && c.seat && c.seat.sessionId && byId.get(c.seat.sessionId) && byId.get(c.seat.sessionId).state !== 'ended');
+    cats.sort((a, b) => rank(b) - rank(a) || a.y - b.y);
+    const roomy = css >= 3.4 || cats.length <= 1;
+    // obstacles: tags already placed + the bodies of the other cats in view (a tag never covers a face)
+    const bodies = [...scene.ents.values()].filter((x) => !x.hidden && !x.removeOnArrive).map((x) => ({ c: x, x: (x.x - 8) * s, y: (x.top() - 1) * s, w: 16 * s, h: (x.y - x.top() + 1) * s }));
+    let self = null;
+    const over = (x, y, w, p) => x < p.x + p.w + 2 && x + w + 2 > p.x && y < p.y + p.h + 2 && y + H + 2 > p.y;
+    const hits = (x, y, w) => placed.find((p) => over(x, y, w, p)) || bodies.find((b) => b.c !== self && over(x, y, w, b));
+    // when every spot is taken: the least overlap (covering another tag costs more than grazing a cat)
+    const area = (x, y, w, p) => Math.max(0, Math.min(x + w, p.x + p.w) - Math.max(x, p.x)) * Math.max(0, Math.min(y + H, p.y + p.h) - Math.max(y, p.y));
+    const cost = (x, y, w) => placed.reduce((n, p) => n + 3 * area(x, y, w, p), 0) + bodies.reduce((n, b) => n + (b.c !== self ? area(x, y, w, b) : 0), 0);
     for (const c of cats) {
-      if (c.hidden || c.role !== 'angpao' || c.removeOnArrive || !c.seat || !c.seat.sessionId) continue;
+      self = c;
       const ses = byId.get(c.seat.sessionId);
-      if (!ses || ses.state === 'ended') continue;
-      const on = !c.dimmed;
-      const txt = O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 22);
-      const w = Math.round(ctx.measureText(txt).width + pad * 2 + (on ? 0 : 0));
       const ax = c.x * s;
-      // a dimmed อั่งเปา (another session, usually at the meeting table right next to the head desk) gets its tag
-      // under its feet so it never covers the selected อั่งเปา or its engine chip (r9 QA)
-      const ay = on ? (c.top() - headroom(c)) * s : (c.y + 2) * s;
-      const x = Math.round(Math.max(2, Math.min(cw - w - 2, ax - w / 2)));
-      let y = on ? Math.round(ay - H - 2 * scene.dpr) : Math.round(ay);
-      for (let guard = 0; guard < 6; guard++) {
-        const hit = placed.find((p) => x < p.x + p.w + 2 && x + w + 2 > p.x && y < p.y + p.h + 2 && y + H + 2 > p.y);
+      if (ax < vis.x0 || ax > vis.x1 || c.y * s < vis.y0 || c.top() * s > vis.y1) continue; // off screen (camera)
+      const on = !c.dimmed;
+      const srcTxt = SRC_SHORT[ses.source] ? O.t(SRC_SHORT[ses.source]) : '';
+      const title = O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28);
+      const txt = O.roleName('angpao') + (title ? ' · ' + title : '');
+      const iconW = srcTxt ? (O.SRC_ICON[ses.source] || [''])[0].length * iu : 0;
+      const bw = srcTxt ? Math.round(pad * 0.8 + iconW + pad * 0.5 + ctx.measureText(srcTxt).width + pad * 0.8) : 0;
+      const fullW = Math.round(ctx.measureText(txt).width + pad * 2 + bw);
+      const ay = (c.top() - headroom(c)) * s;
+      // inside the office AND the view (a tag never hangs in the letterbox)
+      const left = Math.max(vis.x0, 0) + 2;
+      const right = Math.min(vis.x1, Wd.W * s) - 2;
+      const place = (w) => Math.round(Math.max(left, Math.min(right - w, ax - w / 2)));
+      const yAbove = Math.round(ay - H - 2 * scene.dpr);
+      const yBelow = Math.round((c.y + (c.atDesk() ? 11 : 3)) * s); // under the desk front / the feet
+      // the followed cat always shows its title; a hovered / focused one gets it in the tooltip right above (drawHUD)
+      const forced = rank(c) >= 3 || roomy;
+      const iconOnly = Math.round(pad * 1.2 + iconW);
+      // first fit: full above → full below → badge above / below → icon above / below (forced cats: full only)
+      // a phone-size map (not zoomed in) starts at the badge: full titles there would cover the rooms
+      const narrow = !scene.wide && css < 3.4;
+      const tries = narrow && !forced && bw ? [] : [['full', fullW, yAbove], ['full', fullW, yBelow]];
+      if (!forced && bw) tries.push(['badge', bw, yAbove], ['badge', bw, yBelow], ['icon', iconOnly, yAbove], ['icon', iconOnly, yBelow]);
+      // stacked: stepped up over the tags in the way (a leader line points down to the cat)
+      const stackY = (tw) => {
+        let ty = yAbove;
+        for (let g = 0; g < 4; g++) {
+          const hit = placed.find((p) => over(place(tw), ty, tw, p));
+          if (!hit) break;
+          ty = hit.y - H - 4;
+        }
+        return ty;
+      };
+      if (!forced && bw) tries.push(['badge', bw, stackY(bw)], ['icon', iconOnly, stackY(iconOnly)]);
+      else tries.push(['full', fullW, stackY(fullW)]);
+      let pick = tries.find(([, tw, ty]) => !hits(place(tw), ty, tw) && ty >= Math.max(vis.y0, 0) + 2);
+      if (!pick) pick = tries.slice(forced || narrow ? 0 : 4).reduce((best, t) => (cost(place(t[1]), t[2], t[1]) < cost(place(best[1]), best[2], best[1]) ? t : best));
+      let mode = pick[0];
+      let w = pick[1];
+      let x = place(w);
+      let y = pick[2];
+      for (let guard = 0; guard < 4; guard++) {
+        const hit = placed.find((p) => over(x, y, w, p)); // stagger only off other tags (bodies were weighed above)
         if (!hit) break;
-        y = on ? hit.y - H - 4 : hit.y + hit.h + 4; // others slide below the selected tag
+        const y2 = y >= ay ? hit.y + hit.h + 4 : hit.y - H - 4;
+        if (cost(x, y2, w) > cost(x, y, w)) break; // stepping would cover more than it uncovers
+        y = y2;
       }
-      y = Math.max(2, Math.min(scene.canvas.height - H - 2, y));
-      const u = Math.max(1, Math.round(scene.dpr));
+      y = Math.max(Math.max(vis.y0, 0) + 2, Math.min(vis.y1 - H - 2, y));
       ctx.globalAlpha = on ? 1 : 0.8;
       ctx.fillStyle = pal.edge;
       ctx.fillRect(x - u, y - u, w + 2 * u, H + 2 * u);
-      ctx.fillStyle = on ? pal.onBg : pal.offBg;
-      ctx.fillRect(x, y, w, H);
-      // a tiny pointer down to the head (only when the tag sits right above it)
-      if (on && Math.abs(y + H - ay) < H) ctx.fillRect(Math.round(ax - 2 * u), y + H, 4 * u, 2 * u);
-      else if (!on && Math.abs(y - ay) < H) ctx.fillRect(Math.round(ax - 2 * u), y - 2 * u, 4 * u, 2 * u);
-      ctx.fillStyle = on ? pal.onFg : pal.offFg;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillText(txt, x + w / 2, Math.round(y + (H - m.asc - m.desc) / 2 + m.asc));
+      // a tiny pointer to the cat: down to the head (tag above) or up to the desk (tag below); a thin leader when staggered
+      if (y >= ay) {
+        if (y - yBelow < H) ctx.fillRect(Math.round(ax - 2 * u), y - 2 * u, 4 * u, 2 * u);
+      } else if (Math.abs(y + H - ay) < H) ctx.fillRect(Math.round(ax - 2 * u), y + H, 4 * u, 2 * u);
+      else ctx.fillRect(Math.round(ax - u / 2), y + H, u, Math.max(0, Math.round(ay - y - H)));
+      if (mode === 'full') {
+        ctx.fillStyle = on ? pal.onBg : pal.offBg;
+        ctx.fillRect(x + bw, y, w - bw, H);
+      }
+      const baseY = Math.round(y + (H - m.asc - m.desc) / 2 + m.asc);
+      if (bw) {
+        ctx.fillStyle = pal.src[ses.source] || pal.edge;
+        ctx.fillRect(x, y, mode === 'icon' ? w : bw, H);
+        ctx.fillStyle = pal.srcFg;
+        const ix = mode === 'icon' ? Math.round(x + (w - iconW) / 2) : Math.round(x + pad * 0.8);
+        drawSrcIcon(ctx, ses.source, ix, Math.round(y + (H - 5 * iu) / 2), iu);
+        if (mode !== 'icon') {
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(srcTxt, ix + iconW + Math.round(pad * 0.5), baseY);
+        }
+      }
+      if (mode === 'full') {
+        ctx.fillStyle = on ? pal.onFg : pal.offFg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(txt, x + bw + (w - bw) / 2, baseY);
+      }
       ctx.globalAlpha = 1;
       placed.push({ x, y, w, h: H + 2 * u });
+      layout.push({ sessionId: ses.sessionId, catId: c.id, mode, x, y, w, h: H });
     }
+    scene.tagLayout = layout;
     ctx.textAlign = 'left';
   }
 
+  /** r18: draw the world into the low-res buffer (scene ticks, ~14 fps), then compose it through the camera */
   function render(t) {
+    renderWorld(t);
+    composite(t);
+  }
+  function renderWorld(t) {
     const g = scene.g;
     const env = buildEnv(t);
     g.imageSmoothingEnabled = false;
@@ -1184,7 +1523,7 @@
     if (!scene.night) Wd.drawSunbeams(g);
     const items = [];
     for (const f of Wd.FURNITURE) items.push({ y: f.y, f });
-    for (const c of scene.ents.values()) if (!c.hidden) items.push({ y: c.y, c });
+    for (const c of scene.ents.values()) if (!c.hidden) items.push({ y: Wd.catZ && c.seated() ? Wd.catZ(c.loc, c.animName, c.y) : c.y, c });
     items.sort((a, b) => a.y - b.y || (a.c ? -1 : 1));
     for (const it of items) {
       if (it.f) {
@@ -1204,11 +1543,52 @@
       }
       return true;
     });
+  }
 
+  /** stage colours from the design tokens (cached; the theme can change at runtime) */
+  const frameColors = { at: 0, v: null };
+  function framePalette() {
+    const t = now();
+    if (frameColors.v && t - frameColors.at < 1000) return frameColors.v;
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n, d) => (cs.getPropertyValue(n) || '').trim() || d;
+    frameColors.at = t;
+    frameColors.v = { bg: v('--stage-bg', '#0b0a12'), ring: v('--border-strong', '#5c5480') };
+    return frameColors.v;
+  }
+
+  /** The one place the camera is applied: blit the world buffer at camera scale + whole-pixel offset, then the
+   *  HUD (labels, bubbles, tooltips, session tags) in the same translated space. Cheap enough for every frame. */
+  function composite(t) {
     const ctx = scene.ctx;
+    const cam = scene.cam;
+    const view = scene.view;
+    if (!cam || !view.w) return;
+    const o = Cam.offset(cam, view);
+    const ww = Math.round(Wd.W * cam.S);
+    const wh = Math.round(Wd.H * cam.S);
+    const pal = framePalette();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(scene.low, 0, 0, scene.canvas.width, scene.canvas.height);
+    // letterbox (whole office smaller than the view): stage background + the pixel frame around the office
+    if (o.x > 0 || o.y > 0 || o.x + ww < view.w || o.y + wh < view.h) {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, view.w, view.h);
+      const u = Math.max(1, Math.round(3 * scene.dpr));
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(o.x, o.y, ww + 4 * u, wh + 4 * u); // hard pixel drop shadow (bottom-right)
+      ctx.fillStyle = pal.ring;
+      ctx.fillRect(o.x - 2 * u, o.y - 2 * u, ww + 4 * u, wh + 4 * u);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(o.x - u, o.y - u, ww + 2 * u, wh + 2 * u);
+    }
+    ctx.drawImage(scene.low, 0, 0, scene.low.width, scene.low.height, o.x, o.y, ww, wh);
+    scene.s = cam.S;
+    scene.vis = { x0: -o.x, y0: -o.y, x1: view.w - o.x, y1: view.h - o.y };
+    ctx.setTransform(1, 0, 0, 1, o.x, o.y);
     drawHUD(ctx, t);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    scene.camDirty = false;
   }
 
   function update(t) {
@@ -1233,70 +1613,261 @@
       }
     }
     if (changed) assignTargets(false);
+    // r20 v2: idle time moves cats (desk doze → office bed); re-plan once a second (assign() is a no-op when unchanged)
+    if (v2() && t - (scene.replanAt || 0) > 1000) {
+      scene.replanAt = t;
+      assignTargets(false);
+    }
   }
 
   function loop(ts) {
     if (!/[?&]shot=1/.test(window.location.search)) scene.raf = requestAnimationFrame(loop);
     const fm = scene.reduced ? 250 : FRAME_MS;
-    if (ts - scene.last < fm * 0.85) return;
-    scene.last = ts;
-    scene.tick++;
-    update(ts);
-    render(ts);
-    followCamera();
+    const due = ts - scene.last >= fm * 0.85;
+    if (due) {
+      scene.last = ts;
+      scene.tick++;
+      update(ts);
+      renderWorld(ts);
+      keepWelcomeInView();
+      if (scene.follow) renderChip();
+    }
+    // the camera eases on every display frame (60 fps); the world itself still ticks at ~14 fps
+    const moved = stepCamera(ts);
+    if (due || moved || scene.camDirty) composite(ts);
   }
-  /** "Follow" (drawer): keep the followed cat in view when the stage pans (narrow screens) */
-  function followCamera() {
-    // round 12: a welcomed newcomer is kept in view on a narrow (panning) stage while it walks in and waves
-    const id = scene.follow || scene.welcomeCam;
-    if (!id) return;
+
+  /* ---------------- camera (r18): zoom · pan · follow a cat ----------------
+   * Gestures: click a cat = select + follow (zooms to ~2× when wider) · double-click a cat (or Enter, or the
+   * chip's Chat button) = open its chat / drawer as before · wheel / pinch = zoom toward the pointer ·
+   * drag = pan (releases the follow) · + / − / 0 = zoom in / out / whole office · arrows / WASD = pan when
+   * zoomed in · [ / ] = previous / next cat · F = follow the focused cat · Esc = stop following. */
+  const world = () => ({ W: Wd.W, H: Wd.H });
+  const followPoint = (c) => ({ cx: c.x, cy: c.y - 10 });
+  const isWide = () => window.matchMedia('(min-width: 1024px)').matches;
+
+  function setCam(next, touched) {
+    if (touched) scene.camTouched = true;
+    const c = Cam.clampCenter({ S: Cam.clampScale(next.S, scene.lim), cx: next.cx, cy: next.cy }, scene.view, world(), scene.pad);
+    if (Cam.same(c, scene.cam)) return false;
+    scene.cam = c;
+    scene.camDirty = true;
+    camChanged();
+    return true;
+  }
+  /** one display frame: ease toward the followed cat, or toward a pending zoom / reveal goal */
+  function stepCamera(ts) {
+    const dt = Math.min(100, Math.max(0, ts - (scene.camT || ts)));
+    scene.camT = ts;
+    if (!scene.cam) return false;
+    let target = null;
+    if (scene.follow) {
+      const c = scene.ents.get(scene.follow);
+      if (!c || c.hidden || c.removeOnArrive) {
+        release(true);
+        return false;
+      }
+      const p = followPoint(c);
+      target = Cam.clampCenter({ S: Cam.clampScale(scene.goalS || scene.cam.S, scene.lim), cx: p.cx, cy: p.cy }, scene.view, world(), scene.pad);
+    } else if (scene.goal) target = Cam.clampCenter({ S: Cam.clampScale(scene.goal.S, scene.lim), cx: scene.goal.cx, cy: scene.goal.cy }, scene.view, world(), scene.pad);
+    if (!target) return false;
+    const next = Cam.followStep(scene.cam, target, dt, scene.reduced);
+    if (Cam.same(next, target)) {
+      scene.goal = null;
+      if (scene.goalS && next.S === target.S) scene.goalS = null;
+    }
+    return setCam(next);
+  }
+  /** is the cat on screen (with a margin as a fraction of the view)? */
+  function inView(c, margin) {
+    const v = Cam.visibleWorld(scene.cam, scene.view);
+    const mx = (v.x1 - v.x0) * (margin || 0);
+    const my = (v.y1 - v.y0) * (margin || 0);
+    return c.x >= v.x0 + mx && c.x <= v.x1 - mx && c.top() >= v.y0 + my && c.y <= v.y1 - my;
+  }
+  function revealCat(c) {
+    if (!c || !scene.cam || inView(c, 0.08)) return;
+    const p = followPoint(c);
+    scene.goal = { S: scene.cam.S, cx: p.cx, cy: p.cy };
+  }
+  /** round 12: a welcomed newcomer stays in view while it walks in and waves (zoomed-in / narrow views) */
+  function keepWelcomeInView() {
+    const id = scene.welcomeCam;
+    if (!id || scene.follow || scene.goal || scene.drag || scene.pinch) return;
     const c = scene.ents.get(id);
     if (!c) {
-      if (id === scene.follow) scene.follow = null;
-      else scene.welcomeCam = null;
+      scene.welcomeCam = null;
       return;
     }
+    revealCat(c);
+  }
+
+  /** zoom UI, pan hint, touch-action and cursor follow the camera — DOM writes only when something changed */
+  function camChanged() {
+    const cam = scene.cam;
+    const lim = scene.lim;
+    const pan = Cam.canPan(cam, scene.view, world());
+    const zoomed = Cam.isZoomed(cam, lim);
+    const atMax = cam.S >= lim.max * 0.999;
+    const key = `${pan.x}|${pan.y}|${zoomed}|${atMax}`;
+    if (key === scene.camUi) return;
+    scene.camUi = key;
     const frame = scene.canvas.parentElement;
-    if (frame.dataset.pan !== 'true') return;
-    const x = (c.x / Wd.W) * scene.canvas.clientWidth;
-    const want = Math.max(0, x - frame.clientWidth / 2);
-    if (Math.abs(frame.scrollLeft - want) > 4) frame.scrollLeft += (want - frame.scrollLeft) * (scene.reduced ? 1 : 0.25);
+    frame.dataset.pan = String(pan.x || pan.y);
+    frame.dataset.zoomed = String(zoomed);
+    // touch: a sideways-only pan leaves vertical swipes to the page; once the map pans both ways it owns the gesture
+    scene.canvas.style.touchAction = pan.y ? 'none' : 'pan-y';
+    const ui = scene.ui;
+    if (ui.zin) ui.zin.setAttribute('aria-disabled', String(atMax));
+    if (ui.zout) ui.zout.setAttribute('aria-disabled', String(!zoomed));
+    if (ui.fit) ui.fit.setAttribute('aria-disabled', String(!zoomed && !pan.x && !pan.y));
+  }
+
+  function zoomTo(S2, anchor) {
+    scene.camTouched = true;
+    const S = Cam.clampScale(S2, scene.lim);
+    if (scene.follow) {
+      scene.goalS = S;
+      return;
+    }
+    const a = anchor || { x: scene.view.w / 2, y: scene.view.h / 2 };
+    scene.goal = Cam.zoomAt(scene.cam, S, a.x, a.y, scene.view, world(), scene.lim, scene.pad);
+  }
+  /** + / − buttons and keys: crisp whole-sheet-pixel steps (animated; reduced motion snaps) */
+  function zoomStep(dir, anchor) {
+    const from = (scene.follow && scene.goalS) || (scene.goal && scene.goal.S) || scene.cam.S;
+    zoomTo(Cam.stepScale(from, dir, PX, scene.lim), anchor);
+  }
+  /** "Fit": the whole office */
+  function zoomFit() {
+    release(true);
+    scene.goal = { S: scene.lim.min, cx: Wd.W / 2, cy: Wd.H / 2 };
+    scene.camTouched = !scene.wide; // wide screens: fit is the default view, so a resize keeps fitting
+  }
+  function follow(id, zoom) {
+    const c = id && scene.ents.get(id);
+    if (!c) return false;
+    scene.follow = c.id;
+    scene.goal = null;
+    scene.camTouched = true;
+    if (zoom !== false && scene.cam) scene.goalS = Cam.followScale(scene.cam, PX, scene.lim);
+    renderChip();
+    return true;
+  }
+  /** stop following; `notify` = the release came from the map (drag, Esc, ×), so the drawer's Follow resets too */
+  function release(notify) {
+    if (!scene.follow) return;
+    scene.follow = null;
+    scene.goalS = null;
+    renderChip();
+    if (notify && O.Drawer && O.Drawer.unfollow) O.Drawer.unfollow();
+  }
+  function openCat(c) {
+    if (O.Sound) O.Sound.unlock();
+    if (c && scene.onCatClick) scene.onCatClick(c.role, c.agent, c.engine(), catInfo(c));
+  }
+  /** "Following: <cat> · role" chip with Chat and × (only DOM writes when the text changes) */
+  function renderChip() {
+    const ui = scene.ui;
+    if (!ui.chip) return;
+    const c = scene.follow && scene.ents.get(scene.follow);
+    if (!c) {
+      if (!ui.chip.hidden) {
+        ui.chip.hidden = true;
+        scene.pad = safePad(scene.dpr);
+      }
+      ui.chipKey = '';
+      return;
+    }
+    const a = c.agent;
+    const ses = c.role === 'angpao' ? sessionOfCat(c) : null;
+    const name = O.roleName(a.role) + (a.index > 1 && c.role !== 'angpao' ? ' #' + a.index : '') + (ses ? ' · ' + O.truncate(O.sessionTitle ? O.sessionTitle(ses) : ses.title || '', 28) : '');
+    const job = (O.ROLES[a.role] || {}).job || '';
+    const src = O.sourceLabel ? O.sourceLabel((ses && ses.source) || a.source) : '';
+    const role = a.resident ? job : [src, job, O.engineLabel(c.engine())].filter(Boolean).join(' · ');
+    const key = `${O.getLang ? O.getLang() : ''}|${O.isViewer && O.isViewer() ? 'v' : 'c'}|${name}|${role}|${c.status()}`;
+    if (key !== ui.chipKey) {
+      ui.chipKey = key;
+      ui.chipName.textContent = name;
+      ui.chipRole.textContent = role;
+      ui.chipRole.hidden = !role;
+      ui.chipDot.dataset.s = c.status();
+      // r19 viewer: the chip's button reopens the cat's read-only transcript (console: its chat)
+      const viewer = O.isViewer && O.isViewer();
+      if (ui.chipChatText) ui.chipChatText.textContent = O.t(viewer ? 'map.read' : 'map.chat');
+      ui.chipChat.setAttribute('aria-label', O.t(viewer ? 'map.readWith' : 'map.chatWith', { name }));
+    }
+    if (ui.chip.hidden) {
+      ui.chip.hidden = false;
+      scene.pad = safePad(scene.dpr);
+    }
   }
 
   /* ---------------- sizing & input ---------------- */
   function resize() {
     const frame = scene.canvas.parentElement;
-    const wide = window.matchMedia('(min-width: 1024px)').matches;
-    const fcs = getComputedStyle(frame);
-    const padX = (parseFloat(fcs.paddingLeft) || 0) + (parseFloat(fcs.paddingRight) || 0) + 12; // + canvas border/ring
-    const availW = Math.max(160, frame.clientWidth - padX);
-    const availH = wide ? Math.max(120, frame.clientHeight - 12) : Infinity;
-    // narrow screens keep a minimum zoom so a cat is still ≥ ~40 css px tall; the frame pans horizontally
-    const minW = wide ? 0 : Math.ceil(Wd.W * MIN_CSS_PER_UNIT);
-    const cssW = Math.max(minW, Math.min(availW, availH * (Wd.W / Wd.H)));
-    const pan = cssW > availW + 1;
-    const wasPan = frame.dataset.pan === 'true';
-    frame.dataset.pan = String(pan);
+    const wide = isWide();
     const dpr = window.devicePixelRatio || 1;
-    let s = (cssW * dpr) / Wd.W;
-    // snap to whole sheet pixels when close, so cats stay crisp
-    const k = s / PX;
+    const cssW = Math.max(160, frame.clientWidth);
+    // wide: the canvas is the whole stage frame (laid out by CSS, never by the canvas → no overlap with the dock);
+    // narrow: full width, tall enough that a cat is still ≥ ~40 css px at the default zoom (swipe to pan)
+    const cssH = wide ? Math.max(120, frame.clientHeight) : Math.round(Wd.H * Math.max(cssW / Wd.W, MIN_CSS_PER_UNIT));
+    const view = { w: Math.max(1, Math.floor(cssW * dpr)), h: Math.max(1, Math.floor(cssH * dpr)) };
+    const contain = Cam.containScale(view, world());
+    // the whole office at the largest whole-sheet-pixel scale that fits (crisp); fractional only when that
+    // would waste > 14% of the space (nearest-neighbour + image-rendering: pixelated keep it sharp either way)
+    const k = contain / PX;
     const ki = Math.floor(k);
-    if (ki >= 1 && ki / k >= 0.86) s = ki * PX;
-    scene.canvas.width = Math.round(Wd.W * s);
-    scene.canvas.height = Math.round(Wd.H * s);
-    scene.canvas.style.width = scene.canvas.width / dpr + 'px';
-    scene.canvas.style.height = scene.canvas.height / dpr + 'px';
-    scene.s = s;
+    const fit = ki >= 1 && ki / k >= 0.86 ? ki * PX : contain;
+    // r18 QA: the top zoom is exactly MAX_ZOOM × the fit (it was × contain → 3.97×); a crisp fit gives a crisp max.
+    // Below ~2 device px per world unit (1 per sheet pixel) the fit has to drop sheet pixels: that happens only for a
+    // map narrower than 768 device px (e.g. 1440 css wide at dpr 1 with the side panel) — zoom in for 1:1 there.
+    const lim = { min: fit, max: fit * Cam.MAX_ZOOM };
+    const prev = scene.cam;
+    const prevLim = scene.lim;
+    scene.view = view;
+    scene.lim = lim;
+    scene.pad = safePad(dpr);
+    scene.wide = wide;
     scene.dpr = dpr;
-    // first time the scene overflows: start centred on the busy middle (Dev / QA rooms)
-    if (pan && !wasPan) frame.scrollLeft = Math.max(0, (frame.scrollWidth - frame.clientWidth) * 0.45);
+    scene.canvas.width = view.w;
+    scene.canvas.height = view.h;
+    scene.canvas.style.width = view.w / dpr + 'px';
+    scene.canvas.style.height = view.h / dpr + 'px';
+    if (!prev || !scene.camTouched) {
+      // default view: wide = the whole office; narrow = fill the height, start on the busy middle (Dev / QA)
+      const S = wide ? fit : Cam.clampScale(Cam.coverHeightScale(view, world()), lim);
+      const half = view.w / 2 / S;
+      const cx = Wd.W * S > view.w ? half + (Wd.W - 2 * half) * 0.45 : Wd.W / 2;
+      scene.cam = Cam.clampCenter({ S, cx, cy: Wd.H / 2 }, view, world());
+    } else {
+      // keep the zoom factor (relative to fit) and the centre across resizes / the chat drawer opening
+      scene.cam = Cam.clampCenter({ S: Cam.clampScale((prev.S / prevLim.min) * lim.min, lim), cx: prev.cx, cy: prev.cy }, view, world());
+    }
+    scene.goal = null;
+    scene.camUi = null;
+    camChanged();
     render(performance.now());
   }
 
-  function toLogical(ev) {
+  /** r19 (r18 QA): the zoom controls cover the map's bottom-right corner and the follow chip its bottom-left — the camera
+   *  may scroll this far past the office edge so a followed cat is never hidden under them (device px) */
+  function safePad(dpr) {
+    const ctl = scene.ui && scene.ui.ctl;
+    const chip = scene.ui && scene.ui.chip;
+    const r = ctl ? ctl.getBoundingClientRect().width + 12 : 56;
+    const b = chip && !chip.hidden ? chip.getBoundingClientRect().height + 12 : 0;
+    return { l: 0, t: 0, r: Math.round(r * dpr), b: Math.round(b * dpr) };
+  }
+  /** pointer → device px inside the canvas */
+  function toDevice(ev) {
     const r = scene.canvas.getBoundingClientRect();
-    return { x: ((ev.clientX - r.left) / r.width) * Wd.W, y: ((ev.clientY - r.top) / r.height) * Wd.H };
+    return { x: ((ev.clientX - r.left) / r.width) * scene.view.w, y: ((ev.clientY - r.top) / r.height) * scene.view.h, k: scene.view.w / r.width };
+  }
+  /** pointer → world units, through the camera (hit-testing, hover) */
+  function toLogical(ev) {
+    const p = toDevice(ev);
+    return Cam.screenToWorld(scene.cam, scene.view, p.x, p.y);
   }
   function hitTest(p) {
     const list = [...scene.ents.values()].filter((c) => !c.hidden).sort((a, b) => b.y - a.y);
@@ -1312,7 +1883,9 @@
       .sort((a, b) => ROLE_RANK(a.role) - ROLE_RANK(b.role) || (a.agent.index || 1) - (b.agent.index || 1));
   }
   function poseText(c) {
+    // r20 (r19 QA): only a PAUSED session is "asleep (session paused)"; an idle VS Code / CLI orchestrator just dozes
     if (c.pose === 'sleep-desk') return O.t('scene.pose.sleepDesk');
+    if (c.dozing(now()) || (v2() && c.seated() && (c.activity === 'doze_desk' || (c.role === 'angpao' && c.activity === 'sleep_bed')))) return O.t('scene.pose.doze');
     if (c.pose === 'nap') return O.t('scene.pose.nap');
     return '';
   }
@@ -1330,6 +1903,35 @@
   function setFocus(c) {
     scene.focusId = c ? c.id : null;
     if (scene.onFocusCat) scene.onFocusCat(c ? describeCat(c) : '');
+  }
+
+  /** the pixel zoom controls + "Following" chip that sit on the map (index.html #mapCtl / #mapFollow) */
+  function initMapControls(frame) {
+    const $ = (id) => document.getElementById(id);
+    const ui = (scene.ui = {
+      ctl: $('mapCtl'), zin: $('mapZoomIn'), zout: $('mapZoomOut'), fit: $('mapFit'),
+      chip: $('mapFollow'), chipName: $('mapFollowName'), chipRole: $('mapFollowRole'), chipDot: $('mapFollowDot'),
+      chipChat: $('mapFollowChat'), chipChatText: $('mapFollowChatText'), chipStop: $('mapFollowStop'), chipKey: '',
+    });
+    const on = (el, fn) => el && el.addEventListener('click', () => {
+      if (el.getAttribute('aria-disabled') === 'true') return;
+      fn();
+    });
+    on(ui.zin, () => zoomStep(1));
+    on(ui.zout, () => zoomStep(-1));
+    on(ui.fit, zoomFit);
+    on(ui.chipChat, () => openCat(scene.follow && scene.ents.get(scene.follow)));
+    on(ui.chipStop, () => {
+      release(true);
+      scene.canvas.focus({ preventScroll: true });
+    });
+    // Esc anywhere on the map (canvas, controls, chip) stops following
+    frame.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || !scene.follow) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      release(true);
+    });
   }
 
   O.Scene = {
@@ -1356,44 +1958,203 @@
       scene.reduced = O.prefersReducedMotion();
       const ro = new ResizeObserver(() => resize());
       ro.observe(canvas.parentElement);
+      initMapControls(canvas.parentElement);
+      const ptrs = new Map();
+      const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      const setCursor = (c) => {
+        const pan = scene.cam && Cam.canPan(scene.cam, scene.view, world());
+        canvas.style.cursor = scene.drag && scene.drag.moved ? 'grabbing' : c ? 'pointer' : pan && (pan.x || pan.y) ? 'grab' : 'default';
+      };
+      canvas.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        scene.ptrFocus = true; // focus from a click: don't auto-pick the first cat (its tooltip may be off screen)
+        if (!ptrs.size) {
+          scene.dragged = false;
+          scene.pinched = false;
+        }
+        ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (ptrs.size === 1) scene.drag = { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, moved: false };
+        else if (ptrs.size === 2) {
+          const [a, b] = [...ptrs.values()];
+          scene.pinch = { d0: dist(a, b), S0: scene.cam.S, mid: mid(a, b) };
+          scene.drag = null;
+          scene.pinched = true;
+          scene.goal = null;
+        }
+        try {
+          canvas.setPointerCapture(ev.pointerId);
+        } catch {
+          /* synthetic pointer */
+        }
+      });
       canvas.addEventListener('pointermove', (ev) => {
+        if (ptrs.has(ev.pointerId)) {
+          const prev = ptrs.get(ev.pointerId);
+          ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+          const k = toDevice(ev).k;
+          if (scene.pinch && ptrs.size >= 2) {
+            // two fingers: zoom about their midpoint and pan with it
+            const [a, b] = [...ptrs.values()];
+            const m = mid(a, b);
+            const r = canvas.getBoundingClientRect();
+            const S2 = Cam.clampScale((scene.pinch.S0 * dist(a, b)) / scene.pinch.d0, scene.lim);
+            if (scene.follow) setCam({ S: S2, cx: scene.cam.cx, cy: scene.cam.cy }, true);
+            else {
+              const z = Cam.zoomAt(scene.cam, S2, (m.x - r.left) * k, (m.y - r.top) * k, scene.view, world(), scene.lim, scene.pad);
+              setCam(Cam.panBy(z, (m.x - scene.pinch.mid.x) * k, (m.y - scene.pinch.mid.y) * k, scene.view, world(), scene.pad), true);
+            }
+            scene.pinch.mid = m;
+            return;
+          }
+          const d = scene.drag;
+          if (d && d.id === ev.pointerId) {
+            if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) > 4) {
+              d.moved = true; // a drag releases the follow
+              release(true);
+              scene.goal = null;
+              setCursor(null);
+            }
+            if (d.moved) setCam(Cam.panBy(scene.cam, (ev.clientX - prev.x) * k, (ev.clientY - prev.y) * k, scene.view, world(), scene.pad), true);
+            if (d.moved || ev.pointerType === 'touch') return;
+          }
+        }
+        if (ev.pointerType === 'touch') return;
         const c = hitTest(toLogical(ev));
         scene.hoverId = c ? c.id : null;
-        canvas.style.cursor = c ? 'pointer' : 'default';
+        setCursor(c);
       });
+      const endPtr = (ev) => {
+        if (!ptrs.delete(ev.pointerId)) return;
+        if (scene.drag && scene.drag.id === ev.pointerId) {
+          scene.dragged = scene.drag.moved;
+          scene.drag = null;
+          setCursor(null);
+        }
+        if (ptrs.size < 2 && scene.pinch) {
+          scene.pinch = null;
+          const s3 = Cam.snapScale(scene.cam.S, PX, scene.lim, 0.1); // settle on a crisp scale
+          if (s3 !== scene.cam.S) zoomTo(s3);
+        }
+      };
+      canvas.addEventListener('pointerup', endPtr);
+      canvas.addEventListener('pointercancel', endPtr);
       canvas.addEventListener('pointerleave', () => {
         scene.hoverId = null;
       });
+      canvas.addEventListener(
+        'wheel',
+        (ev) => {
+          const p = toDevice(ev);
+          const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 400 : 1;
+          const dx = ev.deltaX * unit;
+          const dy = ev.deltaY * unit;
+          // a trackpad's sideways two-finger scroll pans; wheel / pinch (ctrlKey) zooms toward the pointer
+          if (!ev.ctrlKey && Math.abs(dx) > Math.abs(dy)) {
+            const pan = Cam.canPan(scene.cam, scene.view, world());
+            if (!pan.x) return;
+            ev.preventDefault();
+            release(true);
+            scene.goal = null;
+            setCam(Cam.panBy(scene.cam, -dx * p.k, 0, scene.view, world(), scene.pad), true);
+            return;
+          }
+          // zooming out at the whole-office fit: let the page scroll instead
+          if (dy > 0 && !Cam.isZoomed(scene.cam, scene.lim)) return;
+          ev.preventDefault();
+          const f = Math.exp(-dy * (ev.ctrlKey ? 0.01 : 0.0022));
+          scene.goal = null;
+          const S2 = Cam.clampScale(scene.cam.S * f, scene.lim);
+          if (scene.follow) {
+            scene.goalS = null;
+            setCam({ S: S2, cx: scene.cam.cx, cy: scene.cam.cy }, true);
+          } else setCam(Cam.zoomAt(scene.cam, S2, p.x, p.y, scene.view, world(), scene.lim, scene.pad), true);
+          clearTimeout(scene.wheelT);
+          scene.wheelT = setTimeout(() => {
+            const s3 = Cam.snapScale(scene.cam.S, PX, scene.lim, 0.1);
+            if (s3 !== scene.cam.S) zoomTo(s3, p);
+          }, 180);
+        },
+        { passive: false }
+      );
+      // r19 gestures. VIEWER (default): one click on a cat = follow it + open its transcript reader (nothing to "chat").
+      // CONSOLE (legacy): click = follow, double-click (or Enter / the chip's Chat) = open its chat or drawer.
+      // Either way the first click's cat is remembered (web/gesture.js): the follow-zoom moves the camera before the
+      // second click lands, so the 2nd click and the dblclick reuse it instead of hit-testing again (r18 QA blocker).
+      const taps = O.Gesture.createTapMemory();
       canvas.addEventListener('click', (ev) => {
+        scene.ptrFocus = false;
         if (O.Sound) O.Sound.unlock();
-        const c = hitTest(toLogical(ev));
-        if (c && scene.onCatClick) scene.onCatClick(c.role, c.agent, c.engine(), catInfo(c));
+        if (scene.dragged || scene.pinched) {
+          scene.dragged = false;
+          scene.pinched = false;
+          taps.reset();
+          return;
+        }
+        const t = performance.now();
+        const hit = ev.detail >= 2 ? null : hitTest(toLogical(ev));
+        const id = taps.click(t, hit ? hit.id : null, ev.detail);
+        const c = id && scene.ents.get(id);
+        if (!c) return;
+        if (ev.detail >= 2) return; // the 2nd click of a double: already following (and, in the viewer, already open)
+        follow(c.id, true);
+        if (O.isViewer && O.isViewer()) openCat(c);
       });
-      // keyboard: ←/→ (or ↑/↓) move between cats, Enter/Space opens the console for that cat
+      canvas.addEventListener('dblclick', (ev) => {
+        const id = taps.dbl(performance.now());
+        const c = id && scene.ents.get(id);
+        if (c) {
+          if (!(O.isViewer && O.isViewer())) openCat(c);
+          return;
+        }
+        if (id) return; // the cat left meanwhile — never turn a double-click on a cat into a zoom
+        zoomStep(1, toDevice(ev));
+      });
+      // keyboard (canvas focused): + − 0 zoom · arrows / WASD pan when zoomed (else ←/→ pick a cat) ·
+      // [ ] pick a cat · F follow it · Enter / Space open its chat · Esc stop following (frame handler)
       canvas.addEventListener('focus', () => {
-        if (!scene.focusId) setFocus(focusOrder()[0]);
+        if (!scene.focusId && !scene.ptrFocus) setFocus(focusOrder()[0]);
+        scene.ptrFocus = false;
       });
       canvas.addEventListener('blur', () => setFocus(null));
+      const PAN_KEYS = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
       canvas.addEventListener('keydown', (ev) => {
+        if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+        const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key.toLowerCase();
         const list = focusOrder();
-        if (!list.length) return;
         let i = list.findIndex((c) => c.id === scene.focusId);
-        if (['ArrowRight', 'ArrowDown'].includes(ev.key)) i = (i + 1) % list.length;
-        else if (['ArrowLeft', 'ArrowUp'].includes(ev.key)) i = (i - 1 + list.length) % list.length;
-        else if (ev.key === 'Home') i = 0;
-        else if (ev.key === 'End') i = list.length - 1;
-        else if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
+        const pick = (j) => {
+          if (!list.length) return;
+          const c = list[(j + list.length) % list.length];
+          setFocus(c);
+          if (Cam.isZoomed(scene.cam, scene.lim)) revealCat(c);
+        };
+        if (key === '+' || key === '=') zoomStep(1);
+        else if (key === '-' || key === '_') zoomStep(-1);
+        else if (key === '0') zoomFit();
+        else if (PAN_KEYS[key]) {
+          const [dx, dy] = PAN_KEYS[key];
+          const pan = Cam.canPan(scene.cam, scene.view, world());
+          if ((dx && pan.x) || (dy && pan.y)) {
+            release(true);
+            scene.goal = null;
+            setCam(Cam.panBy(scene.cam, -dx * scene.view.w * 0.12, -dy * scene.view.h * 0.12, scene.view, world(), scene.pad), true);
+          } else if (key.startsWith('arrow')) pick(i + (dx + dy > 0 ? 1 : -1));
+          else return;
+        } else if (key === ']') pick(i + 1);
+        else if (key === '[') pick(i - 1);
+        else if (key === 'home') pick(0);
+        else if (key === 'end') pick(list.length - 1);
+        else if (key === 'f') {
           const c = list[Math.max(0, i)];
-          if (O.Sound) O.Sound.unlock();
-          if (c && scene.onCatClick) scene.onCatClick(c.role, c.agent, c.engine(), catInfo(c));
-          return;
-        } else return;
+          if (c) follow(c.id, true);
+        } else if (key === 'enter' || key === ' ') openCat(list[Math.max(0, i)]);
+        else return;
         ev.preventDefault();
-        setFocus(list[i]);
       });
       resize();
-      SH.load().then(() => resize());
+      // r20: the furniture atlas arrives with the sheets → repaint the cached background (it was the blockout)
+      SH.load().then(() => (scene.low ? rebuildBuffers() : resize()));
       if (/[?&]shot=1/.test(window.location.search)) setInterval(() => loop(performance.now()), FRAME_MS);
       else scene.raf = requestAnimationFrame(loop);
     },
@@ -1403,26 +2164,66 @@
       scene.scope = { sessionId: sessionId || null, showAll: !!showAll };
       if (scene.lastState) setOffice(scene.lastState);
     },
-    /** drawer "Follow": highlight + keep in view (null to stop). Returns false when the cat is not on screen. */
+    /** drawer "Follow": select + camera follow (zooms to ~2× when wider; null to stop). False when the cat is not on screen. */
     setFollow(id) {
-      scene.follow = id && scene.ents.has(id) ? id : null;
-      return !!scene.follow;
+      if (!id) {
+        release(false);
+        return false;
+      }
+      return follow(id, true);
     },
     hasCat: (id) => scene.ents.has(id),
-    /** pan a narrow (scrolling) stage so this cat is in view — once, not a follow */
+    /** r19: select a cat from outside the map (monitor row, session strip): follow it + open it (viewer: its reader) */
+    select(id) {
+      const c = id && scene.ents.get(id);
+      if (!c || c.hidden || c.removeOnArrive) return false;
+      follow(c.id, true);
+      openCat(c);
+      return true;
+    },
+    followingId: () => scene.follow,
+    /** move the camera so this cat is in view — once, not a follow (no-op when it already is) */
     reveal(id) {
+      revealCat(scene.ents.get(id));
+    },
+    /** test / QA hook: the camera { S, cx, cy, zoom (× fit), follow, view, lim } */
+    debugCamera() {
+      const c = scene.cam;
+      return c && { S: c.S, cx: c.cx, cy: c.cy, zoom: c.S / scene.lim.min, follow: scene.follow, view: Object.assign({}, scene.view), lim: Object.assign({}, scene.lim), dpr: scene.dpr };
+    },
+    /** screen position (css px, page) of a cat through the camera — for QA scripts */
+    debugCatScreen(id) {
       const c = scene.ents.get(id);
-      const frame = scene.canvas && scene.canvas.parentElement;
-      if (!c || !frame || frame.dataset.pan !== 'true') return;
-      const x = (c.x / Wd.W) * scene.canvas.clientWidth;
-      frame.scrollLeft = Math.max(0, x - frame.clientWidth / 3);
+      if (!c || !scene.cam) return null;
+      const r = scene.canvas.getBoundingClientRect();
+      const p = Cam.worldToScreen(scene.cam, scene.view, c.x, c.y - 8);
+      return { x: r.left + p.x / (scene.view.w / r.width), y: r.top + p.y / (scene.view.h / r.height) };
     },
     /** test hook: where the cats are { id: {room, index, pose, x, y, walking} } */
     debugCats() {
       const out = {};
-      for (const c of scene.ents.values()) out[c.id] = { role: c.role, room: c.seat && c.seat.room, index: c.seat && c.seat.index, pose: c.pose, x: Math.round(c.x), y: Math.round(c.y), walking: c.path.length > 0, dimmed: c.dimmed };
+      for (const c of scene.ents.values()) out[c.id] = { role: c.role, room: c.seat && c.seat.room, index: c.seat && c.seat.index, pose: c.pose, x: Math.round(c.x), y: Math.round(c.y), walking: c.path.length > 0, dimmed: c.dimmed, errand: c.errand ? c.errand.stage : null, anim: c.animFor(now()), loc: c.loc && c.loc.key };
       return out;
     },
+    /** test hook (r19): advance the walk / errand simulation by one scene update at time t (ms, performance.now clock) */
+    debugTick(t) {
+      update(t);
+    },
+    /** test hook (r19): the session-tag layout of the last frame [{ sessionId, mode: 'full'|'badge', x, y, w, h }] */
+    debugTags: () => (scene.tagLayout || []).map((x) => Object.assign({}, x)),
+    /** test hook (r20): a crisp PNG of a world rect (units) straight from the world buffer, k× nearest-neighbour */
+    debugSnapshot(x, y, w, h, k) {
+      const s = Math.max(1, k || 2);
+      const c = document.createElement('canvas');
+      c.width = Math.round(w * PX * s);
+      c.height = Math.round(h * PX * s);
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(scene.low, x * PX, y * PX, w * PX, h * PX, 0, 0, c.width, c.height);
+      return c.toDataURL('image/png');
+    },
+    /** test hook (r20): the v2 world's slots / furniture (QA close-ups) */
+    debugWorld: () => (Wd && Wd.v2 ? { id: Wd.id, W: Wd.W, H: Wd.H, slots: Wd.L.slots, furniture: Wd.L.furniture.map((f) => ({ id: f.id, sprite: f.sprite, x: f.x, y: f.y })) } : null),
     setRequests(list) {
       scene.requests = Array.isArray(list) ? list : [];
     },

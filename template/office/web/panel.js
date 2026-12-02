@@ -46,14 +46,17 @@
     tabs.forEach((t, i) => {
       t.addEventListener('click', () => select(t));
       t.addEventListener('keydown', (e) => {
+        // r19: tabs hidden by the mode (viewer hides Team / Office chat) are skipped
+        const vis = tabs.filter((x) => x.offsetParent !== null || x === t);
+        const k = vis.indexOf(t);
         let j = -1;
-        if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
-        else if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+        if (e.key === 'ArrowRight') j = (k + 1) % vis.length;
+        else if (e.key === 'ArrowLeft') j = (k - 1 + vis.length) % vis.length;
         else if (e.key === 'Home') j = 0;
-        else if (e.key === 'End') j = tabs.length - 1;
+        else if (e.key === 'End') j = vis.length - 1;
         if (j >= 0) {
           e.preventDefault();
-          select(tabs[j], true);
+          select(vis[j], true);
         }
       });
     });
@@ -65,10 +68,20 @@
   }
 
   /* ---------------- gauges + CTA ---------------- */
-  function renderGauges(limits) {
+  function renderGauges(limits, gauge) {
     const box = $('gauges');
     O.clear(box);
     for (const engine of ['claude', 'codex']) {
+      // r19: viewer mode has no console stream of its own — the server hides the Claude gauge when no read-only source
+      // (statusline of a terminal session / transcript) reported recently, and says why
+      if (gauge && gauge[engine] === 'hidden') {
+        box.append(el('div', { class: 'gauge gauge-hidden', dataset: { level: 'unknown' }, title: O.t('gauge.hiddenWhy') },
+          el('div', { class: 'gauge-head' },
+            el('span', { class: 'engine-chip', dataset: { engine }, text: O.engineLabel(engine) }),
+            el('span', { class: 'gauge-level muted', text: O.t('gauge.hidden') })),
+          el('div', { class: 'gauge-meta muted', text: O.t('gauge.hiddenWhy') })));
+        continue;
+      }
       const l = (limits && limits[engine]) || { level: 'ok', usedPercent: null, resetAt: null, source: 'unknown' };
       const level = l.level || 'ok';
       const pct = typeof l.usedPercent === 'number' ? Math.max(0, Math.min(100, l.usedPercent)) : null;
@@ -170,6 +183,7 @@
     $('busWorkers').textContent = `${running}/${max}`;
     const c = (s && s.chats) || null;
     $('busChats').textContent = c ? `${c.running}/${c.max}` : '—';
+    $('busChatsRow').hidden = O.isViewer(); // r20 (r19 QA): the viewer has no console chats — no "0/3" stat
     const budget = b.budget || {};
     const lim = budget.limits || {};
     const tasks = (budget.tasks || []).slice(0, 3);
@@ -216,7 +230,8 @@
     // อั่งเปา's card keeps Talk (the primary entry point) + Details (its session card)
     refs.btn.addEventListener('click', () => {
       const a = refs.agent;
-      if (refs.role === 'angpao') O.Sessions.talk(refs.btn);
+      // r19 viewer: อั่งเปา's card opens its own session (read-only), never the console
+      if (refs.role === 'angpao' && !O.isViewer()) O.Sessions.talk(refs.btn);
       else if (a) O.Drawer.open(a, null, refs.btn);
     });
     refs.bus.addEventListener('click', () => {
@@ -249,23 +264,23 @@
     c.li.dataset.resident = a.resident ? 'true' : 'false';
     r.name.textContent = O.roleName(a.role);
     r.idx.textContent = a.index && a.index > 1 ? '#' + a.index : '';
-    r.idx.hidden = !(a.index && a.index > 1);
+    r.idx.hidden = !(a.index && a.index > 1) || a.role === 'angpao'; // r19: orchestrators carry titles, not #n
     r.engine.textContent = O.engineLabel(a.engine);
     r.engine.dataset.engine = a.engine || '';
     r.engine.hidden = !a.engine;
     r.job.textContent = (O.ROLES[a.role] || {}).job || a.role;
     const boss = a.role === 'angpao';
-    r.btn.textContent = boss ? O.t('ses.talk') : O.t('card.details');
+    r.btn.textContent = boss && !O.isViewer() ? O.t('ses.talk') : O.t('card.details');
     r.btn.className = 'btn btn-sm ' + (boss ? 'btn-primary' : '');
     r.bus.textContent = O.t('card.details');
-    r.bus.hidden = !boss || !((a && a.sessionId) || O.Sessions.selected());
+    r.bus.hidden = O.isViewer() || !boss || !((a && a.sessionId) || O.Sessions.selected());
     r.status.textContent = passed ? O.t('card.handedOff') : a.busyElsewhere ? O.t('card.otherSession') : a.resident ? O.t(boss ? 'card.free' : 'card.freeIdle') : O.STATUS[a.status] || a.status;
     r.since.textContent = a.since && !a.resident ? O.t('card.since', { time: O.fmtTime(a.since), ago: O.fmtAgo(a.since, nowMs) }) : '';
     r.activity.textContent = O.srvText(a.activity, a) || '—';
     r.activity.parentElement.hidden = !a.activity;
     r.task.textContent = a.task ? O.t('card.task', { task: a.task }) : '';
     r.task.hidden = !a.task;
-    r.btn.setAttribute('aria-label', boss ? O.t('ses.talk') : O.t('card.detailsAria', { name: O.roleName(a.role) }));
+    r.btn.setAttribute('aria-label', boss && !O.isViewer() ? O.t('ses.talk') : O.t('card.detailsAria', { name: O.roleName(a.role) }));
     r.bus.setAttribute('aria-label', O.t('card.detailsAria', { name: O.roleName(a.role) }));
   }
   function isHandedOff(a) {
@@ -692,7 +707,7 @@
       renderBus(s);
       const nowMs = s.now ? new Date(s.now).getTime() : Date.now();
       $('workspace').textContent = s.workspace || '';
-      renderGauges(s.limits);
+      renderGauges(s.limits, s.gauge || null);
       renderCTA(s.limits);
       renderAgents(s.agents, nowMs);
       renderChat(s.requests);

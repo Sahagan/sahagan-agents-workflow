@@ -1,0 +1,2014 @@
+{
+  "frame": {
+    "w": 32,
+    "h": 32
+  },
+  "scale": 3,
+  "anchor": {
+    "x": 16,
+    "y": 30
+  },
+  "anims": {
+    "idle": {
+      "row": 0,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "type": {
+      "row": 1,
+      "frames": 4,
+      "fps": 9,
+      "loop": true
+    },
+    "think": {
+      "row": 2,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "eureka": {
+      "row": 3,
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "talk": {
+      "row": 4,
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "walk_down": {
+      "row": 5,
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "walk_up": {
+      "row": 6,
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "walk_side": {
+      "row": 7,
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "carry_side": {
+      "row": 8,
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "raise_paw": {
+      "row": 9,
+      "frames": 2,
+      "fps": 3,
+      "loop": true
+    },
+    "sleep": {
+      "row": 10,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "celebrate": {
+      "row": 11,
+      "frames": 6,
+      "fps": 9,
+      "loop": false
+    },
+    "exhausted": {
+      "row": 12,
+      "frames": 4,
+      "fps": 3,
+      "loop": false
+    },
+    "error": {
+      "row": 13,
+      "frames": 2,
+      "fps": 7,
+      "loop": false
+    },
+    "sit_sofa": {
+      "row": 14,
+      "frames": 2,
+      "fps": 2,
+      "loop": true
+    },
+    "sleep_bed": {
+      "row": 15,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "doze_desk": {
+      "row": 16,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "paint": {
+      "row": 17,
+      "frames": 4,
+      "fps": 5,
+      "loop": true
+    },
+    "read": {
+      "row": 18,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "lab": {
+      "row": 19,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "drink": {
+      "row": 20,
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "perch": {
+      "row": 21,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "bench_sit": {
+      "row": 22,
+      "frames": 4,
+      "fps": 3,
+      "loop": true
+    },
+    "stretch": {
+      "row": 23,
+      "frames": 6,
+      "fps": 6,
+      "loop": false
+    },
+    "deliver": {
+      "row": 24,
+      "frames": 4,
+      "fps": 6,
+      "loop": false
+    }
+  },
+  "characters": {
+    "angpao": {
+      "sheet": "sprites/angpao.png",
+      "file": "angpao.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "taifoon": {
+      "sheet": "sprites/taifoon.png",
+      "file": "taifoon.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "timsum": {
+      "sheet": "sprites/timsum.png",
+      "file": "timsum.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "phayu": {
+      "sheet": "sprites/phayu.png",
+      "file": "phayu.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "bonus": {
+      "sheet": "sprites/bonus.png",
+      "file": "bonus.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    }
+  },
+  "pool": {
+    "pool-cow": {
+      "sheet": "sprites/pool/pool-cow.png",
+      "file": "pool-cow.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "pool-orange": {
+      "sheet": "sprites/pool/pool-orange.png",
+      "file": "pool-orange.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "pool-tuxedo": {
+      "sheet": "sprites/pool/pool-tuxedo.png",
+      "file": "pool-tuxedo.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "pool-khaomanee": {
+      "sheet": "sprites/pool/pool-khaomanee.png",
+      "file": "pool-khaomanee.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "pool-siamese": {
+      "sheet": "sprites/pool/pool-siamese.png",
+      "file": "pool-siamese.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    },
+    "pool-mainecoon": {
+      "sheet": "sprites/pool/pool-mainecoon.png",
+      "file": "pool-mainecoon.png",
+      "anims": {
+        "idle": {
+          "row": 0,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "type": {
+          "row": 1,
+          "frames": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "think": {
+          "row": 2,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "eureka": {
+          "row": 3,
+          "frames": 4,
+          "fps": 8,
+          "loop": false
+        },
+        "talk": {
+          "row": 4,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_down": {
+          "row": 5,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_up": {
+          "row": 6,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "walk_side": {
+          "row": 7,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "raise_paw": {
+          "row": 9,
+          "frames": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "sleep": {
+          "row": 10,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "celebrate": {
+          "row": 11,
+          "frames": 6,
+          "fps": 9,
+          "loop": false
+        },
+        "exhausted": {
+          "row": 12,
+          "frames": 4,
+          "fps": 3,
+          "loop": false
+        },
+        "error": {
+          "row": 13,
+          "frames": 2,
+          "fps": 7,
+          "loop": false
+        },
+        "sit_sofa": {
+          "row": 14,
+          "frames": 2,
+          "fps": 2,
+          "loop": true
+        },
+        "sleep_bed": {
+          "row": 15,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "doze_desk": {
+          "row": 16,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "paint": {
+          "row": 17,
+          "frames": 4,
+          "fps": 5,
+          "loop": true
+        },
+        "read": {
+          "row": 18,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "lab": {
+          "row": 19,
+          "frames": 4,
+          "fps": 4,
+          "loop": true
+        },
+        "drink": {
+          "row": 20,
+          "frames": 4,
+          "fps": 6,
+          "loop": true
+        },
+        "perch": {
+          "row": 21,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "bench_sit": {
+          "row": 22,
+          "frames": 4,
+          "fps": 3,
+          "loop": true
+        },
+        "stretch": {
+          "row": 23,
+          "frames": 6,
+          "fps": 6,
+          "loop": false
+        },
+        "deliver": {
+          "row": 24,
+          "frames": 4,
+          "fps": 6,
+          "loop": false
+        }
+      }
+    }
+  },
+  "interactions": {
+    "sleep_bed": {
+      "furniture": "bed_blue",
+      "offset": {
+        "x": 0,
+        "y": -8
+      },
+      "facing": "front",
+      "foregroundCrop": {
+        "left": 4,
+        "top": 23,
+        "right": 28,
+        "bottom": 32
+      }
+    },
+    "doze_desk": {
+      "furniture": "boss_desk",
+      "offset": {
+        "x": 0,
+        "y": -13
+      },
+      "facing": "front"
+    },
+    "paint": {
+      "furniture": "easel_painting",
+      "offset": {
+        "x": 18,
+        "y": -8
+      },
+      "facing": "left",
+      "secondaryFurniture": {
+        "furniture": "studio_stool",
+        "offset": {
+          "x": 20,
+          "y": 10
+        },
+        "layer": "behind_cat"
+      }
+    },
+    "read": {
+      "furniture": "reading_table",
+      "offset": {
+        "x": 8,
+        "y": -15
+      },
+      "facing": "front",
+      "foregroundCrop": {
+        "left": 4,
+        "top": 20,
+        "right": 60,
+        "bottom": 38
+      }
+    },
+    "lab": {
+      "furniture": "qa_bench",
+      "offset": {
+        "x": 26,
+        "y": -17
+      },
+      "facing": "front",
+      "secondaryFurniture": {
+        "furniture": "microscope",
+        "offset": {
+          "x": 17,
+          "y": -16
+        },
+        "layer": "in_front_of_cat"
+      }
+    },
+    "drink": {
+      "furniture": "water_cooler",
+      "offset": {
+        "x": 16,
+        "y": 1
+      },
+      "facing": "front"
+    },
+    "perch": {
+      "furniture": "cat_tree",
+      "offset": {
+        "x": 5,
+        "y": -49
+      },
+      "facing": "front",
+      "foregroundCrop": {
+        "left": 12,
+        "top": 12,
+        "right": 38,
+        "bottom": 15
+      }
+    },
+    "bench_sit": {
+      "furniture": "courtyard_bench",
+      "offset": {
+        "x": 0,
+        "y": -4
+      },
+      "facing": "front",
+      "foregroundCrop": {
+        "left": 1,
+        "top": 14,
+        "right": 39,
+        "bottom": 17
+      }
+    },
+    "stretch": {
+      "furniture": "bed_purple",
+      "offset": {
+        "x": 27,
+        "y": 1
+      },
+      "facing": "front"
+    },
+    "deliver": {
+      "furniture": "boss_desk",
+      "offset": {
+        "x": -21,
+        "y": 2
+      },
+      "facing": "right",
+      "recipient": {
+        "character": "angpao",
+        "animation": "idle",
+        "offset": {
+          "x": 1,
+          "y": -13
+        },
+        "layer": "behind_furniture"
+      }
+    }
+  }
+}

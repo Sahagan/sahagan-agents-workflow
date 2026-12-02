@@ -2,9 +2,89 @@
 
 [![npm version](https://img.shields.io/npm/v/sahagan-agents-workflow.svg)](https://www.npmjs.com/package/sahagan-agents-workflow) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![npm downloads](https://img.shields.io/npm/dm/sahagan-agents-workflow.svg)](https://www.npmjs.com/package/sahagan-agents-workflow)
 
-A multi-agent working method for **Claude Code** and **OpenAI Codex**, packaged as a workspace template you can install in one command.
+**A multi-agent team for Claude Code and Codex, in one command, with a pixel-art office where you can watch every agent work live.**
 
-Most agent setups are a pile of prompts. This one is a **workflow**: a single shared rule set that both AI tools obey, five specialist roles with real boundaries, a budget that stops runaway spending, an independent QA gate that cannot be faked, and a bridge that lets a Claude session hand work to Codex and back — on the same rules, in the same repository, with the accounting written down.
+![The Virtual Office at night: four lead offices, cats coding, painting, reading, testing and napping around the courtyard tree](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-hero.png)
+
+- **One rule set for Claude Code and Codex.** Both CLIs read the same `WORKFLOW.md`. A Claude session can hand a bounded task to Codex and back, in the same repository, with a budget ledger.
+- **A real team of roles with a QA gate.** An orchestrator, a dev lead, a designer, a researcher and a read-only QA lead. Each worker is a leaf that cannot spawn more agents, and a self-review never counts as QA.
+- **A Virtual Office to watch every agent live.** You keep working in VS Code or a terminal. Every session and subagent, Claude and Codex, walks into a local pixel-art office, where you can follow it and read what it did.
+
+---
+
+## Quick start
+
+```bash
+npm install -g sahagan-agents-workflow
+
+aw init my-app --office      # create the workspace, with the Virtual Office
+cd workspace-my-app/agents-workflow
+aw office                    # open the office in your browser (local only)
+```
+
+Open `workspace-my-app/my-app.code-workspace` in VS Code and talk to the orchestrator as usual: run `/session-start` in Claude Code, or start `codex`. The cats walk into the office by themselves.
+
+`aw init` asks for your language (English by default), your AI tool (Claude Code, Codex, or **both**) and whether to add the office. Non-interactive: `aw init my-app --yes --lang en --tool both --office` (or `--no-office`).
+
+---
+
+## Virtual Office
+
+**Command in VS Code or a terminal, watch in the office.**
+
+![Left: a terminal session asks Timsum for a design review and edits two files. Right: the same session in the office, with its transcript open](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-vscode-usage.png)
+
+1. **Viewer mode (the default).** The office only watches. It never starts, stops, steers or approves a session. You keep commanding in your own editor or terminal.
+2. **"All cats" monitor.** One live row per agent, Claude and Codex, grouped by session, showing its role, source (VS Code / CLI / Codex), state and current action.
+3. **Transcript reader.** Click a cat to read its session: prompts, replies, tool calls with ✓/✕, subagent spawns and images. Absolute paths are removed and personal data is redacted.
+4. **Zoom and follow.** Wheel or pinch to zoom and drag to pan. Click a cat and the camera follows it while it walks to its room, works, and carries its report back.
+5. **Office sizes.** The office grows with the team, from S to M to L, and the cats walk to their new seats when it does.
+
+![The office in action: the camera follows Timsum as she carries her report to Angpao](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-live.webp)
+
+| The "All cats" monitor | The transcript reader |
+|---|---|
+| ![The office with the All cats monitor: Claude and Codex agents grouped by session, with live actions](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-monitor.png) | ![A session's transcript: the prompt, an attached screenshot, a tool call, a subagent spawn, edits and the reply](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-transcript.png) |
+
+![Close-ups: Angpao dozing at the desk, a report being delivered, painting at the easel, reading in the library, testing at the QA bench, napping in a cat bed](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-interactions.png)
+
+![The same office at three sizes: S with 2 lead desks, M with 4, L with 6](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-sizes.png)
+
+<sub>Screenshots come from a fresh demo workspace (`aw init demo-app --office --lang en --tool both`). The sessions include real `claude -p` and `codex exec` runs, plus scripted hook events that fill the office. All prompts and data are synthetic.</sub>
+
+### Using it
+
+The office is optional and local-only. Install it with `aw init --office`, or add it to an existing workspace with `aw office --install`. `aw upgrade` keeps it up to date when it is present and never installs it unasked.
+
+```bash
+aw office                                   # opens http://127.0.0.1:4777/?token=…
+aw spawn --role bonus --engine codex --task "research" -- codex exec --json "…"   # a persona CLI run, shown as a teammate
+aw ask --to taifoon --task "review src/auth.ts"                                   # delegate through the bridge
+aw ask --to phayu@codex --task "add input validation" --own src/form.ts --no-wait
+aw ask --check <taskId>                     # status, reply and remaining budget
+aw handoff                                  # write the living handoff file (only that)
+aw handoff continue --to codex --role phayu # the same role continues on the other CLI
+aw doctor                                   # Node, Python, subscription logins, hook wiring
+aw office --allow ~/Downloads --read        # let office agents read a folder (--write to write) · --disallow · --folders
+aw workspace add ~/projects/site --write    # add a folder to the .code-workspace + team access · list · remove
+aw office --font ~/fonts/MyFont.ttf         # use your own font (local only) · --font none to remove
+```
+
+- **Who shows up.** Claude Code subagents from `.claude/agents/` map to their roles automatically. Persona CLI runs (`claude -p`, `codex exec`) do too when they are wrapped in `aw spawn`. Codex threads started in the workflow root are discovered on their own. Each teammate walks into the room for its kind of task (dev, design, research, QA). Sessions with no activity for 20 minutes walk out, and are never ended.
+- **One dispatch system.** `aw ask` and the office only build a valid task packet and run `scripts/agent_bridge.py --execute`, so the lock, ledger, per-task budget and sandbox mapping all come from the bridge. Codex workers get `workspace-write` (read-only for Taifoon), never full access. Claude workers never get general `Bash`. Installing the office raises bridge concurrency to 3 in `interconnect/model-budget-policy.local.json`. Without that file the bridge is single-flight.
+- **Living handoff.** `.office/context/handoff.md` is regenerated from session state, the task log, git status, the bridge ledger and agent notes. Agents read it at session start and write milestone summaries to `notes.md`.
+- **Hooks only when installed.** The office hooks are merged into `.claude/settings.json`, and your permissions and hooks are kept. Every hook command is guarded by a file check, so it works in any shell, Windows included.
+- **Allowed folders and protected paths.** Agents that the office launches write only in the workspace and in folders you allow. The code and config the office and bridge run (`office/`, `scripts/`, `interconnect/`, `.claude/`, `.codex/`, `.agents/`, `.git/`, `.vscode/` …) are never writable for an agent. `/`, your home folder and system folders can never be allowed. Codex reads cannot be limited.
+- **Console mode (legacy).** Set `"mode": "console"` in `office/config.json` to chat with the roles from the browser, with per-role permissions, image attachments, approval cards for new personas and protected files, and a one-click Claude ⇄ Codex handoff. Console mode is frozen and no longer developed.
+- **Your own personas.** Add `persona/<id>.md` (optional `office:` frontmatter: name, keywords, room, colours) or run `aw persona add --id kanom --name "Kanom" --role "Data Analyst"`. The office seats the new cat.
+- **Language and font.** The office UI follows the language you chose at `aw init` and has a TH/EN toggle. This package ships no font files. `aw office --font <file>` copies your own font to the gitignored `.office/fonts/`, so never commit it.
+- **Residual risk.** An agent that can write files, and Codex with its sandboxed shell, can still leave behind things that *your own tools* run later: project scripts, git hooks, `.envrc`, build output. Review agent work like a PR from an outside contributor.
+
+**Cost.** Every agent runs through the CLIs you are already signed in to: `claude` with a claude.ai subscription and `codex` with ChatGPT. API-key environment variables are stripped from every process the office or `aw ask` starts. A CLI that is logged in with an API key, or not logged in, is refused with `not_logged_in`. The office's HTTP "API" is local plumbing on `127.0.0.1`, and it never calls a model API.
+
+**Privacy.** The office makes no outbound calls: it has zero npm dependencies, no CDN and no telemetry. Event summaries, titles and transcripts pass a redactor that removes emails, phone numbers, national IDs, card numbers, keys and tokens. Raw task text and CLI output stay in `context/agent-bridge-packets/`, `context/agent-bridge-runs/` and `.office/logs/`. All of these are gitignored, so never share or commit them. Full details are in `office/README.md`.
+
+> Spawned agents are real OS processes, so they also appear in the [PIXEL AGENTS](https://marketplace.visualstudio.com/items?itemName=sahagan.pixel-agents) VS Code extension.
 
 ---
 
@@ -12,36 +92,13 @@ Most agent setups are a pile of prompts. This one is a **workflow**: a single sh
 
 | Role | Name | Owns | Reviews |
 |------|------|------|---------|
-| Orchestrator | **Angpao** (อั่งเปา) | Coordination, state, task log, memory | Scope, routing, synthesis |
-| Dev Lead | **Phayu** (พายุ) | Code, within assigned file ownership | Architecture and implementation |
-| QA Lead | **Taifoon** (ใต้ฝุ่น) | Nothing — read-only by design | Independent quality and security gate |
-| UX/UI Designer | **Timsum** (ติ่มซำ) | UI and design files in scope | UX and accessibility |
-| Research Specialist | **Bonus** (โบนัส) | Research reports only | Research, source and codebase archaeology |
+| Orchestrator | **Angpao** | Coordination, state, task log, memory | Scope, routing, synthesis |
+| Dev Lead | **Phayu** | Code, within assigned file ownership | Architecture and implementation |
+| QA Lead | **Taifoon** | Nothing: read-only by design | Independent quality and security gate |
+| UX/UI Designer | **Timsum** | UI and design files in scope | UX and accessibility |
+| Research Specialist | **Bonus** | Research reports only | Research, sources, codebase archaeology |
 
-The orchestrator does not write code. The reviewer does not write files. Each worker is a **leaf**: it does the one task it was given and stops — it never spawns another agent or calls another CLI. That single constraint is what keeps a multi-agent run from turning into an unbounded tree of subprocesses.
-
-![PIXEL AGENTS — agents working in VS Code](.github/assets/pixel-agents-demo.png)
-*Spawned agents are real OS subprocesses, so they show up in the [PIXEL AGENTS](https://marketplace.visualstudio.com/items?itemName=sahagan.pixel-agents) VS Code extension as pixel characters in an office layout.*
-
----
-
-## Install
-
-```bash
-npm install -g sahagan-agents-workflow
-```
-
-## Quick start
-
-```bash
-aw init my-app                       # create the workspace
-# open my-app.code-workspace in VS Code
-# run /session-start — Angpao loads the rules, memory and pending work
-```
-
-`aw init` asks three questions: your language (English by default, Thai available), your AI tool — Claude Code, Codex, or **both** — and whether to add the optional [Virtual Office](#virtual-office). Choosing *both* is the point: one workspace, one rule set, two runtimes.
-
-Non-interactive: `aw init my-app --yes --lang en --tool both --office` (or `--no-office`).
+The orchestrator does not write code, and the reviewer does not write files. Each worker is a **leaf**: it does the one task it was given and stops. It never spawns another agent or calls another CLI, which keeps a multi-agent run from growing into an unbounded tree of subprocesses.
 
 ---
 
@@ -49,56 +106,45 @@ Non-interactive: `aw init my-app --yes --lang en --tool both --office` (or `--no
 
 ### One rule set, two runtimes
 
-`CLAUDE.md` and `AGENTS.md` are thin entrypoints. Neither contains rules. Both point at **`WORKFLOW.md`**, the single shared rule file that Claude Code, Codex and even a plain chat window all read. Change a rule once and every runtime gets it. There is no second copy to drift.
+`CLAUDE.md` and `AGENTS.md` are thin entrypoints that hold no rules. Both point to **`WORKFLOW.md`**, the single rule file that Claude Code, Codex and even a plain chat window read. Change a rule once and every runtime gets it.
 
 ```
-WORKFLOW.md                          the rules — read once per session by the orchestrator
+WORKFLOW.md                          the rules, read once per session by the orchestrator
 ├── interconnect/coordination.md     routing, the task packet, parallel and review rules
-├── interconnect/worker-contract.md  the short contract a leaf worker receives (≈4 KB, not the whole rule set)
-├── interconnect/runtime-adapters.md how to actually invoke each tool, and what each sandbox really guarantees
+├── interconnect/worker-contract.md  the short contract a leaf worker receives (≈4 KB)
+├── interconnect/runtime-adapters.md how to invoke each tool, and what each sandbox really guarantees
 └── interconnect/model-budget-policy.md   which model for which job, and the spend ceiling
 ```
 
 ### Workers get a contract, not the library
 
-A naive setup injects the full persona and rule set into every spawn, and pays for it on every call. Here the orchestrator loads the rules once; each worker receives a compact **worker contract** plus a role brief scoped to its task. Long personas and reference documents are passed as paths with versions, and read only within scope.
+The orchestrator loads the rules once. Each worker receives a compact **worker contract** and a role brief scoped to its task. Long personas and reference documents are passed as paths with versions, and are read only when the task needs them.
 
 ### A budget that is actually enforced
 
-The default work package is four dispatches: **do → review → fix → re-check**, with at most one premium-model call. The bridge counts dispatches per task ID in a ledger and refuses the fifth. A call that failed to even start a process is recorded as `voided`, so it does not consume a slot it never used.
+The default work package is four dispatches (**do → review → fix → re-check**), with at most one premium-model call. The bridge counts dispatches per task ID in a ledger and refuses a fifth. A call that failed to start a process is recorded as `voided` and does not use up a slot.
 
 ### Honest status, by construction
 
-The bridge reports `process_succeeded` when a subprocess returned without a runtime error — and in the same object reports `taskStatus: "unverified"` and `qaApproved: false`. A process exiting zero is not a passing task, a worker's self-review is never an independent QA pass, and the workflow requires you to say so plainly when a reviewer was unavailable. Every layer of this template is written to make an unearned "done" hard to produce by accident.
+When a subprocess returns without a runtime error, the bridge reports `process_succeeded`. The same report also carries `taskStatus: "unverified"` and `qaApproved: false`. A zero exit code does not mean the task passed, and a self-review is never an independent QA pass. When the reviewer was unavailable, the workflow requires saying so.
 
 ### Roles are boundaries, not costumes
 
-`workMode` (what kind of work) is separate from `accessMode` (what the runtime may touch). Only `accessMode` selects the sandbox and tool list: a review runs `readonly` with `Read,Glob,Grep`; write work runs with `Edit,Write` added. A Claude leaf never receives `Bash` or an agent-spawning tool. A Codex leaf gets the filesystem sandbox and has native delegation switched off, but the sandbox restricts writes rather than command execution — the wrapper says so in its own output rather than implying more. The role table is documentation; the access mode is what the runtime enforces.
+`workMode` (what kind of work) is separate from `accessMode` (what the runtime may touch), and only `accessMode` picks the sandbox and the tool list. A review runs `readonly` with `Read,Glob,Grep`. Write work adds `Edit,Write`. A Claude leaf never gets `Bash` or an agent-spawning tool. A Codex leaf gets the filesystem sandbox with native delegation switched off. That sandbox restricts writes but not command execution, and the wrapper says so in its own output.
 
 ---
 
 ## The cross-CLI bridge
 
-`template/scripts/agent_bridge.py` lets the runtime you are sitting in hand a bounded task to the other one. A Claude Code session can dispatch to Codex; a Codex session can dispatch to Claude Code. The receiver is a leaf: it does the task, returns its report, and stops.
-
-It is a wrapper around the CLIs you already have installed and logged into. It is **not** an API proxy, it does not move quota between accounts, and it does not enable any billing.
-
-### Using it
+`scripts/agent_bridge.py` lets the runtime you are in hand a bounded task to the other one, Claude Code → Codex or Codex → Claude Code. The receiver is a leaf: it does the task, returns its report and stops. The bridge wraps the CLIs you already have installed and are logged in to. It is **not** an API proxy, it does not move quota between accounts, and it does not turn on any billing.
 
 ```bash
-# 1. copy the packet template and fill it in
-cp context/agent-task.template.json context/task-PROJ-101.json
-
-# 2. dry run — validates the packet, renders the exact argv, calls no model
-python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json
-
-# 3. run it for real
-python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json --execute
+cp context/agent-task.template.json context/task-PROJ-101.json            # 1. fill in a packet
+python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json            # 2. dry run, no model call
+python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json --execute  # 3. run it
 ```
 
-Swap `--provider claude` to send the other way. `--profile premium` selects the stronger model and requires a written `premiumReason` and a known `billingBasis` in the packet before it will execute.
-
-### The task packet
+Use `--provider claude` to send the other way. `--profile premium` needs a written `premiumReason` and a known `billingBasis` in the packet.
 
 ```jsonc
 {
@@ -107,7 +153,7 @@ Swap `--provider claude` to send the other way. `--profile premium` selects the 
   "role": "dev-lead",
   "roleBrief": "Implement only the owned files; report evidence and blockers.",
   "workMode": "write",        // write | revise | expand | deterministic | review
-  "accessMode": "write",      // readonly | write  — this alone controls the sandbox
+  "accessMode": "write",      // readonly | write: this alone controls the sandbox
   "goal": "State the bounded task.",
   "ownedFiles": ["src/api.ts"],                 // relative, no "..", nothing else may be touched
   "sources": [{ "path": "/absolute/path", "version": "commit-or-date" }],
@@ -117,131 +163,45 @@ Swap `--provider claude` to send the other way. `--profile premium` selects the 
 }
 ```
 
-The packet is validated before anything runs: `review` may not request write access, write modes may not run read-only, owned paths may not escape the project, sources must exist, and premium requires its justification. Bad packets are rejected with a reason instead of being sent to a model.
+Packets are validated before anything runs. A `review` may not ask for write access, owned paths may not escape the project, sources must exist, and a premium call needs its justification. A bad packet is rejected with a reason instead of being sent to a model.
 
-### What it guarantees, and what it does not
+**Enforced by the runtime:** the Codex filesystem sandbox (`read-only` or `workspace-write`) with native delegation off, and for Claude a tool allowlist plus an empty strict MCP config, so the leaf inherits no external tools.
+**Enforced by the wrapper:** one active workflow at a time (single-flight lock, unless the office raised it), a leaf depth of one, the dispatch and premium ceilings, a 24,000-character prompt cap and a 600-second timeout.
+**Cooperative only:** file ownership, task scope and work-package identity. A new task ID starts a new budget, and CLI calls made outside the bridge are outside its counters. The wrapper says so in its own output.
 
-**Enforced by the runtime:** the Codex filesystem sandbox (`read-only` vs `workspace-write`) with native delegation disabled, and for Claude a tool allowlist plus an empty strict MCP configuration so the leaf inherits no external tools. Codex is given no tool allowlist and no MCP restriction by this wrapper, and its dry-run report states that explicitly.
-
-**Enforced by the wrapper:** one active CLI workflow at a time (single-flight lock), leaf depth of one, the dispatch and premium ceilings, a 24,000-character prompt cap, and a 600-second timeout.
-
-**Cooperative only:** file ownership, task scope, and work-package identity — the ledger counts per task ID, so starting a new ID starts a new budget, and nothing but the operator's discipline prevents that. Native or direct CLI calls made outside the bridge are outside its lock and its counters too. The policy still applies to all of these, but by agreement rather than by enforcement, and the wrapper says so in its own output rather than implying a guarantee it cannot make.
-
-### Operational details that matter in practice
-
-- **Stale locks recover safely.** The lock records its owner's PID. A later run releases it only when that process is genuinely gone, logging `stale_lock_released` to the ledger. A PID that cannot be inspected is treated as alive — the safe direction. `--lock-status` reports the state without acquiring or releasing anything.
-- **Worker output is never lost.** If the run directory cannot be written, the report carries `stdoutInline` and `stderrInline` rather than discarding the work.
-- **A corrupt ledger fails loudly.** One malformed line stops the bridge with the file, the line number and the repair instruction, because silently skipping records would undercount the budget.
-- **Evidence is kept.** Every dispatch writes stdout and stderr under `context/agent-bridge-runs/`, with an append-only ledger at `context/agent-bridge-ledger.jsonl`.
-
-The bridge ships with its unit test suite, which lands at `agents-workflow/tests/` in your workspace. Run it from the workflow directory any time — it is the only way to confirm the bridge behaves on your own Python and OS before trusting it with `--execute`:
-
-```bash
-python -m unittest discover -s tests -t tests
-```
-
----
-
-## Virtual Office
-
-> ออฟฟิศแมวแบบ local (ไม่บังคับ): เห็นทุก agent ทั้ง Claude Code และ Codex แบบ live, สั่งงานข้าม role ผ่าน bridge ตัวเดิม, คุยกับแต่ละ role ในเบราว์เซอร์ และกดปุ่มเดียวส่งต่อ Claude ⇄ Codex เมื่อใกล้ชน usage limit — ใช้เฉพาะ CLI ที่ login แบบ subscription, ข้อมูลอยู่ในเครื่องเท่านั้น
-
-An optional, local-only office for the team. Install it with `aw init --office`, or add it to an existing workspace with `aw office --install`; `aw upgrade` keeps it up to date when present and never installs it unasked.
-
-```bash
-aw office                                   # opens http://127.0.0.1:4777/?token=…
-aw ask --to taifoon --task "review src/auth.ts"
-aw ask --to phayu@codex --task "add input validation" --own src/form.ts --no-wait
-aw ask --check <taskId>                     # status, reply and remaining budget
-aw handoff                                  # write the living handoff file (only that)
-aw handoff continue --to codex --role phayu # you: the same role continues on the other CLI
-aw doctor                                   # Node, Python, subscription logins, hook wiring
-aw office --font ~/fonts/MyFont.ttf         # use your own font (local only) · --font none to remove
-aw ask --to phayu@codex --task "fix the layout in this screenshot" --attach shot.png
-aw office --clean-uploads --older-than 7d   # remove old images attached in the Console
-aw office --allow ~/Downloads --read         # let office agents read a folder (--write to write) · --disallow · --folders
-aw workspace add ~/projects/site --write    # add a folder to the .code-workspace (VS Code updates live) + team access · list · remove
-```
-
-<!-- screenshot placeholder: .github/assets/virtual-office.png (office floor) and the Console panel -->
-
-- **One dispatch system.** `aw ask` and the office's "assign" button only build a valid task packet and run `scripts/agent_bridge.py --execute`. The lock, the ledger, the per-task budget and the sandbox mapping are the bridge's — Codex workers get `workspace-write` (read-only for Taifoon), never full access. Claude workers never get general `Bash` (only อั่งเปา in the Console gets Bash limited to `aw ask`); Codex in `workspace-write` *can* still run shell commands, inside its sandbox (writes confined to the workspace, no network). The office reads the ledger, lock and run artifacts to show requests, replies, running workers and **remaining budget**.
-- **Opt-in parallelism.** The bridge now reads an optional `interconnect/model-budget-policy.local.json` (preserved by `aw upgrade`). Installing the office sets `limits.maxConcurrentCliWorkflows` to 3 there; without that file the bridge is single-flight exactly as in 1.5.0.
-- **Living handoff.** `.office/context/handoff.md` is regenerated from session state, task log, git status, bridge ledger and agent notes, in the same sections as `context/handoff.template.md`. Agents read it with `notes.md` at session start and write summaries to `notes.md` at milestones (rules in `WORKFLOW.md` → *Virtual Office และ shared context*).
-- **Console.** Talk to any of the five roles on either engine from the browser, with per-role permissions (write roles: `Read,Glob,Grep,Edit,Write` / `workspace-write`; QA and Plan mode: read-only), streaming output, stop, and resume.
-- **Hooks only when installed.** `aw init --office` / `aw office --install` merge `office/claude-settings.office.json` into `.claude/settings.json` — your permissions and hooks are kept, and re-running adds nothing. Hook commands are guarded with a `node -e` file check, so they work in any shell (Windows included). Office-launched Codex commands pass `notify` explicitly, because Codex ignores an untrusted project's `.codex/config.toml`.
-
-- **Talk to อั่งเปา.** The Console's main target is the orchestrator. **+ New session** starts an อั่งเปา chat whose first turn runs `session-start`; sessions are `active`, `paused` (resumable — อั่งเปา sleeps at the head desk) or `ended` (after `session-end` succeeds; read-only history of who was summoned, their task and report). อั่งเปา delegates from the Console with Claude's `Agent` tool or `aw ask` (Bash is limited to that command), and each teammate walks in carrying that session's id — through subagents, `bin/spawn.mjs` and the bridge alike. Click a cat to see its brief, live activity, files, images and report, and to stop it where the CLI allows (Claude Agent-tool subagents can't be stopped one by one). Ending a session while teammates still work asks first: wait, stop all, or let them finish. — *คุยกับอั่งเปา อั่งเปาปลุกทีมเอง ทีมผูกกับ session ที่เรียกมา* (details: `office/README.md` → *Session และการสั่งงาน*)
-- **New teammates from the office.** Tell อั่งเปา "สร้าง persona ใหม่ชื่อ ขนม เป็น Data Analyst": it drafts the persona and the office shows a card (preview + cat) — press **Create** and the new cat walks in. Or run `aw persona add --id kanom --name "ขนม" --role "Data Analyst" [--dry-run|--yes]` yourself (`list`, `show`, `remove`). Only `persona/<id>.md` and `.claude/agents/<id>.md` are written, every field is validated, and inside an office session the command can only propose. When an agent is refused a protected file (`.claude/settings.json`, `office/…`), you get a one-time approval card with the exact diff — hooks and settings in red. — *สร้างสมาชิกใหม่จาก office ได้ ทุกการแก้ไฟล์ที่ป้องกันไว้ต้องผ่านการ์ดอนุมัติ* (details: `office/README.md` → *Persona ใหม่และการขออนุมัติ*)
-- **Your own personas.** Add `persona/<id>.md` (optional `office:` frontmatter: name, match keywords, room, colours, accessory) and the office shows them, maps subagents and `aw ask --to <id>` to them, and seats them — rooms have fixed desks and extra cats work from the living room. See `persona/README.office.md`.
-- **Thai / English.** The office UI and `aw office` messages follow the language you chose at `aw init` / `aw upgrade` (stored as `"lang"` in `office/config.json`; older workspaces are detected from the WORKFLOW.md language directive). A TH/EN toggle in the header overrides it per browser. — *UI และข้อความของ office ใช้ภาษาที่เลือกตอน init/upgrade และสลับ TH/EN ได้จากหัวหน้า*
-- **Images in the Console.** Attach png/jpeg/webp/gif (📎, drag & drop, paste; ≤ 10 MB, ≤ 4 per message) and see images agents produce inline. Codex gets them with `exec --image`, Claude as image blocks via `-p --input-format stream-json` in Standard chats, and by path (opened with Read) in Full access chats, which use the plain text input so your claude.ai connectors load (all verified with real CLIs), bridge workers via `aw ask --attach`. Uploads live in `.office/uploads/` (gitignored, 0600, original names never stored, removed after 14 days by default); produced images are served only from the workspace folders through short-lived signed URLs. **Images may contain personal data — they stay on this machine.** — *แนบรูปให้ agent และดูรูปที่ agent สร้างได้ใน Console รูปเก็บในเครื่องเท่านั้น* (details: `office/README.md` → *รูปภาพใน Console*)
-- **Allowed folders.** Agents the office launches (Console, bridge workers it starts, spawn) write **only** in the workspace folders plus folders you allow (Claude also reads only there): `aw office --allow <dir> --read|--write` (or Settings → Allowed folders, or approve the card that appears when an agent is refused — "พายุอยากเข้าถึง ~/Downloads — [อนุญาตอ่าน] [อนุญาตเขียน] [ไม่อนุญาต]"). Claude is enforced with path-scoped `Read`/`Edit`/`Write` rules; Codex writes with a permissions profile — **Codex reads cannot be limited**, and `/tmp` is read-only for Codex unless `"codexTmpWritable": true`. **Protected paths** — the code and config the office and bridge run (`office/`, `scripts/`, `interconnect/`, `.claude/`, `.codex/`, `.agents/`, `.git/`, `.vscode/` …) — are never writable for an agent, even inside the workspace, and inside an office session `aw ask` cannot switch to another workspace. `/`, your home folder, hidden home folders and system folders can never be allowed. Any file type can be attached (📎), and files agents write show up with ⬇ download and *Save to…*. **Extra folders may hold personal data — allow only what the task needs.** — *agent ของ office เขียนได้เฉพาะ workspace และโฟลเดอร์ที่คุณอนุญาต (ยกเว้นโฟลเดอร์ที่ office รันเอง ซึ่งแก้ไม่ได้เสมอ) · Claude อ่านได้เฉพาะที่เดียวกัน ส่วน Codex อ่านได้ทุกที่* (details: `office/README.md` → *โฟลเดอร์ที่อนุญาตและไฟล์*)
-- **Workspace folders from the office.** Settings → *Folders* is one list of every folder the team may use (name, path, shown in VS Code ✓/✗, read or read + write), with add / remove. Ask อั่งเปา "เพิ่ม ~/projects/site เข้า workspace" and it proposes a **folder card** (path, exists, git branch, editable name, *show in VS Code*, team access) that only you can approve; or run `aw workspace add <path> [--name …] [--read|--write] [--no-vscode]` / `list` / `remove`. The `<name>.code-workspace` file is edited in place as JSONC — comments, settings and formatting are kept, the write is atomic, and VS Code picks it up at once. `/`, your home, hidden folders, system folders and the folder that holds the `.code-workspace` itself can never be added. Agents can never edit the `.code-workspace` or approve a card themselves.
-- **Residual risk.** An agent that can write files (and Codex, which has a shell in its sandbox) can still leave things *your own tools* run later — project scripts, husky/pre-commit hooks, `.envrc`, build output folders. **Review agent work like a PR from an outside contributor** before you build, test or commit (the office shows this reminder on the first writable turn and in Settings; details: `office/README.md` → *Residual risk*).
-- **Bring your own font.** This package ships **no font files**. `aw office --font <file>` (`.ttf`, `.otf`, `.woff`, `.woff2`, ≤ 20 MB, header-checked) copies your font to `.office/fonts/` — gitignored, local only — and the office uses it everywhere (`aw office --font none` goes back to the system font). Commercial fonts usually forbid redistribution: never commit or share that file. — *ใช้ฟอนต์ของคุณเองได้ด้วย `aw office --font <ไฟล์>` ไฟล์อยู่ใน `.office/fonts/` ในเครื่องเท่านั้น ฟอนต์เชิงพาณิชย์มักห้ามแจกจ่ายต่อ อย่า commit หรือแชร์* (details: `office/README.md` → *ภาษาและฟอนต์*)
-
-**Cost.** Every agent runs through the CLIs you are already signed in to (`claude` with a claude.ai subscription, `codex` with ChatGPT). API-key environment variables are stripped from every process the office or `aw ask` starts, and before any worker runs — Console, `aw handoff continue`, the office's assign button / `POST /api/request`, and `aw ask` — the CLI's own login is checked (`claude auth status` / `codex login status`): a CLI logged in with a Console API key, or not logged in, is refused with `not_logged_in` and nothing is spawned. The office server does this check asynchronously (warmed at startup, successes cached 10 minutes), so it never blocks. The office's HTTP "API" is local plumbing between the page and the server on `127.0.0.1` — it never calls a model API.
-
-**PDPA / privacy.** The office itself makes no outbound calls (zero npm dependencies, no CDN, no telemetry); the agent CLIs talk to their own vendors as usual, and Bonus (research) may use WebSearch/WebFetch, which can send data out in a URL — don't give Bonus tasks that involve personal data. Event summaries, chat titles and the handoff pass a redactor (emails, LINE IDs, Thai phone numbers, 13-digit national IDs, card numbers, keys, tokens and Basic auth) and are capped at 140 characters. **Raw text is stored locally in three places:** task packets in `context/agent-bridge-packets/` hold the task text exactly as typed (`aw ask --task`, the office's assign box), `context/agent-bridge-runs/` holds raw worker output, and `.office/logs/` holds raw CLI output (mode 0600). All of these, plus the bridge ledger and locks, are added to `.gitignore` by `aw init`, `aw upgrade`, `aw office --install`, `aw ask` and `aw handoff` (`aw doctor` checks it) — never share or commit them. `dryRun` writes nothing. The office token only stops other web pages; any local process can use the office (threat model in `office/README.md`).
+In practice: a stale lock is released only when its owner PID is really gone (`--lock-status` inspects it). Worker output is never lost (`stdoutInline` is used if the run directory can't be written). A corrupt ledger line stops the bridge with the file, line number and repair instruction. Every dispatch keeps its stdout and stderr under `context/agent-bridge-runs/`. The bridge's unit tests ship with it: run `python -m unittest discover -s tests -t tests` from the workflow directory before you trust `--execute` on your own Python and OS.
 
 ---
 
 ## Session lifecycle
 
-### `/session-start`
+**`/session-start`.** Angpao reads `WORKFLOW.md` and the coordination rules, scans `persona/` for roles, and loads `PROJECT.md` and the memory index. It reads the whole task log to find the latest status per task ID, reconciles that with `context/session-state.json`, and reports what is really pending, keeping stale entries apart from confirmed ones.
 
-Angpao reads `WORKFLOW.md` and the coordination rules, scans `persona/` so newly added roles are discovered rather than remembered, loads `PROJECT.md`, `memories/MEMORY.md` and the relevant memory files, parses the whole of `projects/task-log.jsonl` to find the latest status per task ID, reconciles it against `context/session-state.json`, and reports what is genuinely pending — separating stale entries from confirmed ones.
+**`/session-end`.** Completed work goes into the task log with evidence. Unfinished work records its last action and blockers. Decisions worth keeping become memory files. Rules change only where the session produced evidence, and only in the shared rule files. Nothing is committed or pushed automatically.
 
-### `/session-end`
-
-Completed work is appended to the task log with evidence; unfinished work records its last action and blockers. Decisions worth keeping go into `memories/` as individual files with an index line. Rules are improved only where the session produced evidence — and improvements go into the shared rule files, never into a parallel copy. Nothing is committed or pushed automatically.
-
-Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/` so Claude Code and Codex run the same protocol.
-
----
-
-## State and handoff
+Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/`, so Claude Code and Codex run the same protocol.
 
 | File | Purpose |
 |------|---------|
 | `projects/task-log.jsonl` | Append-only history. Read the latest record per `taskId`; never overwrite. |
 | `context/session-state.json` | Snapshot of the current session: runtime, agents, decisions, validation, budget. |
-| `context/session-state.template.json` | Clean starting point. Never copy it over a state file that has live work in it. |
-| `context/handoff.template.md` | Crossing runtimes, machines or days: goal, ownership, source versions, what is done and not done, QA result, next instruction. |
-| `memories/MEMORY.md` | One-line index into `memories/` — loaded at session start. |
+| `context/handoff.template.md` | For crossing runtimes, machines or days: goal, ownership, sources, done and not done, QA result, next instruction. |
+| `memories/MEMORY.md` | One-line index into `memories/`, loaded at session start. |
 
 ---
 
 ## CLI reference
 
-### `aw init <project-name> [parent-dir] [--office | --no-office] [--yes]`
-
-Creates `workspace-<project-name>/` containing `agents-workflow/` and a VS Code `.code-workspace` file. Copies the bundled template (no network needed), applies your language choice, keeps the entrypoints for your chosen tool, optionally installs the Virtual Office, initialises a local git repository, installs the agent skills from GitHub, and checks whether Python is available for the bridge. `--yes` takes every default; `--lang th|en`, `--tool claude|codex|both` and `--no-skills` (offline) skip their questions.
-
-### `aw upgrade [agents-workflow-path]`
-
-Applies the template bundled with the installed package. If a newer version of the package exists, `upgrade` installs it and then stops, asking you to rerun the same command so the newly installed package applies its own bundled template rather than the one you started with.
-
-On the run that does the work, it walks the entire bundled template and compares every file against your installed copy — new and changed files are listed explicitly, changed files are backed up to a timestamped `.upgrade-backup-*` directory before being replaced, and the skills are refreshed and re-mirrored.
-
-**Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state (`context/agent-bridge-ledger.jsonl`, `context/agent-bridge.lock*`, `context/agent-bridge-runs/`, `context/agent-bridge-packets/`), `interconnect/model-budget-policy.local.json`, `.office/` and `office/config.json`.
-
-The office is upgraded when installed and offered (default *no*) when it is not. `.claude/settings.json` is **merged**, not overwritten: your permissions, hooks and statusLine stay, the template's permissions are added, and the previous file is kept in the backup; the office hooks are then re-merged. Runtime paths (`.office/`, bridge packets, runs, ledger, locks) are added to `.gitignore`, and you are warned if an older workspace already committed any of them. The self-update step only ever moves to a **newer** published version (`--no-self-update` skips it). Same non-interactive flags as `init`.
-
-### `aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none]`
-
-Starts the [Virtual Office](#virtual-office) for the workspace you are in (or `--workspace`) and opens the browser. `--install` adds it to an existing workspace; `--uninstall-hooks` removes its hook block from `.claude/settings.json`; `--font <file>` installs your own font locally (`--font none` removes it). Messages follow the workspace language.
-
-`aw office --clean-uploads [--older-than 7d]` removes images attached in the Console (`.office/uploads/`) and their bridge copies — all of them, or only those older than the given age (`7d`, `12h`, `30m`) — without starting the office.
-
-### `aw ask` · `aw persona` · `aw handoff` · `aw doctor`
-
-`aw ask --to <role>[@claude|@codex] --task "…"` delegates through the bridge (`--own`, `--source`, `--accept`, `--mode`, `--task-id`, `--attach <image>` (repeatable, ≤ 4), `--no-wait`, `--dry-run`, `--check <taskId>`, `--list`). `aw handoff [--print]` only writes the living handoff; `aw handoff continue --to codex|claude [--role <role>]` (yours to run) continues on the other CLI — inside a standard office session it becomes an approval card, and it is refused while a session is ending. `aw doctor` checks Node, Python, subscription logins, API-key variables and office wiring. `aw persona add|list|show|remove` creates or removes a teammate (only `persona/<id>.md` + `.claude/agents/<id>.md`; `--dry-run`, `--yes`; inside an office session it proposes instead of writing). `aw ask`, `aw persona` and `aw handoff` work without the office installed.
-
-### `aw help`
-
-Full help, including the bridge dry-run example.
+| Command | What it does |
+|---|---|
+| `aw init <name> [parent-dir] [--office\|--no-office] [--yes] [--lang th\|en] [--tool claude\|codex\|both] [--no-skills]` | Creates `workspace-<name>/` with `agents-workflow/` and a VS Code `.code-workspace`, from the bundled template (no network needed). Optionally installs the office, initialises a local git repository, and installs the agent skills from GitHub. |
+| `aw upgrade [path]` | Applies the template bundled with the installed package. Changed files are backed up to `.upgrade-backup-*`. `.claude/settings.json` is merged, not overwritten. If a newer package exists, it installs that and asks you to rerun. **Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state, `model-budget-policy.local.json`, `.office/` and `office/config.json`. |
+| `aw office [--workspace <p>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>\|none] [--rotate-token]` | Starts the office for the workspace you are in. `--clean-uploads [--older-than 7d]` removes Console uploads without starting the office. |
+| `aw spawn --role <r> --engine claude\|codex --task "…" -- <cmd>` | Runs a persona CLI so it shows up in the office as a teammate of the calling session. |
+| `aw ask --to <role>[@claude\|@codex] --task "…"` | Delegates through the bridge (`--own`, `--source`, `--accept`, `--mode`, `--attach`, `--no-wait`, `--dry-run`, `--check <id>`, `--list`). |
+| `aw handoff [--print]` · `aw handoff continue --to codex\|claude [--role r]` | Writes the living handoff, or continues the same role on the other CLI. |
+| `aw persona add\|list\|show\|remove` · `aw workspace add\|list\|remove` | Manages teammates and workspace folders. |
+| `aw doctor` · `aw help` | Checks Node, Python, subscription logins, API-key variables and office wiring. `aw help` prints the full help. |
 
 ---
 
@@ -251,85 +211,62 @@ Full help, including the bridge dry-run example.
 workspace-my-app/
 ├── my-app.code-workspace
 └── agents-workflow/
-    ├── WORKFLOW.md                  shared rules — the one source of truth
+    ├── WORKFLOW.md                  shared rules, the one source of truth
     ├── CLAUDE.md / AGENTS.md        thin entrypoints, one per runtime
     ├── PROJECT.md                   your project's own facts
-    ├── interconnect/
-    │   ├── coordination.md          routing, task packet, review rules
-    │   ├── worker-contract.md       the compact contract a leaf receives
-    │   ├── runtime-adapters.md      how to invoke each tool; what each sandbox really means
-    │   ├── model-budget-policy.md   model and spend policy, in prose
-    │   ├── model-budget-policy.json the values the bridge actually enforces
-    │   └── no-mcp.json              empty strict MCP config for leaf workers
+    ├── interconnect/                coordination, worker contract, runtime adapters, model and budget policy
     ├── persona/                     the five roles, in full
     ├── context/                     session state, task packet and handoff templates
     ├── scripts/agent_bridge.py      the cross-CLI bridge
     ├── tests/                       the bridge's unit tests
-    ├── templates/project-runtime/   model/effort config to copy into any project root
-    ├── memories/                    project memory (yours — never overwritten)
+    ├── templates/project-runtime/   model and effort config to copy into any project root
+    ├── memories/                    project memory (yours, never overwritten)
     ├── projects/task-log.jsonl      append-only task history
-    ├── .claude/                     Claude Code settings, subagents, skills
-    ├── .agents/skills/              the same session skills, for Codex
-    ├── .codex/config.toml           Codex model defaults for this root
+    ├── .claude/ · .agents/skills/ · .codex/config.toml
     ├── office/                      Virtual Office (only when installed)
-    └── .office/                     office runtime data — local only, gitignored
+    └── .office/                     office runtime data, local only and gitignored
 ```
 
 ---
 
 ## Choosing models
 
-Role and model are deliberately separate. A worker does not inherit the orchestrator's expensive model — general work runs on a mid-tier model at medium reasoning, and a premium model is chosen once per work package with a stated reason.
-
-`interconnect/model-budget-policy.json` holds the values the bridge enforces: the economy and premium model per provider, the dispatch ceilings, the prompt cap and the timeout. **Set the model names to what your account can actually use** — the shipped values are examples, not entitlements. An optional `allowedModelPrefixes` map lets a team pin a floor and refuse silent downgrades; leave it out and any non-empty model name is accepted.
-
-Model and effort settings only apply to sessions opened at the root that contains the config file. To make them apply inside a project repository, copy `templates/project-runtime/` into that root and **merge** the keys rather than overwriting — permissions and hooks live in the same file.
-
----
+Role and model are kept separate. A worker does not inherit the orchestrator's expensive model. General work runs on a mid-tier model at medium reasoning, and a premium model is chosen once per work package, with a stated reason. `interconnect/model-budget-policy.json` holds the values the bridge enforces. **Set the model names to models your account can actually use**, because the shipped values are only examples. An optional `allowedModelPrefixes` map makes the bridge refuse silent downgrades. Model and effort settings apply only to sessions opened at the root that holds the config. To use them in a project repository, copy `templates/project-runtime/` into it and **merge** the keys.
 
 ## Skills
 
-Installed automatically by `aw init` and refreshed by `aw upgrade`:
+Installed by `aw init` and refreshed by `aw upgrade` into `.claude/skills/`, then mirrored into `.agents/skills/` for Codex:
 
 | Skill | Used by | Source |
 |-------|---------|--------|
-| `api-and-interface-design` | Phayu | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
-| `debugging-and-error-recovery` | Phayu | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
+| `api-and-interface-design`, `debugging-and-error-recovery` | Phayu | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
 | `ui-ux-pro-max` | Timsum | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) |
 | `planning-and-task-breakdown` | Angpao, Bonus | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
-| `code-review-and-quality` | Taifoon | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
-| `security-and-hardening` | Taifoon | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
+| `code-review-and-quality`, `security-and-hardening` | Taifoon | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) |
 
-Bundled with the template: `session-start`, `session-end`, `initproject`. The downloaded skills are installed into `.claude/skills/` and mirrored into `.agents/skills/`, so Codex finds them where the shared rules say to look.
-
-Phayu injects at most **one** skill per task — `api-and-interface-design` for interface and contract work, `debugging-and-error-recovery` for bug hunting, and neither for general implementation. Injecting two at once is explicitly disallowed.
-
----
+Bundled with the template: `session-start`, `session-end` and `initproject`. Phayu injects at most **one** skill per task.
 
 ## Requirements
 
-- **Node.js 18+** for the CLI
+- **Node.js 18+** for the CLI and the Virtual Office (zero npm dependencies)
 - **Claude Code** and/or **Codex CLI**, installed and signed in
-- **Python 3.9+** — only for the cross-CLI bridge (and so `aw ask`); everything else works without it
-- Virtual Office: nothing extra — it runs on the same Node 18+ with zero npm dependencies
-- **git** for skill installation and workspace initialisation
-
----
+- **Python 3.9+**, only for the cross-CLI bridge (and so `aw ask`)
+- **git**, for skill installation and workspace initialisation
 
 ## Design principles
 
-1. **One rule set.** Change it once; every runtime sees it. No parallel copies to drift apart.
-2. **Leaf workers.** A spawned agent never spawns. Depth is one, and concurrency is one by default.
-3. **Access mode is the enforcement.** Role names are documentation; the sandbox and tool list decide what can actually happen.
+1. **One rule set.** Change it once and every runtime sees it.
+2. **Leaf workers.** A spawned agent never spawns. Depth is one.
+3. **Access mode is the enforcement.** Role names are documentation; the sandbox and tool list decide what can happen.
 4. **Independent review.** A writer reviewing its own work is a self-review and must be reported as one.
-5. **Bounded spend.** Four dispatches per work package, one premium call, counted in a ledger.
-6. **Say what is true.** A zero exit code is not a passing task. An unavailable reviewer is a blocked gate, not an approval.
-7. **The template stays neutral.** Project-specific rules live in their own file, registered in `WORKFLOW.md`. Nothing in the shared core hardcodes a project, a path or an account.
+5. **Bounded spend.** Four dispatches per work package and one premium call, counted in a ledger.
+6. **Say what is true.** A zero exit code is not a passing task, and an unavailable reviewer is a blocked gate, not an approval.
+7. **The template stays neutral.** Nothing in the shared core hardcodes a project, a path or an account.
 
 ---
 
 ## License
 
-MIT © Sahagan — see [LICENSE](LICENSE).
+MIT © Sahagan. See [LICENSE](LICENSE).
 
 Issues and pull requests: [github.com/Sahagan/sahagan-agents-workflow](https://github.com/Sahagan/sahagan-agents-workflow)

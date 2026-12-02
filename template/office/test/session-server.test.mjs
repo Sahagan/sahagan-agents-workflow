@@ -242,7 +242,7 @@ test('boot: sessions that were active come back paused (no turn can still be run
     assert.equal(st.sessions.find((s) => s.sessionId === 'chat_bbbbbb1').team, undefined, 'state stays light: history team via GET /api/sessions');
     const list = (await req(srv.port, 'GET', '/api/sessions', { token: srv.token })).body.sessions;
     assert.equal(list.find((s) => s.sessionId === 'chat_bbbbbb1').team[0].report, 'r');
-    assert.deepEqual(st.seats.map((s) => [s.key, s.room, s.pose]).sort(), [['session:chat_aaaaaa1', 'head', 'sleep-desk'], ['session:chat_cccccc1', 'meeting', 'sleep-desk']].sort());
+    assert.deepEqual(st.seats.map((s) => [s.key, s.room, s.pose]).sort(), [['session:chat_aaaaaa1', 'head', 'sleep-desk'], ['session:chat_cccccc1', 'head', 'sleep-desk']].sort());
   } finally {
     await srv.close();
     rm(root);

@@ -27,7 +27,7 @@ const fixture = () => {
   for (const d of ['persona', 'context', 'office']) fs.mkdirSync(path.join(root, d), { recursive: true });
   fs.mkdirSync(path.join(parent, 'app'), { recursive: true });
   fs.writeFileSync(path.join(parent, 'ws.code-workspace'), JSON.stringify({ folders: [{ path: './agents-workflow' }, { path: './app' }] }));
-  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ port: 4777, lang: 'th', roles: { phayu: { defaultEngine: 'codex' } } }, null, 2));
+  fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console', port: 4777, lang: 'th', roles: { phayu: { defaultEngine: 'codex' } } }, null, 2));
   return { base, home, parent, root, app: path.join(parent, 'app') };
 };
 

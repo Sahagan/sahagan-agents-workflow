@@ -20,6 +20,15 @@
  *   ?scene=roam         round 10: cats sit in the room of their TASK TYPE — โบนัส ×2 at the Library desks, พายุ ×2
  *                       researching on its visitor seats (พายุ #1 re-seats from its dev desk with a laptop at ~12 s),
  *                       ใต้ฝุ่น reviewing in QA, ติ่มซำ designing, and ขนม (asked last) overflowing to the living room.
+ *   ?scene=boss&n=1..6  r19 viewer: n open อั่งเปา sessions from VS Code / CLI / Office / Codex (one paused) in the
+ *                       multi-desk boss room (&bossSeats=1..6, default 4 — beyond it they overflow to the living room)
+ *   ?scene=crowd        r19 viewer: 3 sessions + 16 cats (Claude + Codex, native + wrapper children, every state) —
+ *                       the "All cats" monitor with a long list
+ *   ?scene=report       r19 viewer: พายุ finishes at ~3 s and carries its report straight to its อั่งเปา, then naps
+ *   ?scene=world        r20 office world QA (use with ?world=s|m|l): every interaction at once — workers at the
+ *                       dual desks / easel / reading table / QA bench, idle teammates on beds / bench / cooler / cat
+ *                       tree, an orchestrator dozing (&dozeAfter=s, &bedAfter=min → his office bed), พายุ hands in a
+ *                       report at &reportAt=ms (default 6000); &n=1..6 sessions, &cats=N extra teammates (perf)
  *   ?mockNap=<ms>       nap time before finished teammates walk out (default 25000)
  *   ?uiLang=th|en       simulate the server's ui.lang (default th)
  *   ?mockFont=1         simulate ui.font → /fonts/custom.ttf (served only by a local test harness)
@@ -35,6 +44,9 @@
     const SCENE = q.get('scene') || '';
     const UI_LANG = q.get('uiLang') === 'en' ? 'en' : 'th';
     const NAP = Math.max(3000, Number(q.get('mockNap')) || 25000);
+    const R19 = ['boss', 'crowd', 'report', 'world'].includes(SCENE);
+    const BOSS_SEATS = Math.max(1, Math.min(6, Number(q.get('bossSeats')) || 4));
+    const mediaFns = new Set(); // r17c: chat_media listeners (idle-chat images)
     const MOCK_FONT = q.get('mockFont') === '1' ? { family: 'OfficeCustom', name: 'Mock Custom', url: '/fonts/custom.ttf', format: 'truetype' } : null;
     const frozen = (() => {
       const raw = q.get('mockLimits');
@@ -152,10 +164,70 @@
         const s2 = addSession('codex', O.t('mk.ses.title2'), { status: 'done', createdAt: t.toISOString(), updatedAt: new Date(Date.now() - 120e3).toISOString() });
         newAgent(s2.agentId, 'angpao', 'codex', { sessionId: s2.sessionId, via: 'session', status: 'idle', task: s2.title });
       }
+      if (R19) seedR19();
       if (SCENE === 'delegation' || SCENE === 'working' || SCENE === 'two' || SCENE === 'roam') {
         // อั่งเปา is already at the head desk when the page opens
         const s = addSession('claude', O.t('mk.ses.title1'), { status: 'done' });
         newAgent(s.agentId, 'angpao', 'claude', { sessionId: s.sessionId, via: 'session', status: 'idle', task: s.title });
+      }
+    }
+    /** r19 viewer scenes: sessions that run in VS Code / a terminal / the office / Codex, with their teams */
+    function seedR19() {
+      const SRC = ['vscode', 'cli', 'office', 'codex', 'vscode', 'cli'];
+      const titles = O.t('mk.r19.titles').split('|');
+      const n = SCENE === 'boss' ? Math.max(1, Math.min(6, Number(q.get('n')) || 4)) : SCENE === 'crowd' ? 3 : SCENE === 'world' ? Math.max(1, Math.min(6, Number(q.get('n')) || 2)) : 1;
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const src = SRC[i];
+        const engine = src === 'codex' ? 'codex' : 'claude';
+        const paused = SCENE === 'boss' && i === 2;
+        const running = !paused && (SCENE === 'crowd' || (SCENE === 'world' ? i === 0 : i % 2 === 0));
+        const s = addSession(engine, titles[i % titles.length], {
+          source: src, state: paused ? 'paused' : 'active', status: running ? 'running' : 'idle',
+          createdAt: iso(-(i + 1) * 900e3), updatedAt: iso(-i * 60e3), lastActivityAt: iso(-i * 60e3),
+        });
+        newAgent(s.agentId, 'angpao', engine, {
+          sessionId: s.sessionId, via: 'session', source: src, status: running ? 'working' : 'idle', since: iso(-(i + 1) * 70e3),
+          activity: running ? (engine === 'codex' ? 'exec npm run lint' : 'Agent dev-lead') : '', task: s.title,
+        });
+        out.push(s);
+      }
+      const team = (s, role, engine, status, activity, extra) => newAgent((extra && extra.agentId) || `${role}-${s.sessionId.slice(5, 9)}-${Math.random().toString(36).slice(2, 5)}`, role, engine, Object.assign({
+        sessionId: s.sessionId, parentAgentId: s.agentId, via: engine === 'codex' ? 'bridge' : 'subagent', status, activity, task: O.t('mk.task.api'),
+        since: iso(-Math.round(Math.random() * 600e3)), startedAt: iso(-900e3), source: s.source,
+      }, extra || {}));
+      if (SCENE === 'report') {
+        team(out[0], 'phayu', 'claude', 'working', 'Edit src/api/export.ts', { agentId: 'phayu-report' });
+      }
+      if (SCENE === 'boss' && out[0]) team(out[0], 'phayu', 'claude', 'working', 'Bash npm test');
+      if (SCENE === 'world') {
+        const [a] = out;
+        team(a, 'phayu', 'claude', 'working', 'Edit src/api/export.ts', { agentId: 'phayu-report' });
+        team(a, 'phayu', 'codex', 'working', 'apply_patch src/report.ts', { index: 2 });
+        team(a, 'timsum', 'claude', 'working', 'Write web/report.css');
+        team(a, 'bonus', 'codex', 'working', 'WebSearch csv export streaming');
+        team(a, 'taifoon', 'claude', 'working', 'Bash node --test');
+        const rest = [['kanom', 'claude'], ['taifoon', 'codex'], ['bonus', 'claude'], ['timsum', 'codex'], ['phayu', 'claude']];
+        rest.forEach(([role, eng], k) => team(a, role, eng, 'done', '', { agentId: `rest-${k}`, index: k + 2, doneAt: iso(-60e3) }));
+        const extra = Math.max(0, Math.min(40, Number(q.get('cats')) || 0));
+        const R = ['phayu', 'taifoon', 'timsum', 'bonus'];
+        for (let k = 0; k < extra; k++) team(out[k % out.length], R[k % 4], k % 2 ? 'codex' : 'claude', k % 3 === 2 ? 'done' : 'working', k % 3 === 2 ? '' : 'Edit src/x.ts', { index: 3 + Math.floor(k / 4) });
+      }
+      if (SCENE === 'crowd') {
+        const [a, b, c] = out;
+        const p1 = team(a, 'phayu', 'claude', 'working', 'Edit src/api/export.ts');
+        team(a, 'phayu', 'claude', 'thinking', '', { index: 2, parentAgentId: p1.agentId, via: 'spawn' });
+        team(a, 'taifoon', 'codex', 'waiting', '');
+        team(a, 'timsum', 'claude', 'working', 'Write web/report.css');
+        team(a, 'bonus', 'codex', 'working', 'WebSearch csv export streaming');
+        team(a, 'kanom', 'claude', 'done', '', { doneAt: iso(-20e3) });
+        const p2 = team(b, 'phayu', 'claude', 'error', 'exit 1', { index: 3 });
+        team(b, 'taifoon', 'claude', 'working', 'Bash node --test', { index: 2, parentAgentId: p2.agentId, via: 'spawn' });
+        team(b, 'bonus', 'claude', 'limited', '', { index: 2 });
+        team(b, 'timsum', 'codex', 'working', 'exec pnpm build', { index: 2 });
+        team(c, 'phayu', 'codex', 'working', 'apply_patch src/report.ts', { index: 4 });
+        team(c, 'taifoon', 'codex', 'done', '', { index: 3, doneAt: iso(-5e3) });
+        team(c, 'kanom', 'codex', 'thinking', '', { index: 2 });
       }
     }
     function addSession(engine, title, extra) {
@@ -304,11 +376,13 @@
       }));
       const sessions = [...st.sessions.values()].map(sessionView).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
       const roles = ROLES.map((r) => ({ id: r.id, room: r.room }));
-      const { seats, layout } = O.assignSeats({ agents, sessions, roles, now, napMs: NAP, prev: lastSeats });
+      const { seats, layout } = O.assignSeats({ agents, sessions, roles, now, napMs: NAP, prev: lastSeats, bossSeats: BOSS_SEATS });
       lastSeats = seats;
       return {
         workspace: st.workspace,
         now: iso(),
+        // r19: the demo is the legacy console unless ?mockMode=viewer (screenshots of the read-only office)
+        mode: q.get('mockMode') === 'viewer' || (R19 && q.get('mockMode') !== 'console') ? 'viewer' : 'console',
         agents,
         sessions,
         seats,
@@ -784,6 +858,46 @@
       scheduleState();
       return () => tl.forEach(clearTimeout);
     }
+    /** r19: a synthetic transcript page for the reader (no personal data; the image is drawn here) */
+    function mockTranscript() {
+      const img = (() => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = 48;
+          c.height = 32;
+          const g = c.getContext('2d');
+          g.fillStyle = '#1f1c2e';
+          g.fillRect(0, 0, 48, 32);
+          [['#3ddc84', 4, 20, 6, 8], ['#f4c542', 14, 12, 6, 16], ['#4cc3ff', 24, 6, 6, 22], ['#ff8a4c', 34, 16, 6, 12]].forEach(([f, x, y, w, h]) => {
+            g.fillStyle = f;
+            g.fillRect(x, y, w, h);
+          });
+          return c.toDataURL('image/png');
+        } catch (e) {
+          return null;
+        }
+      })();
+      let k = 0;
+      const id = () => 'm' + ++k;
+      const items = [
+        { kind: 'user', id: id(), text: O.t('mk.rd.prompt') },
+        { kind: 'assistant', id: id(), text: O.t('mk.rd.plan') },
+        { kind: 'tool', id: id(), ref: 'r1', tool: 'Read', args: 'src/api/export.ts' },
+        { kind: 'result', id: id(), ref: 'r1', ok: true },
+        { kind: 'tool', id: id(), ref: 'r2', tool: 'Grep', args: 'toCsv src/' },
+        { kind: 'result', id: id(), ref: 'r2', ok: true },
+        { kind: 'tool', id: id(), ref: 'r3', tool: 'Bash', args: 'npm test -- export' },
+        { kind: 'result', id: id(), ref: 'r3', ok: false },
+        { kind: 'spawn', id: id(), ref: 'r4', args: O.t('mk.rd.spawn') },
+        { kind: 'result', id: id(), ref: 'r4', ok: true },
+        { kind: 'assistant', id: id(), text: O.t('mk.rd.reply') },
+        { kind: 'image', id: id(), url: img, name: 'chart.png' },
+        { kind: 'tool', id: id(), ref: 'r5', tool: 'Edit', args: 'src/api/export.ts' },
+        { kind: 'tool', id: id(), ref: 'r6', tool: 'Bash', args: 'npm test' },
+        { kind: 'result', id: id(), ref: 'r5', ok: true },
+      ];
+      return { key: 'mock', start: 0, end: 4096, ino: 1, hasMore: false, items };
+    }
     function finishEnd(ses) {
       const team = [...st.agents.values()].filter((a) => a.sessionId === ses.sessionId && a.agentId !== ses.agentId);
       Object.assign(ses, {
@@ -913,7 +1027,36 @@
         roam(s);
         return;
       }
-      if (SCENE === 'empty' || SCENE === 'sleeping' || SCENE === 'new-persona' || SCENE === 'add-folder') return;
+      if (SCENE === 'boss' && q.get('away')) {
+        // r19: the CLI session goes idle past the timeout → "away": its อั่งเปา walks out (and back in 6 s later)
+        const cli = () => [...st.sessions.values()].find((x) => x.source === 'cli');
+        at(Number(q.get('away')) || 3000, () => {
+          const s = cli();
+          if (s) Object.assign(s, { state: 'away' });
+          scheduleState();
+        });
+        at((Number(q.get('away')) || 3000) + 9000, () => {
+          const s = cli();
+          if (s) Object.assign(s, { state: 'active', updatedAt: iso(), lastActivityAt: iso() });
+          scheduleState();
+        });
+      }
+      if (SCENE === 'empty' || SCENE === 'sleeping' || SCENE === 'new-persona' || SCENE === 'add-folder' || SCENE === 'boss' || SCENE === 'crowd') return;
+      if (SCENE === 'world') {
+        at(Number(q.get('reportAt')) || 6000, () => emit('phayu', 'claude', 'phayu-report', 'subagent_done', O.t('mk.rep.api'), { report: O.t('mk.rep.api') }));
+        // &wakeAt=ms: a resting teammate gets work → stretches, then walks to its station
+        if (q.get('wakeAt')) {
+          at(Number(q.get('wakeAt')), () => {
+            for (const a of st.agents.values()) if (/^rest-/.test(a.agentId)) emit(a.role, a.engine, a.agentId, 'tool_start', 'Read src/app.ts', { tool: 'Read', file: 'src/app.ts' });
+          });
+        }
+        return;
+      }
+      if (SCENE === 'report') {
+        // พายุ finishes → celebrates at its dev desk → carries the report straight to its อั่งเปา → naps (r19 fix)
+        at(Number(q.get('reportAt')) || 3000, () => emit('phayu', 'claude', 'phayu-report', 'subagent_done', O.t('mk.rep.api'), { report: O.t('mk.rep.api') }));
+        return;
+      }
       if (SCENE === 'delegation' || SCENE === 'working' || SCENE === 'two') {
         const s = [...st.sessions.values()].find((x) => x.engine === 'claude');
         if (SCENE === 'working' || SCENE === 'two') {
@@ -979,6 +1122,7 @@
           return new Promise((r) => setTimeout(() => r({ ok: true, proposal: full(pp) }), 200));
         }
         if (path === '/api/sessions') return Promise.resolve({ sessions: [...st.sessions.values()].map((x) => Object.assign({}, x)) });
+        if (path.startsWith('/api/transcript?')) return Promise.resolve(mockTranscript());
         const am = /^\/api\/agent\/([^/]+)$/.exec(path);
         if (am) {
           const a = st.agents.get(decodeURIComponent(am[1]));
@@ -989,6 +1133,11 @@
         return Promise.reject(new Error('unknown endpoint'));
       },
       /** simulated stream: start → tool → text chunks → done (synthetic text only) */
+      /** r17c: like the live source — idle-chat images arrive as chat_media on the one events stream */
+      onChatMedia(fn) {
+        mediaFns.add(fn);
+        return () => mediaFns.delete(fn);
+      },
       streamChat(chatId, hh) {
         const chat = st.chats.get(chatId);
         if (!chat) {
@@ -1134,6 +1283,16 @@
           chat.onDone({ ok: true, status: 'done', exitCode: 0, summary: reply[reply.length - 1] });
           scheduleState();
         });
+        // r17b: "… later / ทีหลัง" → Codex finishes a picture AFTER the turn ended (aw ask --no-wait): only chat_media carries it
+        if (/\blater\b|ทีหลัง/i.test(msg)) {
+          setTimeout(async () => {
+            const m = await produceImage('assets/late-mock.png');
+            if (!m) return;
+            const d = { chatId, eid: 'm_mock' + Date.now().toString(36), path: 'assets/late-mock.png', url: m.url, kind: 'produced', bytes: m.bytes, source: 'codex' };
+            mediaFns.forEach((fn) => fn(d));
+            mediaEvent(chat.role, chat.engine, agentId, 'produced', m.bytes, 'codex-imagegen', 'assets/late-mock.png');
+          }, t + 2500);
+        }
         return () => tl.forEach(clearTimeout);
       },
       upload(file) {

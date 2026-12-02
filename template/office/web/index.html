@@ -94,6 +94,11 @@
               <ul class="sb-list" id="sbHistory"></ul>
             </div>
           </div>
+          <!-- r19 viewer: every open session as a chip (where it runs + its title) — jump to its อั่งเปา + reader -->
+          <div class="sb-strip-wrap">
+            <span class="sb-strip-label"><span data-i18n="ses.stripLabel">Session</span> <span class="count" id="sbStripCount">0</span></span>
+            <ul class="sb-strip" id="sbStrip" aria-label="Session ที่เปิดอยู่" data-i18n-attr="aria-label:ses.open"></ul>
+          </div>
           <span class="sb-badge" id="sbBadge" role="status" hidden></span>
           <div class="sb-actions">
             <label class="sb-all"><input type="checkbox" id="sbShowAll"> <span data-i18n="ses.showAll">แสดงทุก session</span></label>
@@ -103,6 +108,18 @@
         <div class="stage-box" id="stageBox">
           <div class="stage-frame" id="stageFrame">
             <canvas id="office" tabindex="0" role="application" aria-roledescription="ออฟฟิศ" aria-label="ออฟฟิศ pixel art" aria-describedby="officeDesc" data-i18n-attr="aria-roledescription:stage.roledesc;aria-label:stage.aria"></canvas>
+            <!-- r18 map camera: zoom controls + the "following" chip (office.js initMapControls) -->
+            <div class="map-ctl" id="mapCtl" role="toolbar" aria-label="ควบคุมแผนที่" aria-controls="office" data-i18n-attr="aria-label:map.ctlAria">
+              <button type="button" class="map-btn" id="mapZoomIn" aria-label="ซูมเข้า" title="ซูมเข้า (+)" data-i18n-attr="aria-label:map.zoomIn;title:map.zoomInTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M3 1h2v2h2v2H5v2H3V5H1V3h2z"/></svg></button>
+              <button type="button" class="map-btn" id="mapZoomOut" aria-label="ซูมออก" title="ซูมออก (−)" data-i18n-attr="aria-label:map.zoomOut;title:map.zoomOutTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 3h6v2H1z"/></svg></button>
+              <button type="button" class="map-btn" id="mapFit" aria-label="ดูทั้งออฟฟิศ" title="ดูทั้งออฟฟิศ (0)" data-i18n-attr="aria-label:map.fit;title:map.fitTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 0h3v1H1v2H0zM5 0h3v3H7V1H5zM0 5h1v2h2v1H0zM7 5h1v3H5V7h2zM3 3h2v2H3z"/></svg></button>
+            </div>
+            <div class="map-follow" id="mapFollow" role="status" hidden>
+              <span class="dot map-follow-dot" id="mapFollowDot" aria-hidden="true"></span>
+              <span class="map-follow-text"><span class="map-follow-lbl" data-i18n="map.following">กำลังติดตาม</span> <strong class="map-follow-name" id="mapFollowName"></strong> <span class="map-follow-role" id="mapFollowRole"></span></span>
+              <button type="button" class="map-chip-btn" id="mapFollowChat"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 1h8v5H3L1 8V6H0z"/></svg><span id="mapFollowChatText">คุย</span></button>
+              <button type="button" class="map-chip-btn map-chip-x" id="mapFollowStop" aria-label="เลิกติดตาม" title="เลิกติดตาม (Esc)" data-i18n-attr="aria-label:map.unfollow;title:map.unfollowTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 1h2v1h2V1h2v2H6v2h1v2H5V6H3v1H1V5h1V3H1z"/></svg></button>
+            </div>
           </div>
           <section class="stage-card" id="emptyCard" aria-labelledby="emptyTitle" hidden>
             <span class="stage-card-art" id="emptyArt" aria-hidden="true"></span>
@@ -121,15 +138,9 @@
             <button type="button" class="btn btn-primary btn-lg" id="emptyStart"><span class="btn-icon" aria-hidden="true"></span><span id="emptyStartLabel" data-i18n="empty.start">เริ่ม session ใหม่</span></button>
             <button type="button" class="link-btn" id="emptyHistory" hidden></button>
           </section>
-          <section class="stage-card stage-card-side" id="sleepCard" aria-labelledby="sleepTitle" hidden>
-            <h2 class="stage-card-title" id="sleepTitle"><span class="sleep-z" aria-hidden="true">z</span> <span data-i18n="sleep.title">อั่งเปาหลับอยู่</span></h2>
-            <p class="stage-card-body" data-i18n="sleep.body"></p>
-            <ul class="sleep-list" id="sleepList"></ul>
-            <p class="form-error" id="sleepError" role="alert" hidden></p>
-            <button type="button" class="link-btn" id="sleepNew" data-i18n="sleep.newInstead">หรือเริ่ม session ใหม่</button>
-          </section>
         </div>
-        <p class="pan-hint" id="panHint" aria-hidden="true" data-i18n="stage.pan">↔ เลื่อนซ้าย–ขวาเพื่อดูทั้งออฟฟิศ</p>
+        <p class="viewer-empty" id="viewerEmpty" role="status" hidden><span class="viewer-empty-art" aria-hidden="true"></span><span><strong data-i18n="empty.viewerTitle">ออฟฟิศยังว่างอยู่</strong> <span data-i18n="empty.viewerLine">สั่งงานใน VS Code หรือ terminal แล้วแมวจะเดินเข้ามา</span></span></p>
+        <p class="pan-hint" id="panHint" aria-hidden="true" data-i18n="stage.pan">↔ ลากเพื่อเลื่อน · ถ่างสองนิ้วเพื่อซูม</p>
         <p id="officeDesc" class="sr-only"></p>
         <p id="catFocus" class="sr-only" aria-live="polite"></p>
         <div class="stage-foot">
@@ -142,7 +153,8 @@
             <li><span class="dot" data-s="limited"></span><span data-i18n="legend.limited">ติด limit</span></li>
             <li><span class="dot" data-s="done"></span><span data-i18n="legend.done">เสร็จ</span></li>
           </ul>
-          <p class="hint"><span data-i18n="stage.hint.pre">คลิกแมว (หรือ Tab แล้ว ←/→ + Enter) เพื่อ </span><strong data-i18n="stage.hint.strong">คุยกับทีม</strong></p>
+          <p class="hint hint-console"><span data-i18n="stage.hint.pre">คลิกแมวเพื่อติดตาม · ดับเบิลคลิก (หรือ Enter) เพื่อ </span><strong data-i18n="stage.hint.strong">คุยกับทีม</strong></p>
+          <p class="hint hint-viewer" data-i18n="stage.hintViewer">คลิกแมว = ติดตาม + อ่านบันทึกการทำงาน · ล้อเมาส์ / ถ่างนิ้ว = ซูม</p>
         </div>
         <div class="dock">
           <section class="block limits" aria-labelledby="limitsTitle">
@@ -157,7 +169,7 @@
                 <span class="slots" id="busSlots" role="img"></span>
                 <span class="bus-num" id="busWorkers">—</span>
               </div>
-              <div class="bus-workers">
+              <div class="bus-workers" id="busChatsRow">
                 <span class="bus-label" data-i18n="bus.chats">แชท Console</span>
                 <span class="bus-num" id="busChats">—</span>
               </div>
@@ -180,10 +192,33 @@
       </section>
       <aside class="panel" id="panel" tabindex="-1" aria-label="แผงข้อมูลทีม" data-i18n-attr="aria-label:panel.aria">
         <div class="tabs" role="tablist" aria-label="ส่วนของแผง" data-i18n-attr="aria-label:tabs.aria">
+          <button type="button" role="tab" id="tab-monitor" aria-controls="panel-monitor" aria-selected="false" tabindex="-1"><span data-i18n="tab.monitor">ทุกตัว</span> <span class="count" id="countMonitor">0</span></button>
           <button type="button" role="tab" id="tab-team" aria-controls="panel-team" aria-selected="true"><span data-i18n="tab.team">ทีม</span> <span class="count" id="countTeam">0</span></button>
           <button type="button" role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1"><span data-i18n="tab.chat">แชทออฟฟิศ</span> <span class="count" id="countChat">0</span></button>
           <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1"><span data-i18n="tab.timeline">Timeline</span></button>
           <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1"><span data-i18n="tab.handoff">Handoff</span></button>
+        </div>
+
+        <!-- r19: every cat on the map, Claude + Codex, grouped by session (web/monitor.js) -->
+        <div class="tabpanel" role="tabpanel" id="panel-monitor" aria-labelledby="tab-monitor" tabindex="0" hidden>
+          <div class="mon-bar" id="monFilters">
+            <div class="mon-seg" role="group" aria-label="Engine" data-i18n-attr="aria-label:mon.engineAria">
+              <button type="button" class="mon-f" data-filter="engine" data-value="all" aria-pressed="true" data-i18n="mon.all">ทั้งหมด</button>
+              <button type="button" class="mon-f" data-filter="engine" data-value="claude" aria-pressed="false">Claude</button>
+              <button type="button" class="mon-f" data-filter="engine" data-value="codex" aria-pressed="false">Codex</button>
+            </div>
+            <div class="mon-seg" role="group" aria-label="สถานะ" data-i18n-attr="aria-label:mon.stateAria">
+              <button type="button" class="mon-f" data-filter="state" data-value="all" aria-pressed="true" data-i18n="mon.all">ทั้งหมด</button>
+              <button type="button" class="mon-f" data-filter="state" data-value="working" aria-pressed="false"><span class="dot" data-s="working" aria-hidden="true"></span><span data-i18n="mon.st.working">ทำงาน</span></button>
+              <button type="button" class="mon-f" data-filter="state" data-value="waiting" aria-pressed="false"><span class="dot" data-s="waiting" aria-hidden="true"></span><span data-i18n="mon.st.waiting">รอ</span></button>
+              <button type="button" class="mon-f" data-filter="state" data-value="idle" aria-pressed="false"><span class="dot" data-s="idle" aria-hidden="true"></span><span data-i18n="mon.st.idle">พัก</span></button>
+              <button type="button" class="mon-f" data-filter="state" data-value="done" aria-pressed="false"><span class="dot" data-s="done" aria-hidden="true"></span><span data-i18n="mon.st.done">เสร็จ</span></button>
+              <button type="button" class="mon-f" data-filter="state" data-value="error" aria-pressed="false"><span class="dot" data-s="error" aria-hidden="true"></span><span data-i18n="mon.st.error">ผิดพลาด</span></button>
+            </div>
+          </div>
+          <p class="mon-summary muted" id="monSummary" aria-live="polite"></p>
+          <ul class="mon-list" id="monList" aria-label="แมวทุกตัว" data-i18n-attr="aria-label:mon.listAria"></ul>
+          <p class="empty mon-empty" id="monEmpty" hidden></p>
         </div>
 
         <div class="tabpanel" role="tabpanel" id="panel-team" aria-labelledby="tab-team" tabindex="0">
@@ -292,6 +327,7 @@
         <h2 id="drTitle"></h2>
         <div class="dr-meta">
           <span class="engine-chip" id="drEngine"></span>
+          <span class="src-badge" id="drSource" hidden></span>
           <span class="dr-status" id="drStatus"><span class="dot" aria-hidden="true"></span><span id="drStatusText"></span></span>
           <span class="dr-via tag" id="drVia"></span>
           <span class="dr-tasktype tag" id="drTaskType" hidden><span class="dr-tasktype-icon" aria-hidden="true"></span><span id="drTaskTypeText"></span></span>
@@ -338,6 +374,16 @@
         <h3 class="dr-sec-title" data-i18n="dr.feed">กิจกรรมสด</h3>
         <ol class="dr-feed" id="drFeed" aria-live="polite"></ol>
         <p class="dr-inject" id="drInject"><span class="pdpa-icon" aria-hidden="true"></span><span data-i18n="dr.noInject"></span></p>
+      </section>
+      <section class="dr-sec dr-sec-reader" id="drReaderSec" aria-labelledby="drReaderTitle" hidden>
+        <h3 class="dr-sec-title" id="drReaderTitle" data-i18n="rd.title">บันทึกการทำงาน (อ่านอย่างเดียว)</h3>
+        <div class="rd-head" id="drReaderHead" hidden></div>
+        <div class="dr-reader" id="drReader" tabindex="0" role="log" aria-labelledby="drReaderTitle">
+          <button type="button" class="link-btn rd-more" id="drReaderMore" data-i18n="rd.more" hidden>โหลดก่อนหน้า</button>
+          <ol class="rd-list" id="drReaderList"></ol>
+        </div>
+        <button type="button" class="btn btn-sm rd-pill" id="drReaderPill" data-i18n="rd.newItems" hidden>มีรายการใหม่ ↓</button>
+        <p class="field-help" id="drReaderNote" hidden></p>
       </section>
       <section class="dr-sec dr-sec-files">
         <h3 class="dr-sec-title" id="drFilesTitle"></h3>
@@ -517,7 +563,11 @@
           <ul class="cs-hist" id="csHistory"></ul>
         </details>
       </div>
-      <div class="cs-log" id="csLog" role="log" aria-live="polite" aria-label="บทสนทนา" data-i18n-attr="aria-label:cs.logAria" tabindex="0"></div>
+      <div class="cs-logwrap">
+        <div class="cs-log" id="csLog" role="log" aria-live="polite" aria-label="บทสนทนา" data-i18n-attr="aria-label:cs.logAria" tabindex="0"></div>
+        <button type="button" class="cs-newpill" id="csNewPill" hidden aria-controls="csLog" title="ไปที่ข้อความล่าสุด" data-i18n-attr="title:cs.newMsgsTitle"><span class="cs-newpill-ico" aria-hidden="true"></span><span id="csNewPillText">ข้อความใหม่</span></button>
+        <span class="sr-only" id="csNewLive" aria-live="polite"></span>
+      </div>
     </div>
     <footer class="cs-foot">
       <p class="form-error" id="csError" role="alert" hidden></p>
@@ -597,6 +647,14 @@
   <script src="sound.js"></script>
   <script src="sprites.js"></script>
   <script src="world.js"></script>
+  <script src="worldkit.js"></script>
+  <script src="layouts/s.js"></script>
+  <script src="layouts/m.js"></script>
+  <script src="layouts/l.js"></script>
+  <script src="world2.js"></script>
+  <script src="worldart.js"></script>
+  <script src="camera.js"></script>
+  <script src="gesture.js"></script>
   <script src="seats.js"></script>
   <script src="office.js"></script>
   <script src="data.js"></script>
@@ -606,8 +664,11 @@
   <script src="folders.js"></script>
   <script src="proposals.js"></script>
   <script src="skills.js"></script>
+  <script src="chatscroll.js"></script>
   <script src="console.js"></script>
   <script src="sessions.js"></script>
+  <script src="reader.js"></script>
+  <script src="monitor.js"></script>
   <script src="drawer.js"></script>
   <script src="app.js"></script>
 </body>

@@ -19,7 +19,10 @@
   const TASK_ROOM = { research: 'research', dev: 'dev', design: 'design', qa: 'qa' };
   O.isRunningAgent = (a) => !!a && RUNNING.has(a.status);
 
-  O.assignSeats = function ({ agents = [], sessions = [], roles = [], now = Date.now(), napMs = 120000, roomByTask = true, prev = null } = {}) {
+  O.assignSeats = function ({ agents = [], sessions = [], roles = [], now = Date.now(), napMs = 120000, roomByTask = true, prev = null, bossSeats = 4 } = {}) {
+    // r19 (lib/seats.mjs): one boss desk per open session, stable per session; desk 0 goes to the most recent session
+    // only when it frees up; beyond `bossSeats` (1–6) → the living room
+    const bossCap = Math.max(1, Math.min(6, Number(bossSeats) || 4));
     const roleById = new Map(roles.map((r) => [r.id, r]));
     const sessionById = new Map(sessions.map((s) => [s.sessionId, s]));
     const prevByKey = new Map((Array.isArray(prev) ? prev : []).map((x) => [x.key, x]));
@@ -42,15 +45,10 @@
     const place = (entry, room, pose) => {
       if (room === 'living') return toLiving(entry, pose, 'home');
       if (room === 'head') {
-        const index = free(taken.head, ROOMS.head);
+        const index = free(taken.head, bossCap);
         if (index >= 0) {
           taken.head.add(index);
           return push(entry, 'head', index, 'desk', pose, 'home');
-        }
-        const m = MEETING_ORDER.find((i) => !taken.meeting.has(i));
-        if (m !== undefined) {
-          taken.meeting.add(m);
-          return push(entry, 'meeting', m, 'meeting', pose, 'home');
         }
       } else {
         const index = free(taken[room], ROOMS[room]);
@@ -78,12 +76,30 @@
     };
 
     const sessionAgents = new Set();
-    const open = sessions.filter((s) => s.state === 'active' || s.state === 'paused').sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-    for (const s of open) {
+    const recent = (x) => x.lastActivityAt || x.updatedAt || '';
+    const open = sessions.filter((s) => s.state === 'active' || s.state === 'paused').sort((a, b) => (recent(a) < recent(b) ? 1 : recent(a) > recent(b) ? -1 : 0));
+    const poseOf = (s) => {
       const agent = s.agentId ? agents.find((a) => a.agentId === s.agentId) : null;
+      return s.state === 'paused' ? 'sleep-desk' : s.status === 'running' || (agent && O.isRunningAgent(agent)) ? 'work' : 'idle';
+    };
+    const entryOf = (s) => ({ key: `session:${s.sessionId}`, agentId: s.agentId || null, sessionId: s.sessionId, role: ORCH, taskType: null });
+    const deskOf = new Map();
+    for (const s of open) {
+      const was = prevByKey.get(`session:${s.sessionId}`);
+      if (was && was.room === 'head' && was.index < bossCap && !taken.head.has(was.index)) {
+        taken.head.add(was.index);
+        deskOf.set(s.sessionId, was.index);
+      }
+    }
+    if (!taken.head.has(0) && open[0]) {
+      if (deskOf.has(open[0].sessionId)) taken.head.delete(deskOf.get(open[0].sessionId));
+      taken.head.add(0);
+      deskOf.set(open[0].sessionId, 0);
+    }
+    for (const s of open) {
       if (s.agentId) sessionAgents.add(s.agentId);
-      const pose = s.state === 'paused' ? 'sleep-desk' : s.status === 'running' || (agent && O.isRunningAgent(agent)) ? 'work' : 'idle';
-      place({ key: `session:${s.sessionId}`, agentId: s.agentId || null, sessionId: s.sessionId, role: ORCH, taskType: null }, 'head', pose);
+      if (deskOf.has(s.sessionId)) push(entryOf(s), 'head', deskOf.get(s.sessionId), 'desk', poseOf(s), 'home');
+      else place(entryOf(s), 'head', poseOf(s));
     }
     for (const s of sessions) if (s.agentId) sessionAgents.add(s.agentId);
     const t = (x) => Date.parse(x || 0) || 0;
@@ -106,7 +122,7 @@
     const resting = (a) => {
       const s = a.sessionId ? sessionById.get(a.sessionId) : null;
       const state = s ? s.state : a.sessionId ? 'ended' : null;
-      if (state === 'ended') return null;
+      if (state === 'ended' || state === 'away') return null;
       if (state === 'paused') return 'nap';
       const doneAt = a.doneAt ? t(a.doneAt) : null;
       if (doneAt !== null && now - doneAt < napMs) return 'nap';
@@ -136,7 +152,7 @@
     return {
       seats,
       layout: {
-        rooms: Object.assign({}, ROOMS, { meeting: MEETING_SEATS }), visitors: Object.assign({}, VISITORS), roomByTask,
+        rooms: Object.assign({}, ROOMS, { head: bossCap, meeting: MEETING_SEATS }), visitors: Object.assign({}, VISITORS), roomByTask,
         livingRowSize: LIVING_ROW.length, livingRow: LIVING_ROW, livingRows: Math.max(1, Math.ceil(livingUsed / LIVING_ROW.length)),
       },
     };

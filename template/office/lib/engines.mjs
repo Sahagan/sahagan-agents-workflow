@@ -239,6 +239,21 @@ export const FULL_NOTE = [
   '- Nobody is watching to answer questions mid-run: do not stop to ask for permission. Do not do anything destructive or hard to undo (deleting data, force-push, prod changes, sending data out) unless the user asked for exactly that.',
 ].join('\n');
 export const DELEGATION_NOTE_HEADING = '# Delegation from the Virtual Office';
+// v1.7.0: pictures in the console chat — told to every console turn (both engines, every mode).
+export const IMAGES_NOTE = [
+  '# Pictures in the chat / ส่งรูปให้ผู้ใช้',
+  '- To show the user an image, put its path in your reply (absolute, or relative to the workspace) — the office shows it inline.',
+  '  Only png / jpeg / webp / gif files INSIDE the workspace folders are shown; save screenshots inside the workspace (never /tmp).',
+  '- Codex: images you make with your built-in image generation tool are shown automatically (copied into .office/generated/).',
+].join('\n');
+// v1.7.0: told to the orchestrator (both access modes): Claude cannot draw — Codex can.
+export const IMAGE_DELEGATION_NOTE = [
+  '# Making a picture / สร้างรูป',
+  '- Claude cannot create images. When the user asks for a picture, ask Codex (designer timsum, or bonus) through the bridge:',
+  '  `node office/bin/ask.mjs --to timsum@codex --task "Generate an image with your built-in image tool: <what to draw>. Reply with one short sentence."`',
+  '  Run it with the Bash timeout set to 600000 ms (image generation takes 1–3 min). The office shows the picture in THIS chat;',
+  '  ask.mjs also prints its path under "🖼️ images" — put that path in your reply as well.',
+].join('\n');
 
 const readCapped = (file) => {
   try {
@@ -261,6 +276,8 @@ export const buildContext = (root, role, mode = 'work', fullAccess = 'standard',
   if (perm.delegate) parts.push(perm.full ? fullDelegationNote(root) : delegationNote(root));
   else if (perm.full) parts.push(`---\n${FULL_NOTE}`);
   else if (perm.access === 'write' && mode === 'work') parts.push(`---\n${PROTECTED_NOTE}`);
+  if (perm.delegate && mode === 'work' && engine !== 'codex') parts.push(`---\n${IMAGE_DELEGATION_NOTE}`);
+  parts.push(`---\n${IMAGES_NOTE}`);
   if (engine === 'claude' && !perm.full) {
     const memory = readCapped(path.join(root, 'CLAUDE.md'));
     if (memory) parts.push(`---\n# Project instructions: CLAUDE.md (workflow root)\n${memory}`);

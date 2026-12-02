@@ -202,7 +202,13 @@ export const DEFAULT_CONFIG = {
   maxConcurrentChats: 3,
   roomByTask: true, // round 10: teammates move to the room that matches their task type
   roles: Object.fromEntries(ROLES.map((r) => [r, { defaultEngine: 'auto' }])), // auto = the engine that is not the caller
+  // r19: "viewer" (default) = the office only shows what each cat does (command in VS Code / a terminal, watch here);
+  // "console" = the legacy chat / control console (frozen)
+  mode: 'viewer',
+  externalIdleMinutes: 20, // r19: a VS Code / terminal session with no event for this long walks out (never ended)
+  bossSeats: 4, // r19: orchestrator desks in the boss room (1–6); more open sessions overflow to the living room
 };
+export const OFFICE_MODES = ['viewer', 'console'];
 export const loadConfig = (root) => {
   const user = readJson(officePaths(root).config, null) || readJson(path.join(CODE_DIR, 'config.json'), {}) || {};
   const roles = { ...DEFAULT_CONFIG.roles };
@@ -216,7 +222,27 @@ export const loadConfig = (root) => {
     roles,
     maxConcurrentChats: Number.isInteger(n) && n >= 1 && n <= 8 ? n : DEFAULT_CONFIG.maxConcurrentChats,
     roomByTask: user.roomByTask !== false,
+    mode: OFFICE_MODES.includes(user.mode) ? user.mode : DEFAULT_CONFIG.mode,
+    externalIdleMinutes: Number(user.externalIdleMinutes) > 0 ? Math.min(24 * 60, Number(user.externalIdleMinutes)) : DEFAULT_CONFIG.externalIdleMinutes,
+    bossSeats: Number.isInteger(Number(user.bossSeats)) && Number(user.bossSeats) >= 1 ? Math.min(6, Number(user.bossSeats)) : DEFAULT_CONFIG.bossSeats,
   };
+};
+// r19: the office mode of a workspace (office/config.json "mode"); anything unreadable → the default (viewer)
+export const officeMode = (root) => {
+  try {
+    return loadConfig(root).mode;
+  } catch {
+    return DEFAULT_CONFIG.mode;
+  }
+};
+export const isViewer = (root) => officeMode(root) === 'viewer';
+// r19: does `aw persona` / `aw workspace` / `aw handoff continue` turn into a proposal card here? Only for an agent the
+// office CONSOLE launched (or a bridge worker) — in viewer mode an office-launched env is just the user's own session
+// tree (nobody could approve a card), so it acts exactly like outside the office. Bridge workers always propose.
+export const proposesHere = (root, env = process.env) => {
+  const bridge = Boolean(env.OFFICE_BRIDGE_ROLE) || Number(env.AGENT_BRIDGE_DELEGATION_DEPTH || 0) > 0;
+  if (bridge) return true;
+  return isOfficeContext(env) && !isViewer(root);
 };
 
 // Workspace language (th|en) — the language chosen at `aw init` / `aw upgrade`.

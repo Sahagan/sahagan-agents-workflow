@@ -33,7 +33,10 @@
     return s.title.replace(/^[/$]?session-(start|end)\b\s*/i, '').trim();
   };
   const title = (s) => named(s) || (s ? O.t('ses.autoTitle', { when: when(s.createdAt || s.updatedAt) }) : O.t('ses.untitled'));
-  const canPost = () => source && (source.mode === 'mock' || !!O.getToken());
+  const canPost = () => !O.isViewer() && source && (source.mode === 'mock' || !!O.getToken());
+  // r19 viewer: every session's cats stay in view (no dimming / hiding by the selected session)
+  const scope = () => O.Scene.setScope(O.isViewer() ? null : selected, O.isViewer() ? true : showAll);
+  // r19: O.sourceLabel / O.sourceBadge (where the session runs) live in util.js — one pixel badge everywhere
 
   /** "เมื่อวาน 16:20" / "Today 09:05" / a date for older ones */
   function when(iso) {
@@ -55,7 +58,7 @@
   function setSelected(id) {
     selected = id || null;
     if (selected) local.set('office.session', selected);
-    O.Scene.setScope(selected, showAll);
+    scope();
     render(true);
     if (O.Panel && O.Panel.refreshTeam) O.Panel.refreshTeam();
   }
@@ -65,7 +68,7 @@
     local.set('office.showAll', showAll ? '1' : '0');
     $('sbShowAll').checked = showAll;
     $('teamShowAll').checked = showAll;
-    O.Scene.setScope(selected, showAll);
+    scope();
     if (O.Panel && O.Panel.refreshTeam) O.Panel.refreshTeam();
   }
   /** teammates of a session (everyone but its อั่งเปา): live agents first, then the ones GET /api/sessions
@@ -94,26 +97,27 @@
       // the selected session ended / vanished → newest open one (active first)
       const next = open.find((s) => s.state === 'active') || open[0] || null;
       selected = next ? next.sessionId : null;
-      O.Scene.setScope(selected, showAll);
+      scope();
       if (O.Panel && O.Panel.refreshTeam) setTimeout(() => O.Panel.refreshTeam(), 0);
     }
     const cur = current();
-    const sig = JSON.stringify([O.getLang(), selected, showAll, starting, itemOpen, renaming, open.map((s) => [s.sessionId, s.state, s.title, s.updatedAt, s.teamCount, s.runningCount, s.lastError, s.pendingEnd]), hist.length]);
+    const sig = JSON.stringify([O.getLang(), O.isViewer(), selected, showAll, starting, itemOpen, renaming, open.map((s) => [s.sessionId, s.state, s.title, s.source, s.updatedAt, s.teamCount, s.runningCount, s.lastError, s.pendingEnd]), hist.length]);
     if (sig === lastSig && !force) return;
     lastSig = sig;
 
-    // empty office
+    // empty office — r19 viewer: no card over the map (nothing starts here); a quiet line under it + the monitor's empty state
+    const viewer = O.isViewer();
     const empty = !open.length;
-    $('emptyCard').hidden = !empty;
+    $('emptyCard').hidden = !empty || viewer;
+    $('viewerEmpty').hidden = !empty || !viewer;
     document.body.classList.toggle('office-empty', empty);
-    if (empty) renderEmpty(hist);
-    // session bar
+    if (empty && !viewer) renderEmpty(hist);
+    // session bar (console: the switcher) · r19 viewer: a strip of every open session to jump to
     $('sessionBar').hidden = empty;
     if (!empty) renderBar(cur, open, hist);
-    // sleeping อั่งเปา: the selected session is paused
-    const paused = open.filter((s) => s.state === 'paused');
-    $('sleepCard').hidden = !(cur && cur.state === 'paused');
-    if (cur && cur.state === 'paused') renderSleep(cur, paused);
+    if (!empty && viewer) renderStrip(open);
+    // r19 (owner): the "อั่งเปาหลับอยู่ — ปลุก & คุยต่อ" card is gone — a sleeping session shows as its อั่งเปา dozing at
+    // its desk and as "asleep" in the monitor; waking a session is a control, and there can be several anyway
     // narrow screens pan the scene: bring the selected session's อั่งเปา into view when it changes
     if (cur && cur.sessionId !== lastRevealed) {
       lastRevealed = cur.sessionId;
@@ -125,7 +129,11 @@
     const sk = (state && state.skills && state.skills.sessionStart) || null;
     const eng = engine();
     const note = $('emptyNote');
-    if (!canPost()) {
+    if (O.isViewer()) {
+      // r19: nothing starts here — sessions come from VS Code / a terminal / Codex and show up on their own
+      note.textContent = O.t('empty.viewer');
+      note.hidden = false;
+    } else if (!canPost()) {
       note.textContent = O.t('empty.noToken');
       note.hidden = false;
     } else if (sk && sk[eng] === false) {
@@ -161,7 +169,7 @@
     const s = cur || open[0];
     $('sbDot').dataset.s = stateDot(s);
     $('sbTitle').textContent = title(s);
-    $('sbMeta').textContent = [O.t('ses.state.' + s.state), O.engineLabel(s.engine), when(s.updatedAt), O.t('ses.team', { n: s.teamCount || 0, running: s.runningCount || 0 })].join(' · ');
+    $('sbMeta').textContent = [O.sourceLabel(s.source), O.t('ses.state.' + s.state), O.engineLabel(s.engine), when(s.updatedAt), O.t('ses.team', { n: s.teamCount || 0, running: s.runningCount || 0 })].filter(Boolean).join(' · ');
     $('sbPicker').setAttribute('aria-label', O.t('ses.pick') + ': ' + title(s));
     const badge = $('sbBadge');
     if (s.lastError) {
@@ -228,7 +236,14 @@
     const pick = sessionItem(s, () => {
       closeMenu();
       setSelected(s.sessionId);
+      if (O.isViewer()) O.Drawer.openSession(s.sessionId, $('sbPicker'), null, null);
     }, isCur).firstChild;
+    li.dataset.sid = s.sessionId;
+    // r19 viewer: picking shows that session (its drawer); there are no session actions
+    if (O.isViewer()) {
+      li.append(el('div', { class: 'sb-row-main' }, pick));
+      return li;
+    }
     const more = el('button', { type: 'button', class: 'sb-more', 'aria-expanded': String(itemOpen === s.sessionId), 'aria-label': O.t('ses.itemMenu', { title: t }), title: O.t('ses.itemMenu', { title: t }), text: '⋯' });
     more.addEventListener('click', () => {
       itemOpen = itemOpen === s.sessionId ? null : s.sessionId;
@@ -306,25 +321,34 @@
     const b = el('button', { type: 'button', class: 'sb-item', 'aria-current': isCurrent ? 'true' : null },
       el('span', { class: 'sb-dot', dataset: { s: s.state === 'ended' ? 'done' : stateDot(s) }, 'aria-hidden': 'true' }),
       el('span', { class: 'sb-item-main' },
+        O.sourceBadge(s.source),
         el('span', { class: 'sb-item-when', text: when(s.state === 'ended' ? s.endedAt || s.updatedAt : s.updatedAt) + ' · ' }),
-        el('span', { class: 'sb-item-title', text: title(s) })),
+        el('span', { class: 'sb-item-title', text: title(s), title: s.titleFull || title(s) })),
       el('span', { class: 'sb-item-state', text: O.t('ses.state.' + s.state) }));
     b.addEventListener('click', onPick);
     return el('li', null, b);
   }
 
-  function renderSleep(cur, paused) {
-    const ul = O.clear($('sleepList'));
-    const list = [cur].concat(paused.filter((s) => s !== cur)).slice(0, 4);
-    for (const s of list) {
-      const b = el('button', { type: 'button', class: 'sleep-item' + (s === cur ? ' is-current' : '') },
-        el('span', { class: 'sleep-when', text: when(s.updatedAt) }),
-        el('span', { class: 'sleep-title', text: title(s) }),
-        el('span', { class: 'sleep-go' }, O.icon('start', 10), el('span', { text: O.t('sleep.wake') })));
-      b.setAttribute('aria-label', O.t('sleep.wake') + ' — ' + when(s.updatedAt) + ' · ' + title(s));
-      b.addEventListener('click', () => wake(s, b));
+  /** r19 viewer: every open session as a chip — state dot, where it runs, its title, team size. Click = follow that
+   *  session's อั่งเปา on the map + open its transcript (read-only; there is no "new session" here) */
+  function renderStrip(open) {
+    const ul = O.clear($('sbStrip'));
+    for (const s of open) {
+      const t = title(s);
+      const team = s.teamCount || 0;
+      const b = el('button', { type: 'button', class: 'sb-chip', dataset: { sid: s.sessionId, state: s.state }, title: s.titleFull || t,
+        'aria-label': O.t('ses.chipAria', { title: t, src: O.sourceLabel(s.source) || '—', state: O.t('ses.state.' + s.state), n: team }) },
+      el('span', { class: 'sb-dot', dataset: { s: stateDot(s) }, 'aria-hidden': 'true' }),
+      O.sourceBadge(s.source, { compact: true }),
+      el('span', { class: 'sb-chip-title', text: O.truncate(t, 32) }),
+      team ? el('span', { class: 'count', 'aria-hidden': 'true', text: String(team) }) : null);
+      b.addEventListener('click', () => {
+        if (O.Scene.select && O.Scene.select('session:' + s.sessionId)) return;
+        O.Drawer.openSession(s.sessionId, b, null, null);
+      });
       ul.append(el('li', null, b));
     }
+    $('sbStripCount').textContent = String(open.length);
   }
 
   /* ---------------- actions ---------------- */
@@ -541,10 +565,6 @@
         const h = history();
         if (h.length) openHistory(h[0]);
       });
-      $('sleepNew').addEventListener('click', (e) => {
-        $('sleepCard').hidden = true;
-        start(e.currentTarget);
-      });
       $('sbNew').addEventListener('click', () => {
         const open = $('sbNewMenu').hidden;
         closeMenu();
@@ -597,11 +617,11 @@
       });
       $('histClose').addEventListener('click', () => $('histDialog').close());
       document.querySelectorAll('input[name="newEngine"]').forEach((i) => i.addEventListener('change', () => render(true)));
-      O.Scene.setScope(selected, showAll);
+      scope();
       // tab closed → the session pauses (อั่งเปา sleeps at the desk); the server also pauses after idle time
       window.addEventListener('pagehide', () => {
         const s = current();
-        if (s && s.state === 'active' && s.status !== 'running' && source && source.keepalive) source.keepalive('/api/session/' + encodeURIComponent(s.sessionId) + '/pause', {});
+        if (!O.isViewer() && s && s.state === 'active' && s.status !== 'running' && source && source.keepalive) source.keepalive('/api/session/' + encodeURIComponent(s.sessionId) + '/pause', {});
       });
     },
     setSource(s) {

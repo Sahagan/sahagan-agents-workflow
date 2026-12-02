@@ -44,7 +44,10 @@
           return;
         }
       }
-      btn.replaceWith(el('p', { class: 'cs-thumb-broken', role: 'note' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaBroken') }), el('code', { text: file })));
+      const swap = () => btn.replaceWith(el('p', { class: 'cs-thumb-broken', role: 'note' }, O.icon('image', 12), el('span', { text: O.t('cs.mediaBroken') }), el('code', { text: file })));
+      // in the chat log: hold the reader's place (Safari has no scroll anchoring)
+      if (O.ChatLog) O.ChatLog.change(swap, btn);
+      else swap();
     });
     if (!m.url) {
       // only a path so far (bridge request media): sign it now

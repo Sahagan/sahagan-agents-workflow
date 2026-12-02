@@ -17,6 +17,7 @@ import { scrubApiEnv, checkSubscriptionLoginAsync } from './engines.mjs';
 import { workspaceInfo } from './paths.mjs';
 import { gitSafe } from './gitguard.mjs';
 import { validateImageFile, copyBridgeAttachments, imagePathsInText, resolveProduced, allowedRoots, MediaError, MEDIA_DEFAULTS } from './media.mjs';
+import { collectGenerated, threadIdFromStderr, codexHomeDir } from './codex-images.mjs';
 
 export class AskError extends Error {
   constructor(code, message) {
@@ -201,12 +202,44 @@ const replyMedia = (root, reply, projectRoot) => {
   } catch {
     /* root only */
   }
-  const bases = [projectRoot, root].filter((b) => typeof b === 'string' && b);
+  const bases = [projectRoot, root, path.dirname(root)].filter((b) => typeof b === 'string' && b);
   return resolveProduced(root, cands, bases, allowedRoots(folders)).map((m) => ({ path: m.rel, bytes: m.bytes, ext: m.ext }));
 };
 
+// v1.7.0: images a Codex bridge worker generated with its built-in image tool. The thread id comes from the run's own
+// stderr artifact (plain `codex exec` header: "session id: <uuid>"), read only from this workspace's runs folder; only
+// that thread's generated_images folder is listed, only files made after the run started; copies go to
+// .office/generated/ (lib/codex-images.mjs). A finished run's result never changes → memoised per root + run.
+const generatedMemo = new Map();
+export const runStderrHead = (root, finished) => {
+  if (typeof finished?.stderrInline === 'string') return finished.stderrInline.slice(0, 4096);
+  const file = finished?.artifacts?.stderr;
+  if (typeof file !== 'string' || !isInside(file, officePaths(root).runs)) return '';
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const buf = Buffer.alloc(4096);
+      return buf.subarray(0, fs.readSync(fd, buf, 0, 4096, 0)).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return '';
+  }
+};
+export const generatedMedia = (root, run, { codexHome = codexHomeDir(), maxBytes = MEDIA_DEFAULTS.maxServeBytes } = {}) => {
+  if (run?.provider !== 'codex' || !run.finished || typeof run.startedAt !== 'number') return [];
+  const key = `${root}\n${run.runId}\n${codexHome}`;
+  if (generatedMemo.has(key)) return generatedMemo.get(key);
+  const threadId = threadIdFromStderr(runStderrHead(root, run.finished));
+  const out = threadId ? collectGenerated(root, threadId, { codexHome, sinceMs: run.startedAt * 1000 - 2000, maxBytes }).map((m) => ({ path: m.rel, bytes: m.bytes, ext: m.ext, generated: true })) : [];
+  if (generatedMemo.size > 500) generatedMemo.delete(generatedMemo.keys().next().value);
+  generatedMemo.set(key, out);
+  return out;
+};
+
 // Everything the UI needs about bridge dispatches.
-export const bridgeView = (root, { limit = 20 } = {}) => {
+export const bridgeView = (root, { limit = 20, codexHome = codexHomeDir() } = {}) => {
   const ledger = readLedger(root);
   const limits = policyLimits(root);
   const slots = lockSlots(root);
@@ -238,7 +271,11 @@ export const bridgeView = (root, { limit = 20 } = {}) => {
       updatedAt: iso(run.finished?.at) || iso(run.startedAt),
       processStatus: run.finished?.processStatus || (run.voided ? 'voided' : null),
       replySummary: reply ? summarize(firstLine(reply)) : status === 'failed' && run.finished ? summarize(`${run.finished.processStatus} (exit ${run.finished.returncode ?? '-'})`) : null,
-      media: reply ? replyMedia(root, reply, packet?.projectRoot) : [],
+      media: (() => {
+        const named = reply ? replyMedia(root, reply, packet?.projectRoot) : [];
+        const gen = generatedMedia(root, run, { codexHome }).filter((g) => !named.some((m) => m.path === g.path));
+        return [...gen, ...named];
+      })(),
       budget: budgetById.get(run.taskId) || null,
     };
   });

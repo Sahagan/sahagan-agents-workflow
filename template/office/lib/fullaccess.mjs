@@ -271,6 +271,53 @@ export const consumeBridgeGrant = (dir, nonce, packetFile, now = Date.now()) => 
   return Boolean(g && g.expiresAt > now && g.sha256 === sha256File(packetFile));
 };
 
+// ---- v1.7.1: the office UI token survives restarts -------------------------------------------------------------
+// One token per workspace in <state dir>/token.json (0600, dir 0700) — the same server-private folder as above, which
+// standard agents can neither read nor write. A browser tab that holds the token keeps working after `aw office` is
+// restarted; `aw office --rotate-token` mints a new one (old tabs then get a "token changed" banner, web/data.js).
+// Never put in env, argv, logs or any file under the workspace; the only place it is printed is the UI link line.
+// writeRoots: when the state dir sits inside an agent-writable root (stateDirUnsafe) the token is NOT persisted —
+// a fresh in-memory token per start, exactly like before v1.7.1 (fail closed).
+export const TOKEN_RE = /^[0-9a-f]{48}$/;
+// r19 (QA r18 ⚠️): `defer: true` + rotate → the new token is NOT written yet: the caller writes it with commit() only
+// after the server is listening (a rotate against a busy port used to change the file under the running office).
+export const officeToken = (dir, { rotate = false, writeRoots = [], defer = false } = {}) => {
+  const fresh = () => crypto.randomBytes(24).toString('hex');
+  if (stateDirUnsafe(dir, writeRoots)) return { token: fresh(), persisted: false, rotated: false };
+  const file = path.join(dir, 'token.json');
+  if (!rotate) {
+    const t = readJsonFile(file, {}).token;
+    if (typeof t === 'string' && TOKEN_RE.test(t)) {
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {
+        /* best effort */
+      }
+      return { token: t, persisted: true, rotated: false };
+    }
+  }
+  const token = fresh();
+  if (rotate && defer) {
+    return {
+      token, persisted: false, rotated: false, pending: true,
+      commit: () => {
+        try {
+          writeJsonFile(file, { token, createdAt: new Date().toISOString() });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    };
+  }
+  try {
+    writeJsonFile(file, { token, createdAt: new Date().toISOString() });
+    return { token, persisted: true, rotated: rotate };
+  } catch {
+    return { token, persisted: false, rotated: false }; // unwritable home → per-start token
+  }
+};
+
 // ---- exactly-once after a restart: was a "sending" message accepted by the engine? ------------------------------
 // Trusted evidence = the engine's own transcript of that session (Claude: ~/.claude/projects/*/<session>.jsonl;
 // Codex: $CODEX_HOME/sessions/**/rollout-*-<thread>.jsonl), never office events or notify records (agent-writable).

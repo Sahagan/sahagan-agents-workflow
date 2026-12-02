@@ -1,11 +1,62 @@
 # 🏢 Virtual Office
 
-ออฟฟิศแมวแบบ local ของ agents-workflow — เห็นทุก agent (Claude Code และ Codex) ว่าใครทำอะไรอยู่แบบ live,
-สั่งงานข้าม role ผ่าน bridge, คุยกับแต่ละ role ในเบราว์เซอร์ และส่งต่อ Claude ⇄ Codex ด้วยปุ่มเดียว
+ออฟฟิศแมวแบบ local ของ agents-workflow — เห็นทุก agent (Claude Code และ Codex) ว่าใครทำอะไรอยู่แบบ live
+และอ่านได้ว่าแต่ละตัวทำอะไร **สั่งงานใน VS Code / terminal แล้วมาดูที่ office** (command in VS Code / a terminal, watch in the office)
+
+## โหมดดูอย่างเดียว (viewer) — ค่าเริ่มต้น / Viewer mode — the default (r19)
+
+office **ดูอย่างเดียว**: ไม่เริ่ม ไม่หยุด ไม่สั่ง ไม่จบ ไม่ส่งต่อ ไม่อนุมัติ และไม่เปลี่ยนสิทธิ์ของ session ใดๆ คุณคุยกับอั่งเปาใน Claude Code (VS Code extension หรือ terminal) หรือ Codex ตามปกติ แมวของแต่ละ session จะเดินเข้ามาเอง
+*EN:* the office never starts, stops, steers, ends, hands off, approves or changes access. You talk to อั่งเปา in Claude Code (the VS Code extension or a terminal) or Codex, and each session's cats walk in by themselves.
+
+- **ตั้งค่า:** `office/config.json` → `"mode": "viewer"` (ค่าเริ่มต้นของ workspace ใหม่และที่ upgrade มา ซึ่งยังไม่มีค่านี้) · `"console"` = Console แชตแบบเดิม (frozen ไม่พัฒนาต่อ)
+- **ฝั่ง server:** ทุก endpoint ที่ควบคุม session ตอบ `403 {"code":"viewer_mode"}` เช่น chat start/send/queue/interrupt/stop, session new/wake/end/force-end/rename, handoff/continue, การอนุมัติ proposal, การสลับสิทธิ์/Full access, อนุมัติโฟลเดอร์, persona และ uploads ส่วน endpoint สำหรับอ่านยังเปิดอยู่ เช่น `/api/state`, `/api/events`, media sign/serve และ `/api/transcript`
+- **ฝั่ง UI:** ซ่อนช่องพิมพ์, "คุยกับอั่งเปา", New session/wake/end/rename, "ส่งต่อให้ Codex", ตัวเลือกสิทธิ์, การ์ดอนุมัติ, การสร้าง persona และ ⋯ ในรายการ session ส่วนแผนที่ กล้อง แมว ไฟ usage feed และ drawer ยังอยู่
+- **CLI:** ใน viewer `aw ask` / `aw persona` / `aw workspace` / `aw handoff` ที่รันจาก session ใน VS Code หรือ terminal ทำงานเหมือนรันนอก office (ไม่มีการ์ด เพราะไม่มีใครกดอนุมัติได้) · `aw handoff` เขียนไฟล์อย่างเดียว · `aw handoff continue` รันเลย · bridge worker ยังต้องขออนุมัติเหมือนเดิม
+- **คลิกแมว = drawer ของ session นั้นเอง** (อ่านอย่างเดียว) แสดง badge ที่มา ชื่อ session เวลาเริ่ม ทีมที่เรียกมา feed และ **บันทึกการทำงาน (transcript reader)** ได้แก่ prompt ของผู้ใช้ ข้อความตอบ (markdown) tool call พร้อม args สั้นๆ และ ✓/✕ การเรียก subagent และรูป
+  - Claude: อ่านจาก `transcript_path` ที่ hook ได้มา (`~/.claude/projects/…/<session>.jsonl` หรือ `<session>/subagents/agent-<id>.jsonl` สำหรับ subagent) · Codex: อ่านจาก rollout ของ thread นั้น
+  - path มาจาก thread index ฝั่ง server เท่านั้น (`.office/cache/threads/`) และตรวจทุกครั้งที่อ่าน: ต้องอยู่ใต้โฟลเดอร์ของ CLI นั้นจริง เป็นไฟล์ปกติที่ไม่ใช่ symlink และชื่อไฟล์กับ id ในไฟล์ต้องตรงกับ thread
+  - อ่านทีละช่วง byte ที่จำกัดขนาด เลื่อนขึ้นเพื่อโหลดก่อนหน้า บรรทัดใหม่มาทาง `/api/events` เส้นเดิม (ไม่มี EventSource เพิ่ม) · ไฟล์ถูกตัดสั้นหรือถูกแทนที่ → โหลดใหม่
+  - ผ่าน PDPA redactor ทุกข้อความ ตัด system prompt, reminder, thinking, output ดิบของ tool และ absolute path ออก · **ไม่เขียนลง `events.jsonl`** และไม่อยู่ใน `/api/state` · ต้องมี token
+- **badge ที่มา:** `Office` / `VS Code` / `CLI` / `Codex` บนแมว (ป้ายชื่อ session) ใน chip และในรายการ session
+  - Claude Code 2.1.333: ค่า `CLAUDE_CODE_ENTRYPOINT` คือ `claude-vscode` (extension) และ `sdk-cli` (`claude -p`) แต่ **ค่านี้สืบทอดไปยัง process ลูก** — `claude -p` ที่เปิดจาก Bash ของ session ใน VS Code ก็ได้ `claude-vscode` ด้วย (ตรวจแล้ว)
+  - office จึงดู process: ถ้า `claude` ตัวที่ใกล้ hook ที่สุดเป็น binary ใน `~/.vscode*/extensions/` (หรือ `.cursor` / `.windsurf`) = VS Code ไม่ใช่ = CLI · ใช้ entrypoint เฉพาะเมื่อไม่มีข้อมูล process (Windows)
+  - Codex: `originator: codex_vscode` / `source: vscode` = VS Code, exec/cli = CLI
+- **ชื่อบนแมว:** "อั่งเปา · <ชื่อ session>" ยาวประมาณ 28 ตัวอักษร ชื่อเต็มอยู่ใน tooltip
+  - office session ใช้ชื่อ session เดิม · VS Code/CLI ใช้ `ai-title` ที่ Claude Code เขียนลง transcript ถ้าไม่มีใช้ prompt แรก · Codex ใช้ `UserMessage` แรก
+  - ผ่าน redactor ทุกครั้ง · อั่งเปาไม่มีเลข #2/#7 แล้ว (เลขเดิมนับแมวค้างด้วย)
+- **เดินออกเมื่อไม่มีความเคลื่อนไหว:** session จาก VS Code/CLI/Codex ที่ไม่มี event นาน `externalIdleMinutes` นาที (ค่าเริ่มต้น 20) จะเดินออกจาก office โดยไม่ถูกจบหรือ kill (office ไม่ควบคุมมัน) และเดินกลับเมื่อมี event ถัดไป
+  - SessionEnd ของ VS Code หรือ terminal แบบ interactive → ออกทันที · `claude -p` ยิง SessionEnd ทุกครั้งที่รันจบ จึงนับเป็นจบ turn แล้วใช้กฎ idle แทน
+  - ใช้เวลาของ event จึง restart แล้วไม่ปลุกแมวเก่า · session id ของ Claude หนึ่งตัว = แมวอั่งเปาหนึ่งตัว (resume office session จาก VS Code ก็ยังเป็นแมวตัวเดิม)
+- **ห้องหัวหน้ามีหลายโต๊ะ:** `bossSeats` (ค่าเริ่มต้น 4, 1–6) ให้ session อั่งเปาที่เห็นอยู่คนละโต๊ะ
+  - โต๊ะไม่สลับไปมาตาม event · โต๊ะหลักเป็นของคนที่นั่งอยู่จนกว่าจะออก แล้วจึงให้ session ที่เคลื่อนไหวล่าสุด · เกินจำนวนโต๊ะไปห้องนั่งเล่น
+  - ตำแหน่งโต๊ะอยู่ใน `web/world.js` `SEATS.head`
+- **subagent ที่ไม่ใช่ Agent tool ไม่กลายเป็นอั่งเปา:** `agent_type` ว่าง (helper ภายในของ Claude Code) ไม่มีแมว · type ที่ไม่รู้จักเป็นแมวผู้ช่วยทั่วไป · background task ไม่ใช่ agent
+- **usage gauge:** viewer ไม่มี stream ของตัวเอง
+  - Claude: ใช้ statusline ของ session ใน terminal (`hooks/claude-statusline.mjs`) หรือข้อความ rate_limit ใน transcript · ไม่มีรายงานภายใน 6 ชม. → ซ่อน gauge พร้อม tooltip บอกเหตุผล (VS Code extension ไม่เรียก statusline)
+  - Codex: ใช้ `token_count` ใน rollout เหมือนเดิม
+
+### เรียกเพื่อนร่วมทีมจาก VS Code / terminal / Spawning teammates from VS Code or a terminal
+
+- **Agent tool (subagent ใน `.claude/agents/*.md`)** แสดงในออฟฟิศอัตโนมัติ: `dev-lead` → พายุ, `qa-lead` → ใต้ฝุ่น, `uxui-designer` → ติ่มซำ, `researcher` → โบนัส (จับคู่ด้วยชื่อใน frontmatter/ชื่อที่แสดง)
+- **persona CLI (`claude -p` / `codex exec`)** ให้ครอบด้วย wrapper ทุกครั้ง แม้ cwd อยู่ใน repo อื่น:
+
+```bash
+node <workflow>/office/bin/spawn.mjs --workspace <workflow> --role phayu --engine claude --task "สรุปงาน" \
+  --cwd <project repo> -- claude -p "$(cat <workflow>/persona/dev-lead.md) …"
+aw spawn --role bonus --engine codex --task "research" -- codex exec --json "…"   # เหมือนกัน (aw spawn = spawn.mjs)
+```
+
+  - parent = session ที่เรียก: หาเองจาก `CLAUDE_CODE_SESSION_ID` (Claude Code 2.1.333 ส่งให้ Bash ตรวจแล้วว่าเท่ากับ `session_id` ของ hook) หรือ `CODEX_THREAD_ID` · หรือระบุ `--parent-session <id>`
+  - cwd นอก workflow root: event ยังมาที่ workspace นี้ (`OFFICE_WORKSPACE`) และ `claude` ลูกได้ hooks ของ office ผ่าน `--settings` (repo นั้นไม่มี hooks ของ office) · ปิดได้ด้วย `--no-office-hooks`
+  - `codex exec --json` ลงทะเบียน thread ของตัวเองพร้อม parent จาก stdout แม้ไม่ใส่ `--tee` · wrapper คุมการเกิด/จบของ process ส่วน rollout ให้ transcript
+  - stdin ปิดเสมอ (ยกเว้น `--stdin`) จึงใช้กับ `run_in_background` ได้ · ใน viewer ไม่ต้องขออนุมัติ
+  - แมวลูกเดินเข้าห้องตามประเภทงาน อยู่ในทีมของ session ที่เรียก และอ่าน transcript ได้ใน drawer
 
 - **ไม่บังคับ** — ติดตั้งเมื่อเลือกเท่านั้น (`aw init --office` หรือ `aw office --install`) ไม่ติดตั้งก็ใช้ workflow ได้ครบ
 - Node 18+, **zero npm dependencies**, ตัว office ไม่มี CDN / telemetry / network call ภายนอก (ตัว CLI ของ agent คุยกับ Anthropic/OpenAI ตามปกติ และโบนัสใช้ WebSearch/WebFetch ได้ — ดูด้านล่าง)
 - server ฟังเฉพาะ `127.0.0.1` · ตรวจ `Host` (กัน DNS rebinding) · POST และ endpoint ส่วนตัวต้องมี token จากลิงก์ที่พิมพ์ตอนเปิด · ตรวจ `Origin`
+- **token ใน viewer (r19):** `GET /` **ไม่ฝัง token** ลงในหน้าแล้ว แผนที่และสถานะยังเปิดดูได้บน loopback แต่การอ่าน transcript และ media ต้องเปิดจากลิงก์ที่ `aw office` พิมพ์ (`?token=…`, แท็บเก็บใน sessionStorage) · โหมด console ยังฝัง `<meta>` แบบเดิม ซึ่งหมายความว่าโปรแกรมใดในเครื่องที่ยิง `127.0.0.1` ได้ก็อ่าน token ได้ · **ถ้าสงสัยว่า token รั่ว ให้ `aw office --rotate-token`** (token ใหม่จะถูกบันทึกหลัง server listen สำเร็จเท่านั้น ถ้า port ถูกใช้อยู่ token เดิมไม่เปลี่ยนและมีข้อความบอก)
+- **token คงเดิมข้าม restart (1.7.1)** — หนึ่ง token ต่อ workspace เก็บที่ `~/.agents-workflow/office-state/<id>/token.json` (ไฟล์ 0600, โฟลเดอร์ 0700 — โฟลเดอร์ state ของ server ที่ agent แบบ Standard อ่าน/เขียนไม่ได้) แท็บที่เปิดค้างไว้จึงใช้ต่อได้หลังรัน `aw office` ใหม่ · `aw office --rotate-token` สร้าง token ใหม่ (แท็บเก่าจะเห็นแถบ "office ถูกรีสตาร์ท/เปลี่ยน token — เปิดลิงก์ใหม่จาก terminal หรือรัน aw office" และข้อความที่พิมพ์ไว้ยังอยู่ · reload หน้าก็ได้ token ใหม่) · ถ้าโฟลเดอร์ state อยู่ในโฟลเดอร์ที่ agent เขียนได้ หรือเขียนไม่ได้ → ใช้ token ใหม่ทุกรอบเหมือนเดิม (fail closed) · *EN:* the token now survives a restart (one per workspace, kept 0600 in the server-private state folder); `aw office --rotate-token` makes a new one and old tabs get a clear restart/token-changed banner with the draft kept.
 - **"API" ใน office = ท่อ HTTP ภายในเครื่องสำหรับหน้า UI เท่านั้น ไม่ใช่ paid model API** — agent ทุกตัวรันผ่าน CLI ที่ login ด้วย subscription (`claude` = claude.ai, `codex` = ChatGPT) และตัด `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `OPENAI_API_KEY`, `CODEX_API_KEY` ออกจาก environment ทุกครั้ง · **ก่อนรันจริงทุกครั้งตรวจว่า CLI login แบบ subscription** (`claude auth status` / `codex login status`, cache ผลที่ผ่าน 10 นาทีใน `.office/cache/login.json`) — ทั้ง Console, `aw handoff continue`, ปุ่มสั่งงาน/`POST /api/request` และ `aw ask` ถ้า login ด้วย API key หรือไม่ได้ login จะปฏิเสธ (`not_logged_in`) และไม่เริ่ม worker · server ตรวจแบบ async และ warm cache ตอนเริ่ม จึงไม่ค้าง
 
 ## ใช้งาน
@@ -13,11 +64,13 @@
 ```bash
 aw office                       # เปิด http://127.0.0.1:4777/?token=… ในเบราว์เซอร์
 aw office --port 0 --no-open    # ให้ระบบเลือก port, ไม่เปิดเบราว์เซอร์
+aw office --rotate-token        # สร้าง token ใหม่ (แท็บเก่าต้องเปิดลิงก์ใหม่)
 aw ask --to taifoon --task "review src/auth.ts"           # มอบหมายผ่าน bridge (รอผล)
 aw ask --to phayu@codex --task "…" --own src/x.ts --no-wait
 aw ask --check <taskId> · aw ask --list
 aw persona add --id kanom --name "ขนม" --role "Data Analyst" --dry-run   # persona ใหม่ (ดู "Persona ใหม่และการขออนุมัติ")
 aw persona list · aw persona show kanom · aw persona remove kanom
+aw spawn --role phayu --engine claude --task "…" -- claude -p "…"   # (r19) persona CLI ที่ office มองเห็น (ดูด้านบน)
 aw handoff                      # เขียน .office/context/handoff.md ใหม่ — แค่นั้น ไม่เปิดอะไรต่อ
 aw handoff continue --to codex --role phayu                 # (คุณสั่งเอง) ส่งต่อให้ Codex ทำต่อ — ใน office session มาตรฐานจะเป็นการ์ดให้อนุมัติ
 aw doctor                       # ตรวจ Node, Python, login แบบ subscription, hooks
@@ -50,18 +103,23 @@ aw office --font /path/to/MyFont.ttf     # .ttf | .otf | .woff | .woff2, ไม�
 - แต่ละ engine ได้รูปแบบนี้ (ตรวจด้วยการรันจริงกับ CLI ที่ติดตั้ง 2026-12-01):
   - **Codex** — `codex exec --image <ไฟล์>` (และ `exec resume --image <ไฟล์>` สำหรับเทิร์นต่อ) · ตามด้วย `--json` เสมอ เพราะ `--image` รับหลายค่า จะได้ไม่กิน session id หรือ `-`
   - **Claude** — `claude -p --input-format stream-json`: stdin เป็น user message เดียวที่มี text + `image` block (base64) · รูปที่ใหญ่กว่า 3.75 MB (เพดาน 5 MB ต่อรูปของ API หลัง base64) ส่งเป็น path ใน prompt แทน + `--add-dir <โฟลเดอร์ uploads>` ให้ Read tool เปิดได้ (ทุก role มี Read)
+  - **Claude แบบ Full access** — input เป็น text ธรรมดา (ไม่มี image block) → ทุกไฟล์แนบรวมรูปส่งเป็น path ใน prompt + `--add-dir <โฟลเดอร์ uploads>` แล้ว model เปิดด้วย Read (ดู "รูปใน Full access" ด้านล่าง)
   - **Bridge** (`aw ask --attach <รูป>` หรือ `POST /api/request` `attachments: [uploadId]`) — คัดลอกรูปไปที่ `context/agent-bridge-packets/attachments/<taskId>-…/` (0600, gitignored) และใส่ใน packet `attachments: [{path, mime, bytes}]` · bridge ส่ง `--image` ให้ Codex และ `--add-dir` + ชื่อไฟล์ใน prompt ให้ Claude (เปิดด้วย Read)
 - รูปไม่ถูกส่งไปที่อื่นนอกจาก CLI ลูกในเครื่อง (ซึ่งส่งให้ผู้ให้บริการโมเดลของมันตามปกติ)
 
 **รูปที่ agent สร้าง** — office ตรวจจาก (1) Claude `Write`/`Edit`/`MultiEdit`/`NotebookEdit` ที่ path ลงท้ายด้วยนามสกุลรูป, (2) Codex `file_change` หรือ item ที่มี path ของไฟล์รูป, (3) path รูปที่ถูกพูดถึงในคำตอบสุดท้าย, (4) path รูปในคำตอบของ bridge worker — นับเฉพาะไฟล์ที่มีอยู่จริง เป็นรูปจริง (magic bytes) และอยู่ใน workspace root หรือโฟลเดอร์ใน `.code-workspace` (realpath, symlink ที่ชี้ออกนอกถูกปฏิเสธ)
 
 - chat stream ได้ `event: media` `{path, url, kind: "attached"|"produced", bytes, uploadId?}` · `path` เป็น path แบบ `/` สัมพัทธ์กับโฟลเดอร์ workspace (โฟลเดอร์ที่มี `.code-workspace`)
-- `GET /media/file?path=…` และ `GET /media/upload/:id` เสิร์ฟเฉพาะรูป (png/jpeg/webp/gif — ไม่มี svg) ใน workspace เท่านั้น, ไม่เกิน 25 MB, `nosniff` + CSP `default-src 'none'` · ใช้ได้ด้วย **signed URL** (`exp` + `sig` = HMAC-SHA256 ของ path+expiry ด้วย key ที่ derive จาก token ของรอบนั้น, อายุ 30 นาที, server restart แล้วลิงก์เดิมใช้ไม่ได้) ให้ `<img src>` ทำงานได้โดยไม่ต้องมี header หรือด้วย header `X-Office-Token` · ลิงก์หมดอายุขอใหม่ได้ที่ `POST /api/media/sign`
+- `GET /media/file?path=…` และ `GET /media/upload/:id` เสิร์ฟเฉพาะรูป (png/jpeg/webp/gif — ไม่มี svg) ใน workspace เท่านั้น, ไม่เกิน 25 MB, `nosniff` + CSP `default-src 'none'` · ใช้ได้ด้วย **signed URL** (`exp` + `sig` = HMAC-SHA256 ของ path+expiry ด้วย key ที่ derive จาก token ของ workspace, อายุ 30 นาที · 1.7.1: restart แล้วลิงก์ที่ยังไม่หมดอายุใช้ต่อได้, `--rotate-token` แล้วใช้ไม่ได้) ให้ `<img src>` ทำงานได้โดยไม่ต้องมี header หรือด้วย header `X-Office-Token` · ลิงก์หมดอายุขอใหม่ได้ที่ `POST /api/media/sign`
 - `chats.json` เก็บแค่ index ของ path (`media: [{path, kind, at}]`, ≤ 50 ต่อแชต, ไม่มี byte ของรูป) · `events.jsonl` ได้ event `media` ที่มีแค่นามสกุล/ขนาด **ไม่มีชื่อไฟล์**
+
+**รูปที่ Codex วาด (1.7.0)** — เครื่องมือสร้างรูปในตัวของ Codex บันทึกไฟล์ไว้ที่ `$CODEX_HOME/generated_images/<thread id>/` (นอก workspace) และ `codex exec --json` **ไม่มี event ของการสร้างรูปเลย** (ตรวจจริงกับ codex-cli 0.172.0: มีแค่ `thread.started` · rollout มี `item_completed` → `item.type: "Extension"`, `kind: "image_gen.generation"`, `savedPath`) office จึงรู้ thread ของรอบนั้นเอง (แชต Codex: `thread.started` · bridge worker: บรรทัด `session id:` แรกใน header ของ stderr artifact) แล้วดูเฉพาะโฟลเดอร์ของ thread นั้น เฉพาะไฟล์ที่เกิดหลังรอบเริ่ม คัดลอกไฟล์ปกติ (ไม่ตาม symlink) ที่ผ่าน magic bytes และไม่เกิน `media.maxServeBytes` ไปที่ `.office/generated/<ตัวอักษร 20 ตัวจาก hash>.<ext>` (0600, โฟลเดอร์ 0700 — ไม่มี thread id หรือชื่อไฟล์ของ Codex) แล้วแสดงในแชต · รูปจาก `aw ask` ไปโผล่ใน**แชตที่สั่ง** (agent id ของผู้สั่ง หรือแชต session) ด้วย และ `aw ask` พิมพ์ path ใต้ "🖼️ images" · Claude วาดรูปเองไม่ได้: อั่งเปา (Claude) ถูกบอกให้ขอ `timsum@codex` ผ่าน `aw ask` · ทุก agent ถูกบอกว่า "ใส่ path ของรูปในคำตอบ = แสดงให้ผู้ใช้เห็น" (รูปต้องอยู่ในโฟลเดอร์ workspace) · retention เดียวกับ uploads
 
 **Retention** — server ลบ upload ที่เก่ากว่า `media.retentionDays` (ค่าเริ่มต้น 14 วัน, `0` = ไม่ลบ) ทุกครั้งที่เปิด · ลบเองได้ด้วย `aw office --clean-uploads [--older-than 7d]` (ไม่ใส่ `--older-than` = ลบทั้งหมด; รวมสำเนาของ bridge)
 
 *EN:* Attach png/jpeg/webp/gif images (≤ 10 MB, ≤ 4 per message, configurable under `media` in `office/config.json`) with 📎, drag & drop or paste. Uploads are magic-byte checked and stored as `.office/uploads/<random id>.<ext>` (0600, folder 0700, gitignored; the original name is never stored). Codex receives them with `exec --image` (also on `exec resume`); Claude Standard receives base64 image blocks through `-p --input-format stream-json` (images over 3.75 MB go by path with `--add-dir`, read with the Read tool); Claude Full access (plain text input, 1.7.0) gets every attachment by path + `--add-dir` and opens it with Read; bridge requests (`aw ask --attach`, `POST /api/request` `attachments`) copy them next to the packet and the bridge passes `--image` / `--add-dir`. Images agents produce (Claude Write/Edit, Codex file changes, image paths in the final answer or in a bridge reply) that exist inside the workspace folders arrive as `event: media` on the chat stream and are served by `/media/file` / `/media/upload/:id` — images only, realpath-confined, size-capped, via 30-minute HMAC-signed URLs (or the `X-Office-Token` header). `chats.json` keeps a path index only; `events.jsonl` keeps extension + size, never a file name. Uploads older than `media.retentionDays` (default 14) are removed at server start; `aw office --clean-uploads [--older-than 7d]` removes them on demand. **Images may contain personal data — they stay on this machine.**
+
+*EN (1.7.0, Codex image generation):* Codex's built-in image tool saves to `$CODEX_HOME/generated_images/<thread id>/` (outside the workspace) and `codex exec --json` emits **no event for it** (verified on codex-cli 0.172.0; only the rollout has `item_completed` → `Extension` / `image_gen.generation` / `savedPath`). The office knows the run's own thread (Codex chat: `thread.started`; bridge worker: the first `session id:` line of its stderr artifact header), lists only that thread's folder, takes only files newer than the run, copies regular files (no symlinks) that pass the magic-byte and `media.maxServeBytes` checks into `.office/generated/<20 letters of a content hash>.<ext>` (0600 in a 0700 folder; no thread id or Codex file name), and shows them in the chat. An image from `aw ask` also appears in the **chat that asked** (the caller's agent id, else its session chat); `aw ask` prints its path under "🖼️ images". Claude cannot draw: the Claude orchestrator is told to ask `timsum@codex` through `aw ask`. Every agent is told "put an image's path in your reply to show it" (inside the workspace folders only). Same retention as uploads.
 
 ## โฟลเดอร์ที่อนุญาตและไฟล์ / Allowed folders and files (1.6, round 11)
 
@@ -322,7 +380,7 @@ Full access = agent ทำได้ทุกอย่างที่บัญช
 - ค่าจริงของโหมดอยู่ใน **state folder ของ server**: `~/.agents-workflow/office-state/<sha256(root)[:16]>/` (`access.json`, `queue.json`, `turns.json`, `grants/`, 0700/0600) — home จาก user database ไม่ใช่ `$HOME` · **ไม่อยู่ใน `.office/`** (chats.json ฯลฯ อยู่ใน workflow root ที่ agent แบบ write เขียนได้ และ server โหลด chats.json ตอนบูต จึงถือว่าไม่น่าเชื่อถือ)
 - `~/.agents-workflow` เป็น protected path ของทุก write turn (Claude deny rule + Codex profile — 1.7.0: `none` คือ Codex แบบ Standard **อ่านไม่ได้ด้วย**, bridge ด้วย) · ถ้า state folder ไปอยู่ในโฟลเดอร์ที่ agent เขียนได้ (เช่นผู้ใช้อนุญาตโฟลเดอร์แม่) → ปิด Full ทั้งหมด (`state_unsafe`)
 - record ของ Full **ผูกกับ** engine + role + cwd + engine session id ของแชต · ถ้ามีคนแก้ chats.json ให้แชต full ชี้ไป cwd/thread/role อื่น แชตนั้นกลับเป็น Standard
-- เปลี่ยนโหมดได้ทาง API ที่ตรวจ token + Origin + Host เท่านั้น ไม่มีคำสั่ง `aw`, env, proposal หรือไฟล์ใดที่เปิด Full ได้ · token ไม่ถูกเขียนลงไฟล์ ไม่อยู่ใน env ของ agent และไม่อยู่ใน log (อยู่ใน `index.html` และ URL ที่ `aw office` พิมพ์บน terminal — อย่า redirect output ของ `aw office` ไปไฟล์ใน workspace)
+- เปลี่ยนโหมดได้ทาง API ที่ตรวจ token + Origin + Host เท่านั้น ไม่มีคำสั่ง `aw`, env, proposal หรือไฟล์ใดที่เปิด Full ได้ · token ไม่ถูกเขียนลงไฟล์ใดที่ agent อ่านได้ (1.7.1: เก็บแค่ `token.json` 0600 ในโฟลเดอร์ state ของ server ข้างบน) ไม่อยู่ใน env หรือ argv ของ agent และไม่อยู่ใน log (อยู่ใน `index.html` และ URL ที่ `aw office` พิมพ์บน terminal — อย่า redirect output ของ `aw office` ไปไฟล์ใน workspace)
 - ขอบเขตจริงคือ **agent แบบ Standard เข้าถึง listener ไม่ได้** (ดู "Threat model ของ token"): Codex sandbox ไม่มี network (ตรวจจริงด้วย `curl` ใน smoke 1.7.0), Claude ไม่มี Bash ทั่วไป และ WebFetch (มีแค่โบนัส, GET อย่างเดียว) ถูกห้าม `localhost`/`127.0.0.1`/`[::1]`/`0.0.0.0` ด้วย deny rule
 
 ### ส่งข้อความระหว่างที่ agent ทำงาน / Messages while a chat works
@@ -377,9 +435,15 @@ Full access = agent ทำได้ทุกอย่างที่บัญช
 - `state.delegation = {claude: true, codex: true}`. The watcher links native Codex helpers to the parent Office session using full thread IDs.
 - The CLI bridge is unsupported from inside the Codex sandbox.
 
+## ออฟฟิศ S/M/L และงานศิลป์ / The office world and its art (1.8.0, r20)
+
+ออฟฟิศมี 3 ขนาด (S/M/L) และขยายหรือย่อเองตามจำนวนแมว มีห้องหัวหน้าแยกห้องพร้อมเตียง ลานต้นไม้ที่ต้นไม้แกว่ง ห้อง dev ห้องดีไซน์ QA และห้องสมุด ห้องพักที่มีเตียงหลายเตียง และสวนกลางคืน แมวใช้เฟอร์นิเจอร์ตามงานที่ทำ เช่น นั่งพิมพ์ที่โต๊ะจอคู่ วาดที่ขาตั้งภาพ อ่านที่โต๊ะอ่านหนังสือ ทดสอบที่ bench QA นอนบนเตียง นั่งม้านั่ง ดื่มน้ำ และขึ้นคอนแมว ส่วนอั่งเปาจะงีบที่โต๊ะก่อน แล้วค่อยไปนอนบนเตียงในห้องตัวเอง ถ้าเปิด reduced motion ภาพทั้งหมดจะหยุดนิ่ง ถ้าอยากใช้แผนที่แบบเดิม ให้ตั้ง `world.engine: "classic"`
+
+*EN:* Three world sizes, chosen from the cats in the office, drawn from one furniture atlas (`web/assets/sprites/world.png`, `manifest.json` `world`) by `web/worldart.js`. Layout data is `web/layouts/{s,m,l}.js` (generated by `tools/world/gen-layouts.mjs`). Art pipeline (dev only, never in the npm package): `tools/sprites/world/build_sheets.py` and `tools/sprites/cats/build_cats.py` rebuild the approved sheets from their `source/` folders (the large source atlases are git-ignored — how to restore / regenerate them: `tools/sprites/README.md`), then `python3 office/tools/sprites/import_packs.py` packs the atlas, copies the cat sheets and updates the manifest (`node office/tools/sprites/build.mjs` rebuilds only the fx sheet). Preview / QA: `?mock=1&scene=world&world=s|m|l`.
+
 ## ตั้งค่า
 
-- `office/config.json` — `port`, `maxConcurrentChats` (default 3), `roomByTask` (default `true`: แมวที่ทำงานอยู่ย้ายไปห้องตามประเภทงาน · `false` = อยู่โต๊ะประจำ), `roles.<role>.defaultEngine` (`claude` | `codex` | `auto` = CLI ที่ไม่ใช่ผู้เรียก), `lang` (`th` | `en`), `font` (เขียนโดย `aw office --font`), `media` (ไม่ใส่ = ค่าเริ่มต้น: `maxUploadBytes` 10485760, `maxAttachments` 4, `retentionDays` 14, `maxServeBytes` 26214400, `urlTtlSeconds` 1800) · `aw upgrade` ไม่เขียนทับ (เพิ่มเฉพาะ `lang`)
+- `office/config.json` — `mode` (`viewer` default | `console`), `externalIdleMinutes` (default 20), `bossSeats` (default 4, 1–6), `port`, `maxConcurrentChats` (default 3), `roomByTask` (default `true`: แมวที่ทำงานอยู่ย้ายไปห้องตามประเภทงาน · `false` = อยู่โต๊ะประจำ), `roles.<role>.defaultEngine` (`claude` | `codex` | `auto` = CLI ที่ไม่ใช่ผู้เรียก), `lang` (`th` | `en`), `font` (เขียนโดย `aw office --font`), `media` (ไม่ใส่ = ค่าเริ่มต้น: `maxUploadBytes` 10485760, `maxAttachments` 4, `retentionDays` 14, `maxServeBytes` 26214400, `urlTtlSeconds` 1800) · `aw upgrade` ไม่เขียนทับ (เพิ่มเฉพาะ `lang`)
 - `interconnect/model-budget-policy.local.json` — ของ bridge เอง: `limits.maxConcurrentCliWorkflows` (office ตั้งเป็น 3 ตอนติดตั้ง), `maxExecutionsPerTask`, `maxPremiumExecutionsPerTask` · ลบไฟล์เพื่อกลับไปค่าเดิมของ 1.5.0
 - hooks: `aw office --install` merge `office/claude-settings.office.json` เข้า `.claude/settings.json` (เก็บ permission/hook เดิม, รันซ้ำไม่เพิ่มซ้ำ, ไม่ทับ statusLine ที่คุณตั้งเอง) · ถอดด้วย `aw office --uninstall-hooks` · คำสั่ง hook ตรวจว่ามีไฟล์ด้วย `node -e` (ใช้ได้ทั้ง sh/bash/cmd/PowerShell) จึงไม่ทำอะไรเมื่อเปิด Claude ในโฟลเดอร์ที่ไม่มี office/ · `aw upgrade` แปลง hook แบบเก่า (`[ -f … ]`) ให้อัตโนมัติ
 - **Windows — PowerShell และ `bash`:** ใน PowerShell คำสั่ง `bash …` อาจเปิด **WSL** แทน Git Bash (คนละ filesystem/Node/CLI) · office, bridge และ `aw` **ไม่เรียก `bash` เลย** (spawn ตรงโดยไม่ใช้ shell) · ให้ agent และคุณใช้ `node …`, `python …`, `aw …` ตรงๆ แทนการห่อด้วย `bash -c` · template ไม่ allow `Bash(bash:*)` / `Bash(sh:*)` แล้ว
@@ -411,7 +475,8 @@ Full access = agent ทำได้ทุกอย่างที่บัญช
 ### Threat model ของ token
 
 - token สุ่มใหม่ทุกครั้งที่เปิด server ใช้กับ POST ทุกตัวและ GET ส่วนตัว (`/api/chats`, `/api/workspace`, `/api/skills`, chat stream)
-- **token กันได้แค่หน้าเว็บอื่นในเบราว์เซอร์ (drive-by / CSRF)** ไม่ได้กัน process อื่นในเครื่อง: `GET /` ฝัง token ไว้ใน `<meta>` ของหน้า และ `/api/state`, `/api/events` อ่านได้โดยไม่ต้องมี token — โปรแกรมใดก็ตามที่รันในเครื่องเดียวกันและเข้าถึง `127.0.0.1` ได้ ถือว่าใช้ office ได้เต็มสิทธิ์ (เท่ากับ user ที่รัน `aw office`)
+- **token กันได้แค่หน้าเว็บอื่นในเบราว์เซอร์ (drive-by / CSRF)** ไม่ได้กัน process อื่นในเครื่อง: โหมด console `GET /` ฝัง token ไว้ใน `<meta>` ของหน้า (viewer ไม่ฝัง — r19) และ `/api/state`, `/api/events` อ่านได้โดยไม่ต้องมี token — โปรแกรมใดก็ตามที่รันในเครื่องเดียวกันและเข้าถึง `127.0.0.1` ได้ ถือว่าใช้ office ได้เต็มสิทธิ์ (เท่ากับ user ที่รัน `aw office`) · สงสัยว่ารั่ว → `aw office --rotate-token`
+- viewer: transcript (`/api/transcript`, ส่วนที่ต้องมี token ของ `/api/events`) และ media ยังต้องมี token · `/api/state` สาธารณะมีแค่สรุปที่ redact แล้ว (ชื่อ session ≈28 ตัวอักษร, feed 3 บรรทัดล่าสุด) ไม่มี transcript
 - สิ่งที่กันข้ามเว็บ: bind `127.0.0.1` เท่านั้น · ตรวจ `Host` (กัน DNS rebinding) · ตรวจ `Origin` · ไม่ส่ง CORS header เลย (หน้าเว็บอื่นอ่าน token/สถานะไม่ได้) · ไม่รับ token ผ่าน query ใน POST
 - จึงไม่ควรเปิด office บนเครื่องที่มีผู้ใช้หลายคนที่ไม่ไว้ใจกัน
 - server ไม่ยอมเริ่มถ้าไม่ได้ระบุ workspace และโฟลเดอร์แม่ไม่มีไฟล์ `.code-workspace` (กันการเขียน `.office/` ลงใน template ของ package)

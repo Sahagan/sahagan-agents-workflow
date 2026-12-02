@@ -21,6 +21,9 @@ export const ACTIVE_WINDOW_MS = 90 * 1000;
 const FORGET_AFTER_MS = 60 * 60 * 1000; // hide finished/idle agents after 1h of silence (unless their session is open)
 export const FEED_MAX = 30;
 export const FILES_MAX = 50;
+// r20: every value an agent's `via` can take (the drawer shows O.t('dr.via.' + via); test/r20-carry.test.mjs keeps
+// this list, the emitters and both i18n dictionaries in step)
+export const AGENT_VIA = Object.freeze(['subagent', 'spawn', 'bridge', 'console', 'session', 'external']);
 const MEDIA_MAX = 20;
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
@@ -68,11 +71,18 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         report: '',
         doneAt: null,
         tt: newTaskState(),
+        source: null,
+        threadId: null,
+        firstPrompt: '',
+        ended: false,
       };
       agents.set(agentId, a);
     }
     if (role && role !== 'user' && role !== 'unassigned' && (a.role === 'unassigned' || a.role === ORCHESTRATOR)) a.role = role;
     if (!a.sessionId && ev.officeSessionId) a.sessionId = ev.officeSessionId;
+    // r19: where it runs (office wins: a resumed office thread stays office) + its own engine thread when top-level
+    if (ev.source && (!a.source || ev.source === 'office')) a.source = ev.source;
+    if (!a.threadId && ev.sessionId && (ev.sessionId === agentId || agentId === `codex-${ev.sessionId}`)) a.threadId = ev.sessionId;
     a.lastTs = ev.ts;
     return a;
   };
@@ -112,14 +122,23 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
 
   let code = null; // detail.code of the event being reduced (language-neutral id of a server placeholder text)
   let exitCode;
-  for (const ev of events) {
-    if (!ev || !ev.kind) continue;
+  // r19 dedupe: one Claude/Codex session id = at most one orchestrator cat. An office session's thread resumed from VS Code
+  // or a terminal (hook events keyed by the bare session id) joins the office cat that owns that thread.
+  const ownerOfThread = new Map();
+  for (const raw of events) {
+    if (!raw || !raw.kind) continue;
+    let ev = raw;
+    if (ev.role === ORCHESTRATOR && ev.officeSessionId && ev.sessionId && ev.agentId !== ev.sessionId && !ownerOfThread.has(ev.sessionId) && ['session_start', 'prompt', 'turn_start', 'tool_start', 'stop'].includes(ev.kind)) {
+      ownerOfThread.set(ev.sessionId, ev.agentId);
+    }
+    if (ev.sessionId && ev.agentId === ev.sessionId && ownerOfThread.has(ev.sessionId)) ev = { ...ev, agentId: ownerOfThread.get(ev.sessionId), officeSessionId: ev.officeSessionId || null };
     const d = ev.detail || {};
     code = typeof d.code === 'string' ? d.code : null;
     exitCode = typeof d.exitCode === 'number' ? d.exitCode : undefined;
     switch (ev.kind) {
       case 'session_start': {
         const a = touch(ev);
+        a.ended = false;
         if (!a.consoleTurn) setStatus(a, 'idle', ev.ts);
         break;
       }
@@ -136,6 +155,8 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       }
       case 'prompt': {
         const a = touch(ev);
+        a.ended = false;
+        if (!a.firstPrompt && ev.summary) a.firstPrompt = ev.summary;
         // the latest prompt is the task — except for a delegated teammate, whose task is the brief it got
         if (ev.summary && !(a.task && ['subagent', 'bridge'].includes(a.via))) a.task = ev.summary;
         a.activity = 'กำลังคิด…';
@@ -171,6 +192,17 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         break;
       }
       case 'status': {
+        // r19: SessionEnd of a VS Code / terminal session (hooks/claude-hook.mjs) → that cat leaves now
+        if (code === 'session_end' && d.ended) {
+          if (agents.has(ev.agentId)) {
+            const e = agents.get(ev.agentId);
+            e.ended = true;
+            e.endedAt = ev.ts;
+            e.lastTs = ev.ts;
+            if (!['done', 'error'].includes(e.status)) setStatus(e, 'idle', ev.ts);
+          }
+          break;
+        }
         const a = touch(ev);
         if (code === 'codex_turn_start') {
           a.turnId = d.turnId;
@@ -206,6 +238,9 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         break;
       }
       case 'subagent_done': {
+        // r19 (owner field report "อั่งเปาเต็มออฟฟิศ"): a completion with no spawn and no known agent never creates a cat —
+        // Claude Code's internal helpers fire a bare SubagentStop (empty agent_type) that used to become a new อั่งเปา
+        if (!agents.has(ev.agentId) && (d.via === 'subagent' || !registry[ev.agentId])) break;
         const a = touch(ev);
         const failed = typeof d.exitCode === 'number' && d.exitCode !== 0;
         a.activity = ev.summary || (failed ? `exit ${d.exitCode}` : 'เสร็จแล้ว');
@@ -290,6 +325,9 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
     }
     if (!a.via && a.agentId.startsWith('bridge-')) a.via = 'bridge';
   }
+  // r19: a child whose parent was given as a bare engine session id (spawn --parent-session / CLAUDE_CODE_SESSION_ID) that
+  // an office cat owns → that cat
+  for (const a of agents.values()) if (a.parentAgentId && !agents.has(a.parentAgentId) && ownerOfThread.has(a.parentAgentId)) a.parentAgentId = ownerOfThread.get(a.parentAgentId);
   const sessionOf = (a, seen = new Set()) => {
     if (a.sessionId || !a.parentAgentId || seen.has(a.agentId)) return a.sessionId;
     seen.add(a.agentId);
@@ -300,6 +338,28 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
     return a.sessionId;
   };
   for (const a of agents.values()) sessionOf(a);
+  // r20b (QA r20): a session that ENDED takes its delegation tree with it — a child (nested too) still marked running
+  // whose last event is not newer than the end never got its SubagentStop (e.g. an empty agent_type): it is settled
+  // (idle, ended) instead of "thinking" forever and pinning the office size. A live registered process is kept.
+  const endedAncestor = (a) => {
+    const seen = new Set([a.agentId]);
+    for (let p = agents.get(a.parentAgentId); p && !seen.has(p.agentId); p = agents.get(p.parentAgentId)) {
+      seen.add(p.agentId);
+      if (p.ended && p.endedAt) return p;
+    }
+    return null;
+  };
+  for (const a of agents.values()) {
+    if (!['working', 'thinking', 'waiting'].includes(a.status) || !a.parentAgentId) continue;
+    const reg = registry[a.agentId];
+    if (reg && reg.status === 'running' && reg.alive !== false) continue;
+    const end = endedAncestor(a);
+    if (!end || Date.parse(a.lastTs) > Date.parse(end.endedAt)) continue;
+    setStatus(a, 'idle', end.endedAt);
+    a.ended = true;
+    a.activityCode = 'session_end';
+    a.activity = 'session end';
+  }
   const nowIso = new Date(now).toISOString();
   for (const a of agents.values()) retype(a.tt, nowIso); // a switch held back by the hysteresis lands once it is due
 
@@ -345,6 +405,10 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       parentAgentId: a.parentAgentId,
       sessionId: a.sessionId || null,
       via: a.via,
+      source: a.source || (a.engine === 'codex' && !a.via ? 'codex' : null),
+      threadId: a.threadId || null,
+      firstPrompt: a.firstPrompt || '',
+      ended: a.ended || false,
       taskType: a.role === ORCHESTRATOR ? null : a.tt.type,
       taskSource: a.role === ORCHESTRATOR || !a.tt.type ? null : a.tt.source,
       index: counters[a.role],

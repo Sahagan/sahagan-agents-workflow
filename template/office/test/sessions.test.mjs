@@ -80,11 +80,11 @@ const ROLES = [
 const sess = (id, extra = {}) => ({ sessionId: id, chatId: id, agentId: `angpao-claude-${id.slice(5)}`, state: 'active', status: 'done', updatedAt: iso(T0), resumedAt: null, ...extra });
 const seatOf = (r, key) => r.seats.find((s) => s.key === key || s.agentId === key);
 
-test('seats: newest open session gets the head desk, the next one the meeting table; paused sleeps; ended is not drawn', () => {
+test('seats: newest open session gets the main boss desk, the next one a second boss desk (r19); paused sleeps; ended is not drawn', () => {
   const sessions = [sess('chat_new111', { updatedAt: iso(T0 + 1000), status: 'running' }), sess('chat_old111', { state: 'paused' }), sess('chat_end111', { state: 'ended' })];
   const r = assignSeats({ sessions, roles: ROLES, now: T0 + 2000 });
   assert.deepEqual(['room', 'seatId', 'pose'].map((k) => seatOf(r, 'session:chat_new111')[k]), ['head', 'head-1', 'work']);
-  assert.deepEqual(['room', 'pose'].map((k) => seatOf(r, 'session:chat_old111')[k]), ['meeting', 'sleep-desk']);
+  assert.deepEqual(['room', 'seatId', 'pose'].map((k) => seatOf(r, 'session:chat_old111')[k]), ['head', 'head-2', 'sleep-desk']);
   assert.equal(seatOf(r, 'session:chat_end111'), undefined);
 });
 

@@ -246,7 +246,7 @@ test('console turn (fake codex plants a separate git dir): quarantined at turn e
 
 test('bin/git-guard.mjs (bridge path): quarantines a listed new git dir inside --root only', { skip: NEED }, () => {
   const root = tmpWorkspace();
-  fs.mkdirSync(path.join(root, 'office'));
+  fs.mkdirSync(path.join(root, 'office'), { recursive: true });
   const b = base();
   try {
     const marker = path.join(b, 'marker');

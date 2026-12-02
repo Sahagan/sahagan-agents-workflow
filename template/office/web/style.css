@@ -205,16 +205,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--stage-bg);
   min-width: 0;
 }
-.stage-frame { position: relative; display: grid; place-items: center; min-height: 0; min-width: 0; width: 100%; overflow: hidden; }
+.stage-frame { position: relative; min-height: 0; min-width: 0; width: 100%; overflow: hidden; }
+/* r18: the canvas is a camera viewport. office.js sizes it to the frame (wide) or to the width (narrow) and draws
+   the office — letterboxed, with its pixel frame — inside it, so the map never spills over the panels below. */
 #office {
   display: block;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
-  border: 3px solid #000;
-  box-shadow: 0 0 0 3px var(--border-strong), 6px 6px 0 3px rgba(0, 0, 0, 0.35);
-  background: #000;
-  touch-action: manipulation;
+  image-rendering: pixelated;
+  background: var(--stage-bg);
+  touch-action: pan-y; /* office.js switches it to none once the map pans both ways */
 }
+#office:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.stage-frame[data-zoomed="true"] { outline: 2px solid var(--border-strong); outline-offset: -2px; }
 .mock-banner {
   align-self: center;
   font-size: 0.85rem;
@@ -261,7 +263,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .dock .gauges { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
   /* short laptop screens: keep the office big (cats are the hero) and let the column scroll to the dock */
   .stage { overflow-y: auto; }
-  .stage-frame { min-height: min(460px, 60vh); }
+  /* r18: the box (not the frame) holds the minimum, so the frame + canvas can never be taller than the box
+     and overlap the dock; the canvas is out of flow, so it never sizes the frame (no resize feedback) */
+  .stage-box { min-height: clamp(260px, 52vh, 460px); }
+  .stage-frame { flex: 1 1 0; }
+  #office { position: absolute; left: 0; top: 0; }
   .dock .bus-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); }
   .dock .bus-workers { flex-wrap: nowrap; }
   .dock .cta-block { display: flex; flex-direction: column; justify-content: center; }
@@ -573,11 +579,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (max-width: 1023px) {
   .stage { padding: var(--space-3) var(--space-3) var(--space-2); }
   /* narrow screens: the office keeps a minimum zoom so cats stay ≥ ~40px; swipe to pan */
-  .stage-frame { overflow-x: auto; overflow-y: hidden; place-items: center start; padding: 6px; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: thin; }
-  .stage-frame[data-pan="false"] { place-items: center; }
+  /* narrow screens: the map is full width at a legible zoom; drag to pan, pinch to zoom (office.js camera) */
+  .stage-frame { overscroll-behavior: contain; }
 }
 .pan-hint { display: none; margin: 0; font-size: 0.78rem; color: var(--text-muted); text-align: center; }
-@media (max-width: 1023px) { .stage-frame[data-pan="true"] ~ .pan-hint { display: block; } }
+@media (max-width: 1023px) { .stage-box:has(.stage-frame[data-pan="true"]) ~ .pan-hint { display: block; } }
 @media (max-width: 560px) {
   body { font-size: 15px; }
   .topbar { padding: var(--space-2) var(--space-3); }
@@ -741,7 +747,26 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .cs-hist-top { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; flex-wrap: wrap; }
 .cs-hist-title { font-size: 0.85rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-hist-empty { padding: var(--space-2); font-size: 0.85rem; }
+/* v1.7.1: the log + its "New messages" pill (shown only while the reader is scrolled up) */
+.cs-logwrap { position: relative; flex: 1; min-height: 180px; display: flex; flex-direction: column; }
+.cs-newpill {
+  position: absolute; left: 50%; bottom: var(--space-3); transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px; padding: 0 var(--space-3);
+  background: var(--cta-bg); color: var(--cta-fg);
+  border: 2px solid #000; border-radius: var(--radius);
+  font: inherit; font-size: 0.82rem; font-weight: 700; white-space: nowrap; cursor: pointer;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  animation: cs-newpill-in var(--dur-fast) steps(2, end);
+  z-index: 1;
+}
+.cs-newpill:hover { background: var(--cta-bg-hover); }
+.cs-newpill:active { transform: translate(-50%, 1px); box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45); }
+.cs-newpill-ico { display: inline-flex; }
+@keyframes cs-newpill-in { from { transform: translate(-50%, 6px); opacity: 0; } to { transform: translateX(-50%); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cs-newpill { animation: none; } }
 .cs-log {
+  position: relative; /* children's offsetTop is measured from the log (scroll anchor) */
   flex: 1; min-height: 180px;
   display: flex; flex-direction: column; gap: var(--space-2);
   padding: var(--space-2); background: var(--bg-2);
@@ -1004,6 +1029,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .cs-media[data-engine="codex"] { border-left-color: var(--codex-line); }
 .cs-media-from { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 700; color: var(--text-muted); }
+.cs-media-by { font-weight: 500; }
 .cs-figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
 .cs-figcap { font-size: 0.75rem; font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
 .cs-thumb-broken {
@@ -1154,7 +1180,67 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* stage overlays */
 .stage-box { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-@media (min-width: 1024px) { .stage-box { flex: 1; } }
+@media (min-width: 1024px) {
+  .stage-box { flex: 1 1 0; container-type: inline-size; container-name: stagebox; }
+  /* r18: the "อั่งเปาหลับอยู่" card no longer covers the map — it docks beside it (wide box) or above it */
+  .stage-box:has(> .stage-card-side:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); grid-template-rows: minmax(0, 1fr); gap: var(--space-3); align-items: stretch;
+  }
+  .stage-box > .stage-card-side { position: static; width: auto; max-height: none; min-height: 0; overflow-y: auto; animation-name: card-side-in; }
+  .stage-box:has(> .stage-card-side:not([hidden])) > .stage-frame { height: 100%; }
+}
+@container stagebox (max-width: 820px) {
+  .stage-box:has(> .stage-card-side:not([hidden])) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .stage-box > .stage-card-side { order: -1; max-height: 46%; padding: var(--space-3); gap: var(--space-2); }
+  .stage-box > .stage-card-side .sleep-list { flex-direction: row; flex-wrap: wrap; }
+  .stage-box > .stage-card-side .sleep-item { flex: 1 1 220px; width: auto; }
+}
+
+/* r18: map camera controls (zoom in / out / whole office) and the "Following: <cat>" chip */
+.map-ctl {
+  position: absolute; right: var(--space-2); bottom: var(--space-2); z-index: 2;
+  display: flex; flex-direction: column; gap: var(--space-1);
+}
+.map-btn, .map-chip-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  background: var(--surface); color: var(--text);
+  border: 2px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font: inherit; cursor: pointer;
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+.map-btn { width: 36px; height: 36px; padding: 0; }
+.map-btn svg { width: 16px; height: 16px; fill: currentColor; }
+.map-btn:hover, .map-chip-btn:hover { background: var(--surface-3); }
+.map-btn:active, .map-chip-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45); }
+.map-btn[aria-disabled="true"] { color: var(--text-faint); background: var(--surface-2); cursor: default; box-shadow: none; transform: none; }
+.map-follow {
+  position: absolute; left: var(--space-2); bottom: var(--space-2); z-index: 2;
+  max-width: calc(100% - 36px - 3 * var(--space-2));
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: 4px 4px 4px var(--space-3);
+  background: var(--surface); color: var(--text);
+  border: 2px solid var(--gold); border-radius: var(--radius);
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-size: 0.85rem;
+}
+.map-follow[hidden] { display: none; }
+.map-follow-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-follow-lbl { color: var(--text-muted); }
+.map-follow-role { color: var(--text-muted); font-size: 0.78rem; }
+.map-follow-role::before { content: "· "; }
+.map-chip-btn { flex: none; min-height: 32px; padding: 0 var(--space-2); font-size: 0.82rem; font-weight: 700; }
+.map-chip-btn svg { width: 12px; height: 12px; fill: currentColor; }
+.map-chip-x { width: 32px; padding: 0; }
+@media (pointer: coarse) {
+  .map-btn { width: 44px; height: 44px; }
+  .map-chip-btn { min-height: 44px; }
+  .map-chip-x { width: 44px; }
+  .map-follow { max-width: calc(100% - 44px - 3 * var(--space-2)); }
+}
+@media (max-width: 560px) {
+  .map-follow-lbl, .map-follow-role { display: none; }
+}
 .stage-card {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5;
   width: min(440px, calc(100% - 32px)); max-height: calc(100% - 24px); overflow-y: auto;
@@ -1981,3 +2067,276 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .cs-q .cs-user-sub { opacity: 1; }
 .cs-note-soft { align-self: stretch; border-color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .cs-accmode { transition: none; } }
+
+/* ======================================================================================================
+ * r19 — VIEWER MODE (office/config.json "mode": "viewer", the default): the office only shows what each cat does.
+ * Every control that starts / stops / steers / ends / hands off / approves / changes access is hidden here (the server
+ * also answers 403 "viewer mode"). Structural only — ติ่มซำ polishes the look.
+ * ====================================================================================================== */
+:root {
+  /* r19 source badges (ติ่มซำ): white text is ≥ 5.3:1 on each (WCAG AA), in both themes */
+  --src-office: #6a48f0;
+  --src-vscode: #1a5fd6;
+  --src-cli: #3a3f4b;
+  --src-codex: #0b7a53;
+  --src-fg: #ffffff;
+  --src-edge: #0b0a12;
+}
+[data-mode="viewer"] #advBtn,
+[data-mode="viewer"] #advMenu,
+[data-mode="viewer"] #foldersBtn,
+[data-mode="viewer"] #sbNew,
+[data-mode="viewer"] #sbNewMenu,
+[data-mode="viewer"] #sbTalk,
+[data-mode="viewer"] #emptyStart,
+[data-mode="viewer"] #emptyCodexHint,
+[data-mode="viewer"] #emptyCard label:has(input[name="newEngine"]),
+[data-mode="viewer"] #sleepCard,
+[data-mode="viewer"] #handoffBtn,
+[data-mode="viewer"] #tab-chat,
+[data-mode="viewer"] .dr-ses-actions,
+[data-mode="viewer"] .dr-actions #drStop,
+[data-mode="viewer"] .dr-actions #drContinue,
+[data-mode="viewer"] #drStopWhy,
+[data-mode="viewer"] #drContinueWhy,
+[data-mode="viewer"] #drOpenAdv,
+[data-mode="viewer"] #drInject,
+[data-mode="viewer"] #console,
+[data-mode="viewer"] #requestDialog,
+[data-mode="viewer"] #handoffDialog,
+[data-mode="viewer"] #endDialog,
+[data-mode="viewer"] #fullDialog,
+[data-mode="viewer"] .sb-more,
+[data-mode="viewer"] .sb-row-actions,
+[data-mode="viewer"] .toast-proposal,
+[data-mode="viewer"] .toast-access,
+[data-mode="viewer"] .agent-actions {
+  display: none !important;
+}
+
+/* ======================================================================================================
+ * r19 polish (ติ่มซำ) — source badges · viewer shell (session strip, no empty slots, empty state) · transcript reader ·
+ * the "All cats" monitor · 375 px header. Tokens only; pixel look = square corners, hard 1–2 px shadows, crisp icons.
+ * ====================================================================================================== */
+
+/* --- where a session runs: pixel icon + short label (util.js O.sourceBadge; the canvas tags use the same bitmaps) --- */
+.src-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 6px 0 5px; min-height: 18px;
+  border-radius: 2px;
+  font-size: 0.72rem; font-weight: 700; line-height: 18px; letter-spacing: 0.01em;
+  color: var(--src-fg); background: var(--src-cli);
+  box-shadow: 1px 1px 0 var(--src-edge);
+  white-space: nowrap; vertical-align: middle; flex: none;
+}
+.src-badge svg { display: block; flex: none; }
+.src-badge[data-src="office"] { background: var(--src-office); }
+.src-badge[data-src="vscode"] { background: var(--src-vscode); }
+.src-badge[data-src="cli"] { background: var(--src-cli); }
+.src-badge[data-src="codex"] { background: var(--src-codex); }
+.src-badge-sm { min-height: 16px; line-height: 16px; font-size: 0.68rem; padding: 0 5px 0 4px; gap: 3px; }
+:root[data-font="custom"] .src-badge { font-size: max(12px, 0.72rem); }
+#drSource { margin: 0; }
+#drSource[hidden] { display: none; }
+
+/* --- viewer shell: hide what has no job here and let the rest close up (no leftover holes) --- */
+[data-mode="viewer"] #tab-team,
+[data-mode="viewer"] #panel-team,
+[data-mode="viewer"] .sb-pick,
+[data-mode="viewer"] .sb-actions,
+[data-mode="viewer"] #teamScope,
+[data-mode="viewer"] .dock .cta-block,
+[data-mode="viewer"] .hint-console { display: none !important; }
+:root:not([data-mode="viewer"]) .hint-viewer,
+:root:not([data-mode="viewer"]) .sb-strip-wrap,
+:root:not([data-mode="viewer"]) #tab-monitor { display: none !important; }
+@media (min-width: 1024px) {
+  /* two blocks fill the dock row (usage · Office Bus) — no empty third slot */
+  [data-mode="viewer"] .dock { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  [data-mode="viewer"] .dock .block { padding: var(--space-2) var(--space-3); }
+  [data-mode="viewer"] .stage { gap: var(--space-2); }
+}
+
+/* the session strip (viewer): one chip per open session, scrolls sideways on a phone */
+[data-mode="viewer"] .session-bar { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-2); }
+[data-mode="viewer"] .session-bar[hidden] { display: none; }
+.sb-strip-wrap { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 1; }
+.sb-strip-label { flex: none; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.sb-strip {
+  list-style: none; margin: 0; padding: 2px 2px 4px; display: flex; gap: var(--space-2);
+  min-width: 0; overflow-x: auto; scrollbar-width: thin; overscroll-behavior-x: contain;
+}
+.sb-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; max-width: 320px;
+  padding: 0 var(--space-2); font: inherit; font-size: 0.84rem; color: var(--text);
+  background: var(--surface-2); border: 2px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.4); cursor: pointer; white-space: nowrap;
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+.sb-chip:hover { background: var(--surface-3); }
+.sb-chip:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.4); }
+.sb-chip:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.sb-chip[data-state="paused"] { color: var(--text-muted); border-style: dashed; }
+.sb-chip-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .sb-chip { min-height: 44px; } }
+
+/* empty office (viewer): a quiet line under the map — never a card over it */
+.viewer-empty {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin: 0;
+  padding: var(--space-2) var(--space-3); font-size: 0.9rem; text-align: center;
+  background: var(--surface); color: var(--text); border: 2px dashed var(--border-strong); border-radius: var(--radius);
+}
+.viewer-empty[hidden] { display: none; }
+.viewer-empty strong { color: var(--gold); }
+.viewer-empty-art { width: 10px; height: 10px; flex: none; background: var(--gold); box-shadow: 3px 3px 0 var(--claude-bg); }
+
+/* --- the drawer in viewer mode: the reader is the main thing, at the top, as tall as the drawer allows --- */
+[data-mode="viewer"] .dr-body { gap: var(--space-3); }
+[data-mode="viewer"] .dr-sec-reader { order: -1; }
+[data-mode="viewer"] .dr-actions { padding-top: 0; }
+.dr-reader {
+  max-height: none; min-height: 180px; height: min(56vh, 620px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--space-2); background: var(--bg-2);
+  border: 2px solid var(--border); border-radius: var(--radius);
+}
+.dr-reader:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.rd-head { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); min-width: 0; }
+.rd-head[hidden] { display: none; }
+.rd-head-main { display: flex; flex-direction: column; min-width: 0; }
+.rd-head-title { font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-head-sub { font-size: 0.76rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.rd-item { font-size: 0.86rem; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.rd-who { display: block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; color: var(--text-muted); margin: 0 2px 2px; }
+.rd-bubble { padding: 6px var(--space-3); border: 2px solid var(--border); border-radius: var(--radius); box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.3); }
+.rd-user { align-self: flex-end; max-width: 88%; text-align: left; }
+.rd-user .rd-who { text-align: right; }
+.rd-user .rd-bubble { background: var(--surface-3); border-color: var(--gold); }
+.rd-user .rd-text { margin: 0; white-space: pre-wrap; }
+.rd-assistant { align-self: flex-start; max-width: 96%; }
+.rd-assistant .rd-bubble { background: var(--surface); }
+.rd-assistant .rd-md > :first-child { margin-top: 0; }
+.rd-assistant .rd-md > :last-child { margin-bottom: 0; }
+/* a run of tool calls = one collapsible row */
+.rd-tools { align-self: stretch; }
+.rd-tools-box { border: 1px dashed var(--border-strong); border-radius: var(--radius); background: transparent; }
+.rd-tools-sum {
+  display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px var(--space-2);
+  font-size: 0.78rem; color: var(--text-muted); cursor: pointer; list-style: none;
+}
+.rd-tools-sum::-webkit-details-marker { display: none; }
+.rd-tools-sum::before { content: "▸"; font-size: 0.7rem; color: var(--text-faint); transition: transform var(--dur-fast); }
+.rd-tools-box[open] > .rd-tools-sum::before { transform: rotate(90deg); }
+.rd-tools-sum:hover { color: var(--text); }
+.rd-tools-sum:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; }
+.rd-tools-icon { display: inline-flex; color: var(--text-faint); }
+.rd-tools-count { font-weight: 700; flex: none; }
+.rd-tools-last { flex: 1; min-width: 0; font-family: var(--mono); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-tools-tally { flex: none; font-weight: 700; }
+.rd-tools-tally[data-state="ok"] { color: var(--stx-working); }
+.rd-tools-tally[data-state="fail"] { color: var(--stx-error); }
+.rd-tools-list { list-style: none; margin: 0; padding: 0 var(--space-2) 6px; display: flex; flex-direction: column; gap: 2px; }
+.rd-tool { display: flex; gap: 6px; align-items: baseline; font-size: 0.76rem; color: var(--text-muted); min-width: 0; }
+.rd-tool-name { flex: none; color: var(--text); }
+.rd-tool-args { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.rd-ok { flex: none; }
+.rd-ok[data-ok="ok"] { color: var(--stx-working); }
+.rd-ok[data-ok="fail"] { color: var(--stx-error); }
+/* a subagent spawn stands out: who was called */
+.rd-spawn {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 3px var(--space-2); font-size: 0.8rem;
+  background: var(--surface-2); border: 2px solid var(--st-thinking); border-radius: var(--radius);
+}
+.rd-spawn-icon { display: inline-flex; color: var(--st-thinking); }
+.rd-spawn-lbl { font-weight: 700; flex: none; }
+.rd-image { align-self: flex-start; }
+.rd-image-btn { display: block; padding: 0; border: 2px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); cursor: zoom-in; box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.3); }
+.rd-image-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.rd-image img { display: block; max-width: min(100%, 320px); max-height: 240px; image-rendering: auto; }
+.rd-note { align-self: center; font-size: 0.74rem; }
+.rd-more { display: block; margin: 0 auto var(--space-2); }
+.rd-pill { position: sticky; bottom: var(--space-2); display: block; margin: calc(-1 * var(--space-5)) auto 0; z-index: 1; box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45); }
+.rd-pill[hidden] { display: none; }
+
+/* --- "All cats" monitor (web/monitor.js) --- */
+.mon-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.mon-seg { display: inline-flex; flex-wrap: wrap; gap: 0; border: 2px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.mon-f {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 var(--space-2);
+  font: inherit; font-size: 0.78rem; font-weight: 600; color: var(--text-muted);
+  background: var(--surface); border: 0; border-right: 1px solid var(--border); cursor: pointer;
+}
+.mon-f:last-child { border-right: 0; }
+.mon-f:hover { color: var(--text); background: var(--surface-2); }
+.mon-f[aria-pressed="true"] { color: var(--text); background: var(--surface-3); box-shadow: inset 0 -3px 0 var(--gold); }
+.mon-f:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+@media (pointer: coarse) { .mon-f { min-height: 44px; } }
+.mon-summary { margin: 0; font-size: 0.78rem; }
+.mon-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.mon-group { display: flex; flex-direction: column; gap: 4px; }
+.mon-ghead { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 2px; font-size: 0.8rem; color: var(--text-muted); }
+.mon-gtitle { flex: 1; min-width: 0; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mon-row {
+  --indent: 0px;
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);
+  width: calc(100% - var(--indent)); margin-left: var(--indent); min-height: 52px; padding: 6px var(--space-2);
+  font: inherit; text-align: left; color: var(--text);
+  background: var(--surface); border: 2px solid var(--border); border-left: 4px solid var(--st-idle); border-radius: var(--radius);
+  cursor: pointer; transition: background var(--dur-fast), transform var(--dur-fast);
+}
+.mon-row:hover { background: var(--surface-2); }
+.mon-row:active { transform: translate(1px, 1px); }
+.mon-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.mon-row[data-depth="1"] { --indent: 14px; }
+.mon-row[data-depth="2"] { --indent: 28px; }
+.mon-row[data-depth="3"] { --indent: 42px; }
+.mon-row[data-orch="true"] { background: var(--surface-2); border-color: var(--border-strong); }
+.mon-row[data-context="true"] { opacity: 0.6; }
+.mon-row[data-bucket="working"] { border-left-color: var(--st-working); }
+.mon-row[data-bucket="waiting"] { border-left-color: var(--st-waiting); }
+.mon-row[data-bucket="error"] { border-left-color: var(--st-error); }
+.mon-row[data-bucket="done"] { border-left-color: var(--st-done); }
+.mon-av { width: 32px; height: 32px; image-rendering: pixelated; }
+.mon-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mon-line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mon-name { flex: none; font-size: 0.88rem; }
+.mon-job { min-width: 0; flex: 0 1 auto; font-size: 0.74rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon-line1 .engine-chip, .mon-line1 .src-badge { flex: none; }
+.mon-line2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: 0.78rem; }
+.mon-state { display: inline-flex; align-items: center; gap: 5px; flex: none; font-weight: 700; }
+/* status as TEXT needs its own tokens: the dot colours are too light on the light theme (≥ 4.5:1 here, both themes) */
+:root { --stx-working: var(--st-working); --stx-waiting: var(--st-waiting); --stx-error: var(--st-error); --stx-done: var(--st-done); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) { --stx-working: #13763f; --stx-waiting: #8a6100; --stx-error: #b52424; --stx-done: #136594; }
+}
+:root[data-theme="light"] { --stx-working: #13763f; --stx-waiting: #8a6100; --stx-error: #b52424; --stx-done: #136594; }
+.mon-state[data-bucket="working"] { color: var(--stx-working); }
+.mon-state[data-bucket="waiting"] { color: var(--stx-waiting); }
+.mon-state[data-bucket="error"] { color: var(--stx-error); }
+.mon-state[data-bucket="done"] { color: var(--stx-done); }
+.mon-state[data-bucket="idle"] { color: var(--text-muted); }
+.mon-act { min-width: 0; color: var(--text-muted); font-family: var(--mono); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon-dur { align-self: start; font-size: 0.72rem; color: var(--text-faint); white-space: nowrap; padding-top: 2px; }
+.mon-empty { margin: 0; }
+@media (max-width: 560px) {
+  .mon-job { display: none; }
+  .mon-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
+  .mon-av { width: 28px; height: 28px; }
+}
+
+/* --- phones (r18 QA): the header buttons covered the logo + project name at 375 px — the actions wrap to their own row --- */
+@media (max-width: 480px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .brand { flex: 1 1 auto; }
+  .topbar-actions { margin-left: auto; flex-wrap: nowrap; }
+}
+
+/* viewer drawer: the session card shrinks to its team (the reader header carries the title, source and start time) */
+[data-mode="viewer"] #drSession .dr-sec-title:first-child,
+[data-mode="viewer"] #drSession .dr-ses-title,
+[data-mode="viewer"] #drSession .dr-ses-meta { display: none; }
+[data-mode="viewer"] #drSession .dr-ses-card { padding: var(--space-2) var(--space-3); }
+[data-mode="viewer"] #drSession .dr-ses-team { max-height: 112px; overflow-y: auto; overscroll-behavior: contain; }
