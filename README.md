@@ -12,7 +12,7 @@
 
 ---
 
-## What's new in 1.9.0
+## What's new in 1.9
 
 - **Desktop connector (MCP) for people who don't use a terminal.** Claude Desktop and the Codex desktop app can now work in the same workspace as Claude Code and Codex CLI: the same identity (Angpao), task log, memory and handoff. See [Desktop connector](#desktop-connector-claude-desktop--codex-desktop).
 - **Codex keeps the Angpao identity after compaction.** `AGENTS.md` and `CLAUDE.md` share one core: identity, session start, task-log rules, and re-anchoring after compaction. Codex also gets `developer_instructions` that send it back to `AGENTS.md` when its context is compacted. Both runtimes write the task log through one helper, `scripts/task_log.py` (`append`, `latest --open`, `check`), which validates and locks each entry.
