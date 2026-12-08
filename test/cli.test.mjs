@@ -75,6 +75,51 @@ test('aw upgrade: merges .claude/settings.json (user permission + statusLine kep
   }
 });
 
+test('aw upgrade installs the shared session protocol and preserves existing workflow data', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    const init = aw(['init', 'session', parent, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills'], parent);
+    assert.equal(init.status, 0, init.stderr);
+    const wf = path.join(parent, 'workspace-session', 'agents-workflow');
+    const read = (file) => fs.readFileSync(path.join(wf, file), 'utf8');
+    const managed = {
+      'AGENTS.md': '# Previous Codex entrypoint\n',
+      'CLAUDE.md': '# Previous Claude Code entrypoint\n',
+      '.codex/config.toml': 'model_reasoning_effort = "low"\n',
+    };
+    const userData = {
+      'projects/task-log.jsonl': '{"taskId":"TEST-1","status":"in_progress"}\n',
+      'projects/README.md': '# User task log notes\n',
+      'context/session-state.json': '{"taskId":"TEST-1"}\n',
+      'memories/MEMORY.md': '# User memory\n',
+    };
+    for (const [file, content] of Object.entries({ ...managed, ...userData })) {
+      fs.writeFileSync(path.join(wf, file), content);
+    }
+    fs.unlinkSync(path.join(wf, 'scripts/task_log.py'));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.ok(fs.existsSync(path.join(wf, 'scripts/task_log.py')));
+    assert.match(read('.codex/config.toml'), /^developer_instructions = """/m);
+    const core = (file) => read(file).split('## แกนกลางของทีม\n')[1]?.split('\n## เครื่องมือ ')[0];
+    assert.match(core('AGENTS.md'), /task_log\.py append/);
+    assert.equal(core('AGENTS.md'), core('CLAUDE.md'));
+    for (const skill of ['session-start', 'session-end']) {
+      const file = `skills/${skill}/SKILL.md`;
+      const codex = read(`.agents/${file}`);
+      assert.equal(codex, read(`.claude/${file}`));
+      assert.match(codex, /^---\nname: .+\n[\s\S]+?\n---\n\n> \*\*Response Language: English\*\*/);
+      assert.match(codex, /task_log\.py/);
+    }
+    const backup = fs.readdirSync(wf).find((dir) => dir.startsWith('.upgrade-backup-'));
+    assert.ok(backup, 'managed-file backup');
+    for (const [file, content] of Object.entries(managed)) assert.equal(read(path.join(backup, file)), content);
+    for (const [file, content] of Object.entries(userData)) assert.equal(read(file), content);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 // ─── Round 6: workspace language + bring-your-own font ───────────────────────────────────────────
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -183,9 +228,11 @@ test('npm pack ships no font binaries (and package.json excludes them)', () => {
   const files = JSON.parse(r.stdout)[0].files.map((f) => f.path);
   assert.ok(files.length > 50);
   assert.deepEqual(files.filter((f) => /\.(ttf|otf|ttc|woff2?)$/i.test(f)), []);
-  // images: only the shipped sprites / tiles / pool cats — never uploads, produced media, per-workspace
-  // custom sprites (aw office --draw) or test images
-  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/pool\/pool-[a-z]+)\.png$/.test(f)), []);
+  // images: only the shipped sprites / tiles / pool cats + the baked high-rise world layers
+  // (web/assets/world/highrise/{S,M,L}-{day,night}-{base,over}.png, baked from the approved art by
+  // tools/world/bake-highrise.py) — never uploads, produced media, per-workspace custom sprites
+  // (aw office --draw) or test images
+  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/pool\/pool-[a-z]+|world\/highrise\/[SML]-(day|night)-(base|over))\.png$/.test(f)), []);
   assert.ok(!files.some((f) => f.includes('/sprites/custom/')), 'custom sprites are per workspace');
   assert.ok(!files.some((f) => /(^|\/)(\.office|uploads)\//.test(f)));
 });
@@ -275,9 +322,9 @@ test('aw persona: add (dry-run / --yes) → list / show / remove through the wor
     assert.match(r.stdout, /Would write:/);
     assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
     const env = { ...process.env, OFFICE_SESSION_ID: 'chat_abcd1234', OFFICE_AGENT_ID: 'angpao-claude-x', OFFICE_WORKSPACE: wf };
-    // r19: a new workspace is in viewer mode → an office env acts like outside the office (no card nobody could approve)
+    // v1.9.0: config.json no longer has a 'mode' key; default = viewer, so office env acts like outside the office.
     const cfgFile = path.join(wf, 'office', 'config.json');
-    assert.equal(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).mode, 'viewer');
+    assert.ok(!('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8'))), 'mode key absent (v1.9.0 — viewer is the implicit default)');
     r = spawnSync(process.execPath, [CLI, ...add, '--dry-run'], { cwd: wf, encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Would write:/);
@@ -334,6 +381,31 @@ test('aw init / upgrade: .claude/agents names and CLAUDE.md examples follow --la
     for (const [f, n] of Object.entries(EN)) assert.equal(nameOf(th, f), n);
     assert.equal(aw(['upgrade', th, '--yes', '--lang', 'th', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent).status, 0);
     for (const [f, n] of Object.entries(TH)) assert.equal(nameOf(th, f), n);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('aw upgrade removes obsolete v1.9.0 console files and migrates office/config.json', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    // plant stale console files from v1.8.x
+    const stale = ['office/web/console.js', 'office/web/proposals.js', 'office/web/chatscroll.js', 'office/lib/chat.mjs'];
+    for (const f of stale) {
+      fs.mkdirSync(path.dirname(path.join(wf, f)), { recursive: true });
+      fs.writeFileSync(path.join(wf, f), '// stale v1.8.x console file');
+    }
+    // add legacy mode key to config.json
+    const cfgFile = path.join(wf, 'office', 'config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, mode: 'viewer' }, null, 2));
+    assert.ok('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8')));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    for (const f of stale) assert.ok(!fs.existsSync(path.join(wf, f)), `${f} should be deleted`);
+    assert.ok(!('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8'))), 'mode key removed from office/config.json');
   } finally {
     fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

@@ -2,8 +2,8 @@
 // Spawn wrapper — makes every sub-agent visible to the office.
 //
 //   node office/bin/spawn.mjs --role phayu --engine claude|codex --task "…" [--parent <agentId>] [--parent-session <id>]
-//        [--agent-id <id>] [--session <chat_id>] [--depth N] [--cwd <dir>] [--workspace <root>] [--tee] [--stdin] [--console-turn]
-//        [--skip-login-check] [--no-office-hooks] -- <command…>
+//        [--agent-id <id>] [--session <id>] [--depth N] [--cwd <dir>] [--workspace <root>] [--tee] [--stdin]
+//        [--task-id <taskId>] [--over-budget "<reason>"] [--skip-login-check] [--no-office-hooks] -- <command…>
 //   (`aw spawn …` is the same command)
 //
 // r19 — usable from a VS Code / terminal อั่งเปา (viewer mode needs no approval):
@@ -18,8 +18,7 @@
 //   lifecycle (spawn / done), so a late rollout scan can never reopen a finished run
 // - stdin stays closed unless --stdin (works under run_in_background)
 //
-// Office Console turns and terminal handoffs run their CLI here. Native subagents and bridge workers
-// have their own lifecycle events.
+// Native subagents and bridge workers have their own lifecycle events.
 //
 // - sets OFFICE_ROLE / OFFICE_AGENT_ID / OFFICE_ENGINE / OFFICE_PARENT_AGENT_ID / OFFICE_DEPTH / OFFICE_SESSION_ID
 //   for the child. OFFICE_SESSION_ID (the อั่งเปา session that summoned this agent) is inherited by everything
@@ -27,8 +26,8 @@
 // - removes paid-API env vars (cost rule) and checks the CLI is logged in with a subscription
 // - stdin closed (same as `< /dev/null`) unless --stdin pipes ours through (prompts never go in argv)
 // - stdout+stderr → .office/logs/<agentId>.log (raw, local only, gitignored)
-// - registers in .office/agents.json; the Console manages its own turn events
-// - exits with the child's exit code
+// - registers in .office/agents.json; records started/finished in the bridge ledger
+// - exits with the child's exit code (non-zero when the task-id cap is reached and no --over-budget)
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -42,9 +41,8 @@ import { codexOwnersDir } from '../lib/codex-ingest.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { briefTopic } from '../lib/title.mjs';
 
-const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'console-turn', 'no-office-hooks'] });
+const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'no-office-hooks'] });
 const cmd = args.rest;
-const consoleTurn = args['console-turn'];
 if (!args.role || !cmd.length) {
   console.error('usage: spawn.mjs --role <angpao|phayu|taifoon|timsum|bonus> --engine <claude|codex> --task "…" -- <command…>');
   process.exit(2);
@@ -52,6 +50,45 @@ if (!args.role || !cmd.length) {
 
 const root = workspaceRoot(args.workspace);
 const p = officePaths(root);
+
+// ---- budget ledger (same file + format as scripts/agent_bridge.py) --------------------------------
+const taskId = typeof args['task-id'] === 'string' ? args['task-id'].trim() : null;
+const overBudget = typeof args['over-budget'] === 'string' ? args['over-budget'].trim() : null;
+
+const loadPolicy = () => {
+  const base = path.join(root, 'interconnect', 'model-budget-policy.json');
+  const local = path.join(root, 'interconnect', 'model-budget-policy.local.json');
+  let policy = {};
+  try { policy = JSON.parse(fs.readFileSync(base, 'utf8')); } catch { /* no policy = no cap */ }
+  try { const loc = JSON.parse(fs.readFileSync(local, 'utf8')); policy = { ...policy, ...loc, limits: { ...(policy.limits || {}), ...(loc.limits || {}) } }; } catch { /* optional */ }
+  return policy;
+};
+
+const countLedger = (tId) => {
+  if (!tId) return 0;
+  let total = 0;
+  try {
+    const lines = fs.readFileSync(p.ledger, 'utf8').split('\n');
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e.taskId !== tId) continue;
+        if (e.event === 'started') total++;
+        else if (e.event === 'voided') total--;
+      } catch { /* skip malformed */ }
+    }
+  } catch { /* ledger missing = zero */ }
+  return Math.max(0, total);
+};
+
+const appendLedger = (entry) => {
+  try {
+    fs.mkdirSync(path.dirname(p.ledger), { recursive: true });
+    fs.appendFileSync(p.ledger, JSON.stringify(entry) + '\n', { flag: 'a' });
+  } catch { /* best-effort */ }
+};
+
 const role = normalizeRole(args.role);
 const engine = normalizeEngine(args.engine || (path.basename(cmd[0]) === 'codex' ? 'codex' : 'claude'));
 const agentId = args['agent-id'] || randomId(`${role}-${engine}-`);
@@ -97,9 +134,7 @@ const updateRegistry = (patch) => {
   }
 };
 
-// r20 (r19 QA): the wrapped child has a source too — a console turn is "office"; a wrapper run is a CLI process
-// (`claude -p` / `codex exec`), so "cli" (the Claude hook may refine its own events by process ancestry)
-const wrapSource = consoleTurn ? 'office' : 'cli';
+const wrapSource = 'cli';
 const base = { engine, role, agentId, sessionId: null, officeSessionId, source: wrapSource };
 
 // ---- cost rule ----------------------------------------------------------------------------
@@ -118,6 +153,25 @@ if ((bin === 'claude' || bin === 'codex') && !args['skip-login-check']) {
   }
 }
 
+// ---- budget cap check (same ledger as scripts/agent_bridge.py) --------------------------------
+if (taskId) {
+  const policy = loadPolicy();
+  const max = parseInt(policy?.limits?.maxExecutionsPerTask, 10);
+  if (Number.isFinite(max) && max > 0) {
+    const count = countLedger(taskId);
+    if (count >= max) {
+      if (overBudget) {
+        appendLedger({ event: 'over_budget', taskId, runId: agentId, reason: overBudget, via: 'spawn', at: Math.floor(Date.now() / 1000) });
+        console.error(`⚠️  spawn: task ${taskId} at cap (${count}/${max}) — continuing with --over-budget: ${overBudget}`);
+      } else {
+        appendEvent({ ...base, kind: 'error', summary: `task ${taskId} reached dispatch cap (${count}/${max})` }, root);
+        console.error(`❌ spawn: task ${taskId} has reached the dispatch cap (${count}/${max}). Pass --over-budget "<reason>" to continue anyway.`);
+        process.exit(5);
+      }
+    }
+  }
+}
+
 // ---- spawn ----------------------------------------------------------------------------------
 // r19: a `claude` child outside the workflow root has no office hooks (its own .claude/settings.json) → inject them
 const childCwd = args.cwd || root;
@@ -129,7 +183,7 @@ const realOr = (d) => {
   }
 };
 const outsideRoot = !isInside(realOr(childCwd), realOr(root)) && realOr(childCwd) !== realOr(root);
-const injectHooks = bin === 'claude' && outsideRoot && !consoleTurn && !args['no-office-hooks'] && !cmd.includes('--settings');
+const injectHooks = bin === 'claude' && outsideRoot && !args['no-office-hooks'] && !cmd.includes('--settings');
 if (injectHooks) {
   const hook = `node "${path.join(CODE_DIR, 'hooks', 'claude-hook.mjs')}"`;
   const tpl = readJson(path.join(CODE_DIR, 'claude-settings.office.json'), {}) || {};
@@ -152,14 +206,12 @@ const childEnv = {
 };
 if (!officeSessionId) delete childEnv.OFFICE_SESSION_ID;
 delete childEnv.OFFICE_BRIDGE_ROLE; // only a bridge worker is a bridge worker
-// r19: the source badge — a console turn is "office"; anything else is decided by the hook (process ancestry)
-if (consoleTurn) childEnv.OFFICE_SOURCE = 'office';
-else delete childEnv.OFFICE_SOURCE;
+delete childEnv.OFFICE_SOURCE; // source badge decided by the hook (process ancestry)
 
 const log = fs.openSync(logFile, 'a', 0o600);
 const stdinMode = args.stdin ? 'pipe' : 'ignore';
 // r19: `codex exec --json` → read stdout (thread registration) even without --tee; it is still copied to the log
-const codexJson = engine === 'codex' && !consoleTurn && cmd.includes('--json');
+const codexJson = engine === 'codex' && cmd.includes('--json');
 const stdio = args.tee ? [stdinMode, 'pipe', 'pipe'] : [stdinMode, codexJson ? 'pipe' : log, log];
 let child;
 try {
@@ -210,8 +262,8 @@ if (args.tee) {
   }
 }
 
-if ((args.tee || codexJson) && engine === 'codex' && !consoleTurn) {
-  // Terminal handoffs also run Codex with --json. Publish only the wrapper's top-level thread.
+if ((args.tee || codexJson) && engine === 'codex') {
+  // Publish only the wrapper's top-level Codex thread.
   let pending = '';
   const decoder = new StringDecoder('utf8');
   const register = (chunk) => {
@@ -236,7 +288,9 @@ if ((args.tee || codexJson) && engine === 'codex' && !consoleTurn) {
 
 const startedAt = new Date().toISOString();
 updateRegistry({ agentId, role, engine, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
-if (!consoleTurn) appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
+appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
+// write ledger started entry (single-path with agent_bridge.py's ledger)
+if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: 'economy', via: 'spawn', pid: child.pid, at: Math.floor(Date.now() / 1000) });
 if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
 
 const forward = (sig) => () => {
@@ -261,8 +315,8 @@ const finish = (code, signal, errMsg) => {
   } catch {
     /* ignore */
   }
-  // final2 ❌2: the usage gauge from the run's own stream (console turns are parsed live by lib/chat.mjs instead)
-  if (engine === 'claude' && !consoleTurn) {
+  // final2 ❌2: the usage gauge from the run's own stream
+  if (engine === 'claude') {
     try {
       recordLimit(claudeLimitFromLog(logFile), { role, agentId, sessionId: officeSessionId || undefined }, root);
     } catch {
@@ -273,10 +327,12 @@ const finish = (code, signal, errMsg) => {
     appendEvent({ ...base, kind: 'limit', summary: `${engine} usage limit (พบข้อความใน log)`, detail: { level: 'hit', source: 'transcript', code: 'limit_log' } }, root);
   }
   updateRegistry({ status: exitCode === 0 ? 'done' : 'failed', exitCode, endedAt: new Date().toISOString() });
-  if (!consoleTurn) appendEvent(
+  appendEvent(
     { ...base, kind: 'subagent_done', summary: errMsg || (exitCode === 0 ? 'เสร็จแล้ว (exit 0)' : `จบด้วย exit ${exitCode}${signal ? ` (${signal})` : ''}`), detail: { exitCode, parentAgentId, reqId: args.req, code: errMsg ? undefined : 'exit' } },
     root,
   );
+  // write ledger finished entry
+  if (taskId) appendLedger({ event: 'finished', taskId, runId: agentId, exitCode, via: 'spawn', at: Math.floor(Date.now() / 1000) });
   process.exit(exitCode);
 };
 child.on('error', (err) => finish(127, null, `เริ่ม ${bin} ไม่ได้: ${err.code || 'error'}`));

@@ -29,8 +29,8 @@
 //  - the subagent tool is named `Agent` (input { description, prompt, subagent_type }); it has to be in
 //    BOTH --tools and --allowedTools. Subagents come from .claude/agents/*.md.
 //  - `Bash(<prefix>:*)` in --allowedTools with --permission-mode dontAsk allows only commands that start with
-//    that prefix; `a && b`, `a; b` and `$(…)` were all denied. So the orchestrator gets Bash for the bridge
-//    front-end (`aw ask …` / `node office/bin/ask.mjs …`) and nothing else.
+//    that prefix; `a && b`, `a; b` and `$(…)` were all denied. The orchestrator gets Bash for the
+//    workspace command front-ends and task-log helper.
 // Codex has no tool allowlist: the orchestrator on Codex runs in the workspace-write sandbox and may call
 // `aw ask` from its shell (the bridge then runs inside that sandbox — see office/README.md for limits).
 import fs from 'node:fs';
@@ -125,7 +125,15 @@ export const permissionsFor = (role, mode = 'work', kind = BUILTIN_KIND[role] ||
   // --allowedTools: with a workspace root, Read/Glob/Grep/Edit/Write become path rules (see scopedRules); without one
   // (unit tests, old callers) the bare tool names stay
   const allowed = root ? [...scopedRules(root, access), ...web].join(',') : tools;
-  const claudeAllowed = delegate ? [allowed, 'Agent', ...delegationBashRules(root)].join(',') : allowed;
+  const orchestratorTools = delegate ? ['Agent', ...delegationBashRules(root)] : [];
+  if (delegate && root) {
+    // The console can run in a sibling repository, so allow only the installed script's absolute path.
+    const taskLog = path.join(root, 'scripts', 'task_log.py').replace(/\\/g, '/');
+    if (!/[,()*]/.test(taskLog)) {
+      orchestratorTools.push(`Bash(python3 ${taskLog}:*)`, `Bash(python ${taskLog}:*)`);
+    }
+  }
+  const claudeAllowed = [allowed, ...orchestratorTools].join(',');
   // --disallowedTools: deny beats allow, so Edit/Write never reach the protected paths (round 12). Read-only turns
   // have no Edit/Write tool at all.
   // Round 13: + every protected config name at any depth of every writable root (`//<root>/**/.claude/**` …).

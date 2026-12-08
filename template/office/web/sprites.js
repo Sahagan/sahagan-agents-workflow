@@ -408,12 +408,19 @@
       })
       .then((m) => {
         SH.manifest = m;
-        const jobs = Object.keys(m.characters || {}).map((id) =>
-          loadImage('assets/' + m.characters[id].sheet).then((im) => {
-            SH.img[id] = im;
-            SH.dim[id] = makeDim(im);
-          }));
-        if (m.fx) jobs.push(loadImage('assets/' + m.fx.sheet).then((im) => (SH.fx = im)));
+        const chars = m.characters || {};
+        const retrySheet = (id, url) =>
+          setTimeout(() => loadImage(url).then((im) => { SH.img[id] = im; SH.dim[id] = makeDim(im); }).catch(() => {}), 10000);
+        const jobs = Object.keys(chars).map((id) => {
+          const url = 'assets/' + chars[id].sheet;
+          return loadImage(url).then((im) => { SH.img[id] = im; SH.dim[id] = makeDim(im); })
+            .catch(() => { if (window.console) console.warn('[office] character sheet unavailable, retrying:', id); retrySheet(id, url); });
+        });
+        if (m.fx) {
+          const fxUrl = 'assets/' + m.fx.sheet;
+          jobs.push(loadImage(fxUrl).then((im) => (SH.fx = im))
+            .catch(() => setTimeout(() => loadImage(fxUrl).then((im) => (SH.fx = im)).catch(() => {}), 10000)));
+        }
         // r20: the office-world furniture atlas (web/worldart.js draws from it; optional — the v2 world falls back
         // to its flat blockout when it is missing)
         if (m.world) jobs.push(loadImage('assets/' + m.world.sheet).then((im) => (SH.world = im)).catch(() => null));
@@ -711,11 +718,18 @@
     if (SH.ready) buildRole(role);
   };
 
+  /** unassigned helpers keyed by agentId — stable pool cat via FNV hash (same id → same cat across renders) */
+  SH.ensureHelper = function (agentId) {
+    if (!agentId) return;
+    SH.ensureRole(agentId, { sprite: { kind: 'generated', id: POOL_IDS[hash(agentId) % POOL_IDS.length] } });
+  };
+
   /** Draw a cat avatar into a canvas (used by panel cards). */
   S.drawAvatar = function (canvas, role, opts) {
     const g = canvas.getContext('2d');
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.imageSmoothingEnabled = false;
+    if (!SH.ready && !SH.failed) return;
     const anim = (opts && opts.anim) || (opts && opts.dim ? 'exhausted' : 'idle');
     if (SH.has(role)) {
       const a = SH.anim(role, anim);

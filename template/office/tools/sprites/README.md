@@ -30,3 +30,24 @@ You only need this to change the art.
    node office/tools/sprites/build.mjs                  # fx sheet only
    ```
 3. Run the office tests (`node --test test/*.test.mjs`). `test/r20-art.test.mjs` checks the manifest and the sheets.
+
+## Rebuilding the v1.9 high-rise art round
+
+The high-rise build uses the v1.9 source crops in `world/source/` and the
+built v1.8 furniture sheets. The final night city uses the day skyline crop
+as its geometry. The independent night skyline source is retained for the
+round-one reference.
+
+Run from `template/office` with Pillow and NumPy installed.
+
+```sh
+python3 tools/sprites/cats/build_cats.py
+python3 tools/sprites/import_packs.py --cats-only
+python3 tools/sprites/world/build_highrise.py
+node --test test/r20-art.test.mjs
+```
+
+The cat import updates all built-in and pool sheets in `web/assets`.
+The high-rise builder writes its atlases and `highrise.json` to
+`world/v19/`. See [the round-two audit](world/v19/review2/AUDIT.md) for
+the lamp registration, cat rows and furniture placement used in the review.

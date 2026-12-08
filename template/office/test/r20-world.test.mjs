@@ -219,8 +219,9 @@ test('size is persisted (.office/cache/world.json): a restart keeps the size and
     const r3 = w2.seats({ ...one, now: T0 + 11 * MIN });
     assert.equal(r3.layout.world.size, 's');
     assert.equal(r3.layout.rooms.head, 2);
-    // v1.8.0: the office world is the default engine; config world.engine "classic" keeps the r19 seats (no world file)
-    assert.equal(engineOf({}), 'v2');
+    // v1.9.0: the highrise world is the default engine; config world.engine "v2"/"classic" opt back out
+    assert.equal(engineOf({}), 'highrise');
+    assert.equal(engineOf({ world: { engine: 'v2' } }), 'v2');
     assert.equal(engineOf({ world: { engine: 'classic' } }), 'classic');
     assert.equal(createWorld(root, { world: { engine: 'classic' } }).seats(one).layout.world.engine, 'classic');
   } finally {

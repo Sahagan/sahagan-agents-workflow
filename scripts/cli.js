@@ -102,9 +102,9 @@ const MSGS = {
     upgradeCommit:      '🔗 Commit การเปลี่ยนแปลง...',
     upgradeUpdated:     '\n✅ สิ่งที่อัปเดต:',
     upgradeKept:        '🔒 สิ่งที่ไม่แตะ (user data):',
-    bridgeReady:   v => `🐍 Cross-CLI bridge พร้อมใช้งาน (${v})`,
-    bridgeMissing:      '⚠️  ไม่พบ Python 3.9+ — cross-CLI bridge (scripts/agent_bridge.py) จะใช้ไม่ได้ ส่วนอื่นทำงานปกติ',
-    bridgeTooOld:  v => `⚠️  พบ ${v} แต่ cross-CLI bridge (scripts/agent_bridge.py) ต้องใช้ Python 3.9+ ส่วนอื่นทำงานปกติ`,
+    bridgeReady:   v => `🐍 Cross-CLI bridge และตัวช่วย task-log พร้อมใช้งาน (${v})`,
+    bridgeMissing:      '⚠️  ไม่พบ Python 3.9+ — cross-CLI bridge และตัวช่วย task-log จะใช้ไม่ได้',
+    bridgeTooOld:  v => `⚠️  พบ ${v} แต่ cross-CLI bridge และตัวช่วย task-log ต้องใช้ Python 3.9+`,
     coworkNote:         '🤝 workspace นี้ให้ Claude Code และ Codex ทำงานร่วมกันบนกฎชุดเดียว (WORKFLOW.md)',
     officePrompt:       '\n🏢 ติดตั้ง Virtual Office ด้วยไหม? (Y/n)\n   ออฟฟิศแมวแบบ local: ดูทุก agent แบบ live, สั่งงานผ่าน bridge, ส่งต่อ Claude ⇄ Codex ปุ่มเดียว\n> ',
     upgradeOfficePrompt: '\n🏢 ติดตั้ง Virtual Office ใน workspace นี้ด้วยไหม? (y/N)\n> ',
@@ -205,9 +205,9 @@ const MSGS = {
     upgradeCommit:      '🔗 Committing changes...',
     upgradeUpdated:     '\n✅ What was updated:',
     upgradeKept:        '🔒 What was preserved (user data):',
-    bridgeReady:   v => `🐍 Cross-CLI bridge ready (${v})`,
-    bridgeMissing:      '⚠️  Python 3.9+ not found — the cross-CLI bridge (scripts/agent_bridge.py) will not run; everything else still works',
-    bridgeTooOld:  v => `⚠️  Found ${v}, but the cross-CLI bridge (scripts/agent_bridge.py) needs Python 3.9+; everything else still works`,
+    bridgeReady:   v => `🐍 Cross-CLI bridge and task-log helper ready (${v})`,
+    bridgeMissing:      '⚠️  Python 3.9+ not found — the cross-CLI bridge and task-log helper will not run',
+    bridgeTooOld:  v => `⚠️  Found ${v}. The cross-CLI bridge and task-log helper need Python 3.9+`,
     coworkNote:         '🤝 This workspace runs Claude Code and Codex against one shared rule set (WORKFLOW.md)',
     officePrompt:       '\n🏢 Install the Virtual Office? (Y/n)\n   A local cat office: see every agent live, delegate through the bridge, hand off Claude ⇄ Codex in one click\n> ',
     upgradeOfficePrompt: '\n🏢 Install the Virtual Office in this workspace? (y/N)\n> ',
@@ -339,6 +339,17 @@ const USER_DATA_PREFIXES = ['memories', 'projects', '.upgrade-backup', 'context/
 const USER_DATA_FILES    = ['PROJECT.md', 'context/session-state.json', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge.lock', 'interconnect/model-budget-policy.local.json']
 // User-editable once installed: never overwritten when it already exists in the workspace
 const USER_EDITABLE_ONCE = ['office/config.json']
+
+// Files removed from the template since v1.0.0 that may still exist in older installs.
+// aw upgrade deletes these (office-only files only when office is installed; never user data).
+const REMOVED_TEMPLATE_FILES = [
+  // v1.9.0: console mode removed — chat UI files no longer exist in the template
+  'office/web/console.js',
+  'office/web/proposals.js',
+  'office/web/chatscroll.js',
+  'office/lib/chat.mjs',
+  'office/lib/access.mjs',
+]
 
 function isUserData(relPath) {
   const norm = relPath.replace(/\\/g, '/')
@@ -559,11 +570,15 @@ function applyLanguageDirective(dir, lang) {
   for (const file of ['CLAUDE.md', 'AGENTS.md', 'WORKFLOW.md', 'interconnect/worker-contract.md', 'interconnect/runtime-adapters.md', 'interconnect/model-budget-policy.md', 'persona/orchestrator.md', 'persona/dev-lead.md', 'persona/qa-lead.md', 'persona/uxui-designer.md', 'persona/researcher.md', 'interconnect/coordination.md', '.claude/skills/session-start/SKILL.md', '.claude/skills/session-end/SKILL.md', '.claude/skills/initproject/SKILL.md', '.agents/skills/session-start/SKILL.md', '.agents/skills/session-end/SKILL.md']) {
     const p = join(dir, file)
     if (!existsSync(p)) continue
-    writeFileSync(p, directive + readFileSync(p, 'utf8'), 'utf8')
+    // Skills must start with YAML frontmatter for runtime discovery.
+    const text = readFileSync(p, 'utf8')
+    const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n(?:\r?\n)?/.exec(text)
+    const start = frontmatter?.[0].length ?? 0
+    writeFileSync(p, text.slice(0, start) + directive + text.slice(start), 'utf8')
   }
 }
 
-// The cross-CLI bridge (template/scripts/agent_bridge.py) needs Python 3.9+; never fatal.
+// The cross-CLI bridge and task-log helper need Python 3.9+; never fatal.
 // Returns { version, ok } for the best interpreter found, or null when none parses.
 function detectPython() {
   let older = null
@@ -875,11 +890,39 @@ async function upgradeWorkflow(targetPath = '.') {
     console.log(m.upgradeFilesDone)
   }
 
-  // 6a. Keep runtime data (raw packets, worker output, ledger, locks, .office/) out of git
+  // 6a. Delete obsolete template files that were removed in past versions
+  const removed = []
+  for (const rel of REMOVED_TEMPLATE_FILES) {
+    if (isOfficePath(rel) && !hadOffice) continue
+    const target = join(workflowDir, rel)
+    if (existsSync(target)) {
+      try { rmSync(target); removed.push(rel) } catch { /* best-effort */ }
+    }
+  }
+  if (removed.length) {
+    console.log(`\n🗑️  Removed ${removed.length} obsolete file(s):`)
+    removed.forEach(f => console.log(`   - ${f}`))
+  }
+
+  // 6b. Migrate office/config.json: drop keys removed in this version
+  if (hadOffice || addOffice) {
+    const cfgFile = join(workflowDir, 'office', 'config.json')
+    if (existsSync(cfgFile)) {
+      try {
+        const cfg = JSON.parse(readFileSync(cfgFile, 'utf8'))
+        if ('mode' in cfg) {
+          const { mode: _dropped, ...rest } = cfg
+          writeFileSync(cfgFile, JSON.stringify(rest, null, 2) + '\n')
+        }
+      } catch { /* config unreadable — leave it */ }
+    }
+  }
+
+  // 6c. Keep runtime data (raw packets, worker output, ledger, locks, .office/) out of git
   await ensureWorkspaceGitignore(workflowDir)
   warnTrackedRuntime(workflowDir)
 
-  // 6b. Office: re-wire hooks (a template settings.json update must not drop them) or install fresh
+  // 6d. Office: re-wire hooks (a template settings.json update must not drop them) or install fresh
   if (hadOffice) {
     recordOfficeLang(workflowDir, lang)
     console.log(m.officeInstalled((await wireClaudeHooks(workflowDir)).join(', ')))
@@ -1359,10 +1402,114 @@ function showHelp() {
   console.log('  • Git (for skill installation and repo init)')
   console.log('  • claude CLI  — Claude Code mode')
   console.log('  • codex CLI   — Codex mode')
-  console.log('  • Python ≥ 3.9 — cross-CLI bridge (scripts/agent_bridge.py); optional')
+  console.log('  • Python ≥ 3.9 — cross-CLI bridge and task-log helper; optional')
   console.log('  • Virtual Office: no extra installs (zero npm dependencies); local only;')
   console.log('    agents run only through the logged-in subscription CLIs, never a paid API')
   console.log('')
+}
+
+// ─── desktop connector (MCP for Claude Desktop / Codex Desktop) ──────────────
+
+async function desktopCommand() {
+  const sub = args[1]
+  const mcpSrc = join(OFFICE_SRC, 'mcp', 'server.mjs')
+  if (!existsSync(mcpSrc)) {
+    console.error('❌ office/mcp/server.mjs not found — run: aw upgrade')
+    process.exit(1)
+  }
+  if (sub === 'pack') await desktopPack(mcpSrc)
+  else if (sub === 'codex') await desktopCodex(mcpSrc)
+  else {
+    console.log('')
+    console.log('  aw desktop — MCP connector for Claude Desktop & the Codex desktop app')
+    console.log('')
+    console.log('  aw desktop pack                   Create agents-workflow.mcpb for Claude Desktop')
+    console.log('  aw desktop codex [--write]        Print (or append) Codex MCP config block')
+    console.log('                                    --workspace <dir>  override workspace path')
+    console.log('')
+  }
+}
+
+async function desktopPack(mcpSrc) {
+  const tmpDir = join(os.tmpdir(), `aw-mcpb-${Date.now()}`)
+  mkdirSync(tmpDir, { recursive: true })
+  try {
+    const { copyFileSync } = require('fs')
+    copyFileSync(mcpSrc, join(tmpDir, 'server.mjs'))
+
+    const manifest = {
+      schema_version: 'v1',
+      name: 'agents-workflow',
+      display_name: 'Agents Workflow (อั่งเปา)',
+      description: 'อั่งเปา orchestrator — เชื่อมต่อ workflow กับ Claude Desktop / Codex Desktop. Zero dependencies, local only.',
+      platforms: ['darwin', 'win32'],
+      command: { type: 'stdio', command: 'node', args: ['server.mjs', '--workspace', '${workspace}'] },
+      user_config: {
+        workspace: {
+          type: 'directory',
+          description: 'เลือก workspace folder ที่มี WORKFLOW.md / Choose your agents-workflow folder (contains WORKFLOW.md)',
+        },
+      },
+    }
+    writeFileSync(join(tmpDir, 'manifest.json'), JSON.stringify(manifest, null, 2))
+
+    const outDir = flags.workspace ? resolve(flags.workspace) : resolve('.')
+    const output = join(outDir, 'agents-workflow.mcpb')
+
+    if (process.platform === 'win32') {
+      execSync(
+        `powershell.exe -NoProfile -Command "Compress-Archive -Path '${tmpDir}\\*' -DestinationPath '${output.replace(/'/g, "''")}' -Force"`,
+        { stdio: 'inherit' },
+      )
+    } else {
+      execSync(`cd "${tmpDir}" && zip -j "${output}" manifest.json server.mjs`, { stdio: 'inherit' })
+    }
+
+    console.log(`✅ Created: ${output}`)
+    console.log('   Claude Desktop: double-click the .mcpb file to install')
+    console.log('   ส่งไฟล์นี้ให้ทีม แล้วดับเบิลคลิกใน Claude Desktop')
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+}
+
+async function desktopCodex(mcpSrc) {
+  const workspaceDir = flags.workspace ? resolve(flags.workspace) : (findWorkflowDir('.') || resolve('.'))
+  const toml = [
+    '[mcp_servers.agents-workflow]',
+    'type = "stdio"',
+    'command = "node"',
+    `args = [${JSON.stringify(mcpSrc)}, "--workspace", ${JSON.stringify(workspaceDir)}]`,
+    '',
+  ].join('\n')
+
+  console.log('\n# Add to ~/.codex/config.toml — เพิ่มใน ~/.codex/config.toml\n')
+  console.log(toml)
+
+  if (!flags.write) {
+    console.log('💡 Run: aw desktop codex --write   to append automatically (with backup)')
+    return
+  }
+
+  const configPath = join(os.homedir(), '.codex', 'config.toml')
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  const answer = await new Promise(resolve => rl.question(`เขียนลง ${configPath} ? (y/N) `, resolve))
+  rl.close()
+  if (!answer.toLowerCase().startsWith('y')) { console.log('ยกเลิก / Cancelled'); return }
+
+  if (existsSync(configPath)) {
+    const backup = configPath + '.bak'
+    cpSync(configPath, backup)
+    console.log(`💾 Backup: ${backup}`)
+  } else {
+    mkdirSync(dirname(configPath), { recursive: true })
+  }
+
+  const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : ''
+  const sep = existing && !existing.endsWith('\n') ? '\n' : ''
+  writeFileSync(configPath, existing + sep + toml)
+  console.log(`✅ Written: ${configPath}`)
+  console.log('   ChatGPT Desktop: Settings › MCP servers will now show agents-workflow')
 }
 
 // ─── router ───────────────────────────────────────────────────────────────────
@@ -1398,6 +1545,9 @@ switch (command) {
   case 'spawn':
     // r19: aw spawn --role <id> --engine claude|codex --task "…" [--parent-session <id>] [--cwd <dir>] -- <command…>
     passthrough('spawn.mjs')
+    break
+  case 'desktop':
+    desktopCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
     break
   case 'doctor':
     doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })

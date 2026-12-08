@@ -416,7 +416,7 @@ const req = (port, method, p, { headers = {}, body } = {}) =>
   });
 const OK_LOGIN = async () => ({ ok: true });
 
-test('server: merged /api/folders, check, add, remove (token); folder proposal card → PATCH → approve (token only)', { skip: POSIX_ONLY }, async () => {
+test('server: merged /api/folders, check, add, remove (token); public state exposes display paths only', { skip: POSIX_ONLY }, async () => {
   const f = fixture();
   const srv = await startServer({ workspace: f.root, port: 0, watchCodex: false, quiet: true, chatOptions: { loginCheck: OK_LOGIN, home: f.home } });
   const T = { 'x-office-token': srv.token };
@@ -428,49 +428,20 @@ test('server: merged /api/folders, check, add, remove (token); folder proposal c
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.folders.map((x) => x.name), ['🐱 agents-workflow', 'app']);
     assert.equal(r.body.workspaceFile.name, 'ws.code-workspace');
-    // check
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: '~/.ssh' } });
-    assert.deepEqual([r.status, r.body.check.ok, r.body.check.error.code], [200, false, 'forbidden_hidden']);
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: 'rel' } });
-    assert.equal(r.body.check.error.code, 'bad_path');
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: f.lib2 } });
-    assert.deepEqual([r.body.check.ok, r.body.check.suggestedName], [true, 'lib2']);
-    // add (Settings)
-    r = await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.lib2, name: 'L2', mode: 'write', vscode: true } });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.added, { path: f.lib2, display: f.lib2, name: 'L2', inVSCode: true, access: 'write' });
-    assert.ok(fs.readFileSync(f.wsFile, 'utf8').includes('// main'));
-    r = await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.parent, mode: 'read' } });
-    assert.deepEqual([r.status, r.body.code, typeof r.body.error_th], [400, 'exposes_workspace_file', 'string']);
-    // PATCH access on a workspace folder, then DELETE
-    r = await req(srv.port, 'PATCH', '/api/folders', { headers: T, body: { path: f.lib2, mode: 'read' } });
-    assert.equal(r.body.folders.find((x) => x.path === f.lib2).access, 'read');
-    r = await req(srv.port, 'DELETE', '/api/folders', { headers: T, body: { path: f.lib2 } });
-    assert.deepEqual(r.body.removed.from, ['workspace']);
-    assert.equal(fs.readFileSync(f.wsFile, 'utf8'), JSONC);
-    // DELETE ?path= works too (no body)
-    await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.lib2, mode: 'read', vscode: false } });
-    r = await req(srv.port, 'DELETE', `/api/folders?path=${encodeURIComponent(f.lib2)}`, { headers: T });
-    assert.deepEqual([r.status, r.body.removed.from], [200, ['extra']]);
-    // agent proposal → card → edit → approve
-    const pid = writeFolderProposal(f.root, { input: { path: '~/proj/site', mode: 'read' }, by: { sessionId: 's1', role: 'angpao' } });
-    let card = null;
-    for (let i = 0; i < 40 && !card; i++) {
-      const l = await req(srv.port, 'GET', '/api/proposals', { headers: T });
-      card = l.body.proposals.find((x) => x.id === pid) || null;
-      if (!card) await new Promise((res) => setTimeout(res, 100));
+    // viewer gate: POST/PATCH/DELETE /api/folders* → 403 viewer_mode (write operations blocked)
+    for (const [m, p, body] of [
+      ['POST', '/api/folders/check', { path: '~/.ssh' }],
+      ['POST', '/api/folders/check', { path: f.lib2 }],
+      ['POST', '/api/folders', { path: f.lib2, name: 'L2', mode: 'write', vscode: true }],
+      ['PATCH', '/api/folders', { path: f.lib2, mode: 'read' }],
+      ['DELETE', '/api/folders', { path: f.lib2 }],
+    ]) {
+      r = await req(srv.port, m, p, { headers: T, body });
+      assert.equal(r.status, 403, `${m} ${p}`);
+      assert.equal(r.body.code, 'viewer_mode', `${m} ${p} body.code`);
     }
-    assert.ok(card, 'the server picked up the folder proposal from the event log');
-    assert.deepEqual([card.type, card.status, card.folder.display, card.folder.name, card.folder.mode, card.folder.vscode], ['folder', 'pending', '~/proj/site', 'site', 'read', true]);
-    r = await req(srv.port, 'PATCH', `/api/proposals/${pid}`, { headers: T, body: { changes: { name: 'Website', vscode: false, mode: 'write' } } });
-    assert.deepEqual([r.status, r.body.proposal.folder.name, r.body.proposal.folder.vscode, r.body.proposal.files.length], [200, 'Website', false, 0]);
-    assert.equal((await req(srv.port, 'POST', `/api/proposals/${pid}`, { body: { decision: 'approve' } })).status, 403, 'no token, no approve');
-    r = await req(srv.port, 'POST', `/api/proposals/${pid}`, { headers: T, body: { decision: 'approve' } });
-    assert.deepEqual([r.status, r.body.proposal.status], [200, 'applied']);
-    r = await req(srv.port, 'GET', '/api/folders', { headers: T });
-    assert.ok(r.body.folders.some((x) => x.path === f.site && !x.inVSCode && x.access === 'write'));
     const st = await req(srv.port, 'GET', '/api/state');
-    assert.ok(st.body.folders.list.some((x) => x.display === '~/proj/site' && x.access === 'write'));
+    assert.ok(st.body.folders.list.length >= 2, 'public state includes configured folders');
     assert.ok(!JSON.stringify(st.body.folders.list).includes(f.home), 'public state: display paths only');
   } finally {
     await srv.close();

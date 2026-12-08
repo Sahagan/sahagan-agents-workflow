@@ -72,25 +72,18 @@ test('❌1 aw ask with an unlogged CLI: exit 2, no packet left, CLI never runs',
   }
 });
 
-test('❌1 POST /api/request with an unlogged CLI → 400 not_logged_in, nothing dispatched', { skip: (!HAVE_PY && 'python 3.9+ missing') || POSIX_ONLY }, async () => {
+test('❌1 POST /api/request → 403 viewer_mode (viewer gate fires before dispatch)', async () => {
   const root = bridgeWorkspace();
-  const marker = path.join(root, 'ran.txt');
-  const bin = unloggedCodex(marker);
-  const restore = withPath(bin);
   const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
   try {
     const r = await post(srv.port, '/api/request', srv.token, { toRole: 'phayu', toEngine: 'codex', task: 'write x' });
-    assert.equal(r.status, 400);
-    assert.equal(r.body.code, 'not_logged_in');
-    await new Promise((res) => setTimeout(res, 300));
-    assert.ok(!fs.existsSync(marker));
+    assert.equal(r.status, 403);
+    assert.equal(r.body.code, 'viewer_mode');
     assert.deepEqual(listPackets(root), []);
     assert.ok(!fs.existsSync(ledgerFile(root)));
   } finally {
     await srv.close();
-    restore();
     rm(root);
-    rm(bin);
   }
 });
 
@@ -118,32 +111,18 @@ test('❌2 bridge runtime paths are gitignored (idempotent; tolerant of leading/
   }
 });
 
-test('❌2 + dryRun: POST /api/request dryRun writes no packet, ledger or event; a real request gitignores first', { skip: (!HAVE_PY && 'python 3.9+ missing') || POSIX_ONLY }, async () => {
+test('❌2 + dryRun: POST /api/request → 403 viewer_mode; dryRun also blocked; nothing written', async () => {
   const root = bridgeWorkspace();
-  const bin = fakeBin({ codex: 'process.stdout.write("ok")' });
-  const restore = withPath(bin);
   const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
   try {
-    const eventsBefore = fs.existsSync(path.join(root, '.office', 'events.jsonl')) ? fs.readFileSync(path.join(root, '.office', 'events.jsonl'), 'utf8') : '';
     const dry = await post(srv.port, '/api/request', srv.token, { toRole: 'phayu', toEngine: 'codex', task: 'review x email a@b.co', dryRun: true });
-    assert.equal(dry.status, 200);
-    assert.equal(dry.body.dryRun, true);
-    assert.equal(dry.body.packet, null);
-    const hand = await post(srv.port, '/api/handoff', srv.token, { to: 'codex', role: 'phayu', dryRun: true });
-    assert.equal(hand.status, 200);
+    assert.equal(dry.status, 403);
+    assert.equal(dry.body.code, 'viewer_mode');
     assert.deepEqual(listPackets(root), []);
     assert.ok(!fs.existsSync(ledgerFile(root)));
-    const eventsAfter = fs.existsSync(path.join(root, '.office', 'events.jsonl')) ? fs.readFileSync(path.join(root, '.office', 'events.jsonl'), 'utf8') : '';
-    assert.equal(eventsAfter, eventsBefore, 'no handoff event on dryRun');
-
-    const real = await post(srv.port, '/api/request', srv.token, { toRole: 'phayu', toEngine: 'codex', task: 'write x', own: ['x.txt'] });
-    assert.equal(real.status, 200);
-    assert.deepEqual(missingGitignore(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')), []);
   } finally {
     await srv.close();
-    restore();
     rm(root);
-    rm(bin);
   }
 });
 
@@ -166,10 +145,11 @@ test('aw ask --dry-run writes nothing into the workspace', { skip: (!HAVE_PY && 
 });
 
 test('body over 64 KB gets a 413 response (not a connection reset)', async () => {
+  // /api/limit is now viewer_mode blocked; use /api/media/sign (a VIEWER_POST) to test the body-size guard.
   const root = tmpWorkspace();
   const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
   try {
-    const r = await post(srv.port, '/api/limit', srv.token, null, JSON.stringify({ pad: 'x'.repeat(200 * 1024) }));
+    const r = await post(srv.port, '/api/media/sign', srv.token, null, JSON.stringify({ items: [], pad: 'x'.repeat(200 * 1024) }));
     assert.equal(r.status, 413);
     assert.match(r.body.error, /too large/);
   } finally {

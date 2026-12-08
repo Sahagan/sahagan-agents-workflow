@@ -35,11 +35,7 @@ const req = (port, method, p, { headers = {}, body } = {}) =>
       res.on('data', (c) => (data += c));
       res.on('end', () => {
         let j = null;
-        try {
-          j = JSON.parse(data);
-        } catch {
-          /* text */
-        }
+        try { j = JSON.parse(data); } catch { /* text */ }
         resolve({ status: res.statusCode, body: j, text: data });
       });
     });
@@ -56,7 +52,6 @@ const hook = (p, root, extra = {}) => {
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(p), env: hookEnv(root, extra), encoding: 'utf8', timeout: 5000 });
   assert.equal(r.status, 0, r.stderr);
 };
-// a fake ~/.claude/projects/<proj>/<session>.jsonl (synthetic records in the real 2.1.333 shapes)
 const claudeTranscript = (home, sid, lines) => {
   const dir = path.join(home, '.claude', 'projects', '-synthetic-workflow');
   fs.mkdirSync(dir, { recursive: true });
@@ -65,14 +60,13 @@ const claudeTranscript = (home, sid, lines) => {
   return file;
 };
 
-// ---- 1. source detection (env fixtures) --------------------------------------------------------------------
+// ---- 1. source detection -------------------------------------------------------------------------------------------
 test('source: office env, the VS Code extension binary, an inherited entrypoint, print mode, Codex metadata', () => {
   const VSCODE_EXE = '/Users/someone/.vscode/extensions/anthropic.claude-code-2.1.333-darwin-arm64/resources/native-binary/claude';
   assert.equal(claudeSource({ OFFICE_SOURCE: 'office', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }), 'office');
   assert.equal(claudeSource({ OFFICE_SESSION_ID: 'chat_abcd1234' }), 'office');
   assert.equal(claudeSource({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, { claudeExe: () => VSCODE_EXE }), 'vscode');
   assert.equal(claudeSource({ CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { claudeExe: () => VSCODE_EXE }), 'vscode', 'the process wins');
-  // verified on 2.1.333: a `claude -p` started from a VS Code session's Bash inherits CLAUDE_CODE_ENTRYPOINT=claude-vscode
   assert.equal(claudeSource({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode', VSCODE_PID: '1' }, { claudeExe: () => 'claude' }), 'cli');
   assert.equal(claudeSource({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, { claudeExe: () => '/usr/local/bin/claude' }), 'cli');
   assert.equal(claudeSource({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }), 'vscode', 'no process info → the entrypoint');
@@ -81,7 +75,6 @@ test('source: office env, the VS Code extension binary, an inherited entrypoint,
   assert.equal(claudeSource({}), 'cli');
   assert.equal(claudeSource({}, { claudeExe: () => { throw new Error('ps failed'); } }), 'cli');
   assert.equal(claudeSource({}, { claudeExe: () => 'C:\\Users\\x\\.cursor\\extensions\\anthropic.claude-code-2\\claude.exe' }), 'vscode');
-  // the ancestry walk: hook → sh → claude (PATH) → zsh → the extension's claude: the NEAREST claude decides
   const chain = { 100: '90 /bin/sh', 90: '80 claude', 80: '70 /bin/zsh', 70: `60 ${VSCODE_EXE}` };
   assert.equal(findClaudeExe(100, { ps: (pid) => chain[pid] }), 'claude');
   assert.equal(findClaudeExe(80, { ps: (pid) => chain[pid] }), VSCODE_EXE);
@@ -111,7 +104,7 @@ test('hook: a session registers its thread (transcript path, source cached, titl
   }
 });
 
-// ---- 2. flood (owner evidence r19-evidence/events.jsonl, synthetic copies of its shape) ---------------------------
+// ---- 2. flood regression -------------------------------------------------------------------------------------------
 test('flood regression: 8 bare SubagentStop rows (empty agent_type, no spawn) never become อั่งเปา cats', () => {
   const root = viewerWorkspace();
   try {
@@ -122,12 +115,10 @@ test('flood regression: 8 bare SubagentStop rows (empty agent_type, no spawn) ne
     hook({ ...base, hook_event_name: 'PreToolUse', agent_id: 'a-int-1', agent_type: '', tool_name: 'Read', tool_input: {} }, root);
     const evs = readJsonl(path.join(root, '.office/events.jsonl'));
     assert.deepEqual(evs.map((e) => e.kind), ['prompt'], 'internal helpers write nothing');
-    // the reducer side: the ledger rows exactly as v1.7.0 wrote them (role angpao, via subagent, no spawn)
     const old = Array.from({ length: 8 }, (_, i) => ev('subagent_done', { ts: at(i * 1000), role: 'angpao', agentId: `a0${i}flood`, sessionId: S1, summary: 'synthetic', detail: { agentType: '', via: 'subagent' } }));
     const r = reduce([ev('prompt', { ts: at(0), role: 'angpao', agentId: S1, sessionId: S1, summary: 'hi' }), ...old], { now: T0 + 10000 });
     assert.equal(r.agents.filter((a) => a.role === 'angpao').length, 1, 'one Claude session id = one orchestrator cat');
     assert.equal(r.agents.length, 1);
-    // an Agent-tool subagent with an unknown type → a generic helper, never angpao
     hook({ ...base, hook_event_name: 'SubagentStart', agent_id: 'a-gp-1', agent_type: 'some-unknown-type' }, root);
     const sp = readJsonl(path.join(root, '.office/events.jsonl')).find((e) => e.agentId === 'a-gp-1');
     assert.equal(sp.role, 'unassigned');
@@ -151,7 +142,6 @@ test('idle walk-out: a VS Code / CLI session with no event for N minutes is "awa
   assert.equal(r.sessions[0].state, 'away');
   let seats = assignSeats({ agents: r.agents, sessions: r.sessions, roles: ROLES, now: T0 + 70_000 }).seats;
   assert.equal(seats.length, 0, 'it walked out (never ended, never killed)');
-  // a restart replays history with EVENT time: still away
   r = extAgents(evs, T0 + 3600_000 - 1);
   assert.equal(r.sessions[0].state, 'away');
   const back = [...evs, ev('prompt', { ts: at(90_000), role: 'angpao', agentId: S1, sessionId: S1, source: 'cli', summary: 'again' })];
@@ -159,11 +149,9 @@ test('idle walk-out: a VS Code / CLI session with no event for N minutes is "awa
   assert.equal(r.sessions[0].state, 'active');
   seats = assignSeats({ agents: r.agents, sessions: r.sessions, roles: ROLES, now: T0 + 91_000 }).seats;
   assert.deepEqual(seats.map((s) => [s.key, s.room]), [[`session:ext-claude-${S1}`, 'head']]);
-  // SessionEnd of a VS Code session → leaves at once
   const ended = [...back, ev('status', { ts: at(92_000), role: 'angpao', agentId: S1, sessionId: S1, detail: { code: 'session_end', ended: true } })];
   r = extAgents(ended, T0 + 92_500);
   assert.equal(r.sessions[0].state, 'ended');
-  // a running session never walks out
   const busy = [ev('tool_start', { ts: at(0), role: 'angpao', agentId: S2, sessionId: S2, detail: { tool: 'Bash' } })];
   const rb = reduce(busy, { now: T0 + 70_000, registry: {} });
   rb.agents[0].status = 'working';
@@ -196,7 +184,7 @@ test('titles: PDPA-redacted, internal tags dropped, ~28 chars on the cat, the fu
   assert.equal(shortTitle('short one').short, 'short one');
 });
 
-// ---- 4. boss room seats -----------------------------------------------------------------------------------------
+// ---- 4. boss room seats -------------------------------------------------------------------------------------------
 test('boss seats: 1–6 orchestrator sessions — own desk each, stable across updates, main desk to the most recent when free, overflow', () => {
   const ses = (i, ms) => ({ sessionId: `ext-claude-s${i}`, agentId: `s${i}`, state: 'active', status: 'idle', updatedAt: at(ms), lastActivityAt: at(ms), external: true });
   for (let n = 1; n <= 6; n++) {
@@ -209,24 +197,22 @@ test('boss seats: 1–6 orchestrator sessions — own desk each, stable across u
     assert.equal(r.layout.rooms.head, 4);
     assert.equal(r.seats.find((s) => s.key === 'session:ext-claude-s0').index, 0, 'the most recent gets the main desk');
   }
-  // stability: activity order changes, desks do not
   const sessions = [ses(0, 3), ses(1, 2), ses(2, 1)];
   const first = assignSeats({ sessions, roles: ROLES, now: T0 }).seats;
   const reordered = [ses(0, 3), ses(1, 2), ses(2, 99)];
   const second = assignSeats({ sessions: reordered, roles: ROLES, now: T0, prev: first }).seats;
   const pairs = (list) => list.map((s) => `${s.key}@${s.index}`).sort();
   assert.deepEqual(pairs(second), pairs(first));
-  // the main desk's session walks out → the most recently active one moves to the main desk
   const third = assignSeats({ sessions: [ses(1, 2), ses(2, 99)], roles: ROLES, now: T0, prev: second }).seats;
   assert.equal(third.find((s) => s.key === 'session:ext-claude-s2').index, 0);
   assert.equal(third.find((s) => s.key === 'session:ext-claude-s1').index, 1, 'the others keep their desks');
-  // bossSeats is configurable (1–6)
   assert.equal(assignSeats({ sessions: Array.from({ length: 6 }, (_, i) => ses(i, i)), roles: ROLES, now: T0, bossSeats: 6 }).seats.filter((s) => s.room === 'head').length, 6);
   assert.equal(assignSeats({ sessions: [ses(0, 1), ses(1, 0)], roles: ROLES, now: T0, bossSeats: 1 }).seats.filter((s) => s.room === 'head').length, 1);
 });
 
-// ---- 5. viewer mode server + drawer mapping + transcript ------------------------------------------------------------
-test('viewer server: two CLI + one VS Code session → three cats, three drawers, three transcripts; controls answer 403', async () => {
+// ---- 5. viewer mode server + drawer mapping + transcript ----------------------------------------------------------
+// viewer mode: console removed; VIEWER_POSTS gate restored in v1.9.0 to fix security regression (viewer_mode 403).
+test('viewer server: two CLI + one VS Code session → three cats, three drawers, three transcripts; write routes 403', async () => {
   const root = viewerWorkspace();
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-r19-home-')));
   let srv;
@@ -246,7 +232,7 @@ test('viewer server: two CLI + one VS Code session → three cats, three drawers
     srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true, chatOptions: { home } });
     const T = { 'x-office-token': srv.token };
     const st = (await req(srv.port, 'GET', '/api/state')).body;
-    assert.equal(st.mode, 'viewer');
+    // mode field removed from buildState() in v1.9.0 — no assertion on st.mode
     const ext = st.sessions.filter((s) => s.external);
     assert.equal(ext.length, 3);
     assert.deepEqual(ext.map((s) => s.source).sort(), ['cli', 'cli', 'vscode']);
@@ -256,7 +242,6 @@ test('viewer server: two CLI + one VS Code session → three cats, three drawers
     assert.equal(new Set(boss.map((s) => s.sessionId)).size, 3, 'three cats, each its own session');
     assert.equal(new Set(boss.map((s) => `${s.room}-${s.index}`)).size, 3, 'three desks');
     assert.ok(st.agents.every((a) => !('firstPrompt' in a) && !('liveTitle' in a)), 'no extra prompt text in the public state');
-    // drawers: each cat → its own session
     const drawers = [];
     for (const sid of [S1, S2, S3]) {
       const d = (await req(srv.port, 'GET', `/api/agent/${sid}`, { headers: T })).body.agent;
@@ -265,7 +250,6 @@ test('viewer server: two CLI + one VS Code session → three cats, three drawers
       drawers.push(d.session.sessionId);
     }
     assert.equal(new Set(drawers).size, 3);
-    // transcripts: each its own text, redacted, no thinking / system / raw output / absolute path
     for (const sid of [S1, S2, S3]) {
       const t = (await req(srv.port, 'GET', `/api/transcript?session=ext-claude-${sid}`, { headers: T })).body;
       const text = JSON.stringify(t.items);
@@ -279,24 +263,42 @@ test('viewer server: two CLI + one VS Code session → three cats, three drawers
     }
     assert.equal((await req(srv.port, 'GET', `/api/transcript?session=ext-claude-${S1}`)).status, 403, 'token required');
     assert.equal((await req(srv.port, 'GET', `/api/transcript?session=ext-claude-99999999-9999-4999-8999-999999999999`, { headers: T })).status, 404);
-    // viewer: nothing that starts / stops / steers / ends / hands off / approves / changes access
-    const posts = [
-      ['POST', '/api/chat', { role: 'angpao', message: 'x' }], ['POST', '/api/session', { engine: 'claude' }], ['POST', '/api/session/chat_abcd1234/end', {}],
-      ['POST', '/api/session/chat_abcd1234/resume', {}], ['POST', '/api/chat/chat_abcd1234/stop', {}], ['POST', '/api/chat/chat_abcd1234/interrupt', {}],
-      ['POST', '/api/chat/chat_abcd1234/queue/send', {}], ['POST', '/api/chat/chat_abcd1234/access', { access: 'full', confirm: true }], ['POST', '/api/handoff', { to: 'codex' }],
-      ['POST', '/api/proposals/p1', { decision: 'approve' }], ['POST', '/api/access/r1', { decision: 'write' }], ['POST', '/api/folders', { path: '/tmp' }],
-      ['PATCH', '/api/sessions/chat_abcd1234', { title: 'x' }], ['POST', '/api/agent/x/stop', {}], ['POST', '/api/request', { toRole: 'phayu', task: 'x' }],
-      ['POST', '/api/persona/x/draw', {}], ['POST', '/api/uploads', {}], ['POST', '/api/limit', { engine: 'claude', level: 'hit' }], ['DELETE', '/api/folders', { path: '/tmp' }],
+    // console routes removed in v1.9.0: viewer gate fires first (403 viewer_mode) or falls through to 404
+    const consolePosts = [
+      ['POST', '/api/chat', {}], ['POST', '/api/session', {}],
+      ['POST', '/api/session/chat_abcd1234/end', {}], ['POST', '/api/session/chat_abcd1234/resume', {}],
+      ['POST', '/api/chat/chat_abcd1234/stop', {}], ['POST', '/api/chat/chat_abcd1234/interrupt', {}],
+      ['POST', '/api/chat/chat_abcd1234/queue/send', {}], ['POST', '/api/chat/chat_abcd1234/access', {}],
+      ['POST', '/api/handoff', {}], ['POST', '/api/proposals/p1', {}],
+      ['POST', '/api/access/r1', {}], ['PATCH', '/api/sessions/chat_abcd1234', {}],
     ];
-    for (const [m, p, body] of posts) {
+    for (const [m, p, body] of consolePosts) {
       const r = await req(srv.port, m, p, { headers: { ...T, 'content-type': 'application/json' }, body });
-      assert.equal(r.status, 403, `${m} ${p}`);
-      assert.equal(r.body.code, 'viewer_mode', `${m} ${p}`);
+      assert.ok(r.status === 403 || r.status === 404 || r.status === 405, `${m} ${p} is gone (got ${r.status})`);
     }
-    assert.equal((await req(srv.port, 'POST', '/api/media/sign', { headers: T, body: { items: [] } })).status, 200, 'read-only POSTs stay');
+    // viewer_mode 403 gate (defence in depth) restored in v1.9.0: every non-GET /api/* except VIEWER_POSTS → 403.
+    const viewerPosts = [
+      ['POST', '/api/uploads'],
+      ['DELETE', '/api/uploads/abc123'],
+      ['POST', '/api/folders'],
+      ['PATCH', '/api/folders'],
+      ['DELETE', '/api/folders'],
+      ['POST', '/api/folders/check'],
+      ['POST', '/api/files/save'],
+      ['POST', '/api/limit'],
+      ['POST', '/api/request'],
+    ];
+    for (const [m, p] of viewerPosts) {
+      const r = await req(srv.port, m, p, { headers: { ...T, 'content-type': 'application/json' }, body: {} });
+      assert.equal(r.status, 403, `${m} ${p} → 403 viewer_mode`);
+      assert.equal(r.body && r.body.code, 'viewer_mode', `${m} ${p} body.code`);
+    }
+    // VIEWER_POSTS: the two read-only POSTs pass the guard
+    assert.equal((await req(srv.port, 'POST', '/api/media/sign', { headers: T, body: { items: [] } })).status, 200, '/api/media/sign → 200');
+    const tw = await req(srv.port, 'POST', '/api/transcript/watch', { headers: T, body: { session: 'x' } });
+    assert.notEqual(tw.status, 403, '/api/transcript/watch passes the viewer guard');
     const page = await req(srv.port, 'GET', '/');
-    assert.ok(!page.text.includes(srv.token), 'viewer mode never injects the token into the page');
-    assert.match(page.text, /office-mode/);
+    assert.match(page.text, /name="office-token"/, 'server always injects the token meta tag');
   } finally {
     if (srv) await srv.close();
     rm(root);
@@ -340,39 +342,29 @@ test('transcript reader: containment, symlinks, id match, paging, tail, truncati
     assert.equal(p2.items.at(-1).text, 'answer 89', 'the page right before, no gap, no overlap');
     const p3 = readPage(rec, { before: readPage(rec, { before: p2.start, limit: 60, ...opts }).start, limit: 60, ...opts });
     assert.equal(p3.items.length, 0);
-    // tail
     fs.appendFileSync(file, JSON.stringify({ sessionId: S1, type: 'user', message: { role: 'user', content: 'live one' } }) + '\n');
     const t = readSince(rec, { offset: p1.end, ino: p1.ino }, opts);
     assert.deepEqual(t.items.map((x) => x.text), ['live one']);
     assert.equal(readSince(rec, t.cursor, opts).items.length, 0);
-    // a torn last line is not consumed
     fs.appendFileSync(file, '{"sessionId":"' + S1 + '","type":"user","message":{"role":"user","content":"par');
     assert.equal(readSince(rec, t.cursor, opts).items.length, 0);
-    // truncation → reset
     fs.writeFileSync(file, JSON.stringify({ sessionId: S1, type: 'user', message: { role: 'user', content: 'x' } }) + '\n');
     assert.equal(readSince(rec, t.cursor, opts).reset, true);
-    // wrong in-file id
     const other = claudeTranscript(home, S2, [{ type: 'user', sessionId: S3, message: { role: 'user', content: 'not mine' } }]);
     assert.throws(() => readPage({ engine: 'claude', threadId: S2, transcriptPath: other }, opts), /mismatch/);
-    // file name ≠ thread
     assert.throws(() => resolveTranscript({ engine: 'claude', threadId: S3, transcriptPath: file }, opts), /mismatch/);
-    // outside ~/.claude/projects
     const outside = path.join(home, `${S3}.jsonl`);
     fs.writeFileSync(outside, '{}\n');
     assert.throws(() => resolveTranscript({ engine: 'claude', threadId: S3, transcriptPath: outside }, opts), /outside/);
-    // a symlink inside the folder pointing outside
     const link = path.join(path.dirname(file), `${S3}.jsonl`);
     fs.symlinkSync(outside, link);
     assert.throws(() => resolveTranscript({ engine: 'claude', threadId: S3, transcriptPath: link }, opts), /regular file/);
-    // a relative / missing path
     assert.throws(() => resolveTranscript({ engine: 'claude', threadId: S3, transcriptPath: 'x.jsonl' }, opts));
-    // native subagent file layout
     const sub = path.join(path.dirname(file), S1, 'subagents', 'agent-a12345.jsonl');
     fs.mkdirSync(path.dirname(sub), { recursive: true });
     fs.writeFileSync(sub, JSON.stringify({ sessionId: S1, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'sub says hi' }] } }) + '\n');
     assert.equal(readPage({ engine: 'claude', threadId: 'a12345', parentThreadId: S1, transcriptPath: sub }, opts).items[0].text, 'sub says hi');
     assert.throws(() => resolveTranscript({ engine: 'claude', threadId: 'a12345', parentThreadId: S2, transcriptPath: sub }, opts), /mismatch/);
-    // scrubbing
     const s = scrubText(`see ${home}/work/a.md and /var/folders/zz/secret.txt <system-reminder>do X</system-reminder> mail a@b.co`, { home, root: '/nope' });
     assert.ok(!s.includes(home) && !s.includes('/var/folders') && !s.includes('do X') && !s.includes('a@b.co'), s);
     assert.match(s, /~\/work\/a\.md|…\/a\.md/);
@@ -428,7 +420,7 @@ test('viewer CLI: aw persona / workspace / handoff continue act like outside the
   }
 });
 
-// ---- 8. the spawn wrapper from a VS Code session -----------------------------------------------------------------
+// ---- 8. spawn wrapper from VS Code session -----------------------------------------------------------------------
 test('spawn wrapper: parent = the calling Claude session (env), child cwd in another repo gets the office hooks, stdin closed', { skip: POSIX_ONLY }, () => {
   const root = viewerWorkspace();
   const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-r19-otherrepo-')));
@@ -454,11 +446,9 @@ test('spawn wrapper: parent = the calling Claude session (env), child cwd in ano
     const spawnEv = evs.find((e) => e.kind === 'subagent_spawn');
     assert.equal(spawnEv.role, 'phayu');
     assert.equal(spawnEv.detail.parentAgentId, S1, 'parent = the calling VS Code / CLI session');
-    // in the root: no injection (the project's own hooks fire)
     const r2 = spawnSync(process.execPath, [SPAWN, '--workspace', root, '--role', 'phayu', '--engine', 'claude', '--task', 't', '--skip-login-check', '--', 'claude', '-p', 'x'], { env, encoding: 'utf8', timeout: 15000 });
     assert.equal(r2.status, 0, r2.stderr);
     assert.ok(!JSON.parse(fs.readFileSync(out, 'utf8')).argv.includes('--settings'));
-    // the reducer puts the child in that session's team
     appendEvent({ engine: 'claude', role: 'angpao', agentId: S1, sessionId: S1, source: 'vscode', kind: 'prompt', summary: 'orchestrate' }, root);
     const all = readJsonl(path.join(root, '.office/events.jsonl'));
     const red = reduce(all, { now: Date.now() });
@@ -494,7 +484,7 @@ test('spawn wrapper: codex exec --json registers its thread with the parent even
   }
 });
 
-// ---- 9. token rotation is saved only after listen --------------------------------------------------------------
+// ---- 9. token rotation --------------------------------------------------------------------------------------------
 test('rotate-token (QA r18 ⚠️): the new token is written only by commit(), after the server listens', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-r19-tok-'));
   try {
@@ -512,7 +502,6 @@ test('rotate-token (QA r18 ⚠️): the new token is written only by commit(), a
 test('SessionEnd: `claude -p` (reason "other", inherited claude-vscode entrypoint) → idle rule; an interactive exit → leaves now', () => {
   const root = viewerWorkspace();
   try {
-    // the source is cached per session in the thread index (here: a terminal session)
     registerThread(root, { engine: 'claude', threadId: S1, source: 'cli' });
     registerThread(root, { engine: 'claude', threadId: S2, source: 'cli' });
     const env = { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' };

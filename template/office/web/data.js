@@ -215,34 +215,6 @@
         if (!res.ok || !j) throw Object.assign(new Error((j && j.error) || 'HTTP ' + res.status), { status: res.status });
         return j;
       },
-      /** POST /api/uploads — raw bytes (not multipart), any file type since round 11.
-       *  Resolves { id, url?, name, mime, bytes, kind?: 'image'|'file', path?, w?, h? }. */
-      async upload(file) {
-        const token = O.getToken();
-        if (!token) throw Object.assign(new Error(O.t('err.noTokenShort')), { code: 'NO_TOKEN' });
-        let res;
-        try {
-          res = await fetch('/api/uploads', {
-            method: 'POST',
-            headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Office-Token': token, 'X-File-Name': encodeURIComponent(file.name || 'file') },
-            body: file,
-          });
-        } catch (e) {
-          // a 413 may close the connection before the browser sees the status
-          throw Object.assign(new Error(O.t('err.streamLost')), { code: 'NETWORK' });
-        }
-        const j = await res.json().catch(() => null);
-        if (!res.ok && O.isStaleToken(res.status, j && j.error)) throw O.staleTokenError(res.status);
-        if (!res.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.error) || 'HTTP ' + res.status), { status: res.status, code: j && j.code });
-        return j;
-      },
-      /** DELETE /api/uploads/:id (best effort) */
-      async deleteUpload(id) {
-        const token = O.getToken();
-        if (!token || !id) return { ok: false };
-        const res = await fetch('/api/uploads/' + encodeURIComponent(id), { method: 'DELETE', headers: { 'X-Office-Token': token } });
-        return res.json().catch(() => ({ ok: false }));
-      },
       /** fresh signed media URLs (they expire after 30 min / a server restart): items = [{path} | {uploadId}] */
       sign(items) {
         return this.post('/api/media/sign', { items });

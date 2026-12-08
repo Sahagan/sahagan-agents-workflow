@@ -115,22 +115,15 @@ test('reducer: server placeholder texts carry feed[].code / activityCode for the
 });
 
 // ---- server: state fields + GET /api/agent right after POST /api/chat --------------------------------
-test('server: /api/state carries taskType / seat reason / layout.visitors; agent detail exists before the first event', { skip: POSIX_ONLY }, async () => {
+test('server: /api/state carries taskType / seat reason / layout.visitors; /api/agent/:id exists; /api/agent/nobody → 404', { skip: POSIX_ONLY }, async () => {
   const root = tmpWorkspace();
   // visitor seats are the CLASSIC map's (r10); the v1.8.0 default world has stations per size instead (r20-world)
   const cfgFile = path.join(root, 'office', 'config.json');
   const cfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
   fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, world: { engine: 'classic' } }));
-  const bin = fakeBin({ claude: `setTimeout(() => { console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'ok',session_id:'s'})); }, 1500);` });
-  const restore = withPath(bin);
-  const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true, chatOptions: { loginCheck: () => ({ ok: true, message: 'test' }) } });
+  const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
   const { port, token } = srv;
   try {
-    const chat = await req(port, 'POST', '/api/chat', { token, body: { role: 'phayu', engine: 'claude', message: 'hi' } });
-    assert.equal(chat.status, 200, JSON.stringify(chat.body));
-    const early = await req(port, 'GET', `/api/agent/${chat.body.agentId}`, { token });
-    assert.equal(early.status, 200, JSON.stringify(early.body));
-    assert.deepEqual([early.body.agent.role, early.body.agent.via, early.body.agent.chatId], ['phayu', 'console', chat.body.chatId]);
     assert.equal((await req(port, 'GET', '/api/agent/nobody-here', { token })).status, 404);
 
     const now = new Date().toISOString();
@@ -144,12 +137,12 @@ test('server: /api/state carries taskType / seat reason / layout.visitors; agent
     assert.deepEqual(st.layout.visitors, { dev: 2, qa: 2, design: 2, research: 2 });
     assert.equal(st.layout.roomByTask, true);
     assert.equal(st.roles.find((r) => r.id === 'phayu').roam, true);
-    await waitFor(async () => (await req(port, 'GET', '/api/state')).body.chats.running === 0);
+    const detail = await req(port, 'GET', `/api/agent/tm-r10`, { token });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.agent.role, 'phayu');
   } finally {
     await srv.close();
-    restore();
     rm(root);
-    rm(bin);
   }
 });
 

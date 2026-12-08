@@ -1,6 +1,6 @@
 {
   "name": "sahagan-agents-workflow",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "license": "MIT",
   "description": "Multi-agent workflow for Claude Code and Codex — one shared rule set, five specialist roles, budget-bounded delegation, a cross-CLI bridge, and an optional local Virtual Office",
   "keywords": [

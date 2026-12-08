@@ -16,9 +16,9 @@ runtime ที่ทำงานจากไฟล์แนบและไม่
 
 ## เริ่มใช้งานและลำดับข้อมูล
 
-1. ผู้ควบคุมอ่านไฟล์นี้ครั้งเดียวต่อ session แล้วอ่าน [coordination](interconnect/coordination.md), [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) และ persona ของตน; worker ใช้ [สัญญางานย่อ](interconnect/worker-contract.md) พร้อม role brief และกฎที่เกี่ยวข้องใน packet ไม่ทำ startup ชุดนี้ซ้ำ
+1. อั่งเปาทำ `session-start` ก่อนเริ่มงานครั้งแรก อ่านไฟล์นี้ แล้วอ่าน [coordination](interconnect/coordination.md), [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) และ [persona ของอั่งเปา](persona/orchestrator.md) สแกน `persona/` เพื่อยืนยันทีมจริง Worker ใช้ [สัญญางานย่อ](interconnect/worker-contract.md) พร้อม role brief และกฎที่เกี่ยวข้องใน packet
 2. โหลดกฎเฉพาะโครงการของ project root ที่กำลังทำงาน ตามทะเบียนด้านล่าง โครงการที่ยังไม่มีกฎเฉพาะให้ใช้กฎกลางนี้อย่างเดียว และถามผู้ใช้เมื่อกฎเฉพาะจำเป็น
-3. โหลด `PROJECT.md`, `memories/MEMORY.md` และ memory ที่เกี่ยวข้อง, สถานะล่าสุดต่อ taskId ใน `projects/task-log.jsonl`, แล้วเทียบ `context/session-state.json` กับไฟล์จริง
+3. ที่ workflow root โหลด `PROJECT.md`, `memories/MEMORY.md` และ memory ที่เกี่ยวข้อง รัน `python3 scripts/task_log.py latest --open` แล้วเทียบ taskId ปัจจุบันใน `context/session-state.json` กับ log และไฟล์จริง ใช้ `latest` โดยไม่ใส่ `--open` เมื่อต้องตรวจสถานะที่ปิดไปแล้ว
 4. เลือก adapter ตามเครื่องมือที่มีจริง หากอ่านไฟล์ไม่ได้ให้ใช้ไฟล์แนบหรือ [handoff](context/handoff.template.md) และระบุส่วนที่ยังไม่ได้รับ ห้ามรายงานว่าโหลดหรือบันทึกแล้วถ้ายังทำไม่ได้
 
 คำสั่งระบบและนักพัฒนาของ runtime มาก่อนคำสั่งโครงการ; คำสั่งปัจจุบันและการอนุญาตที่ผู้ใช้ให้ไว้มาก่อนค่าปริยายใน template เมื่อกฎขัดกัน ให้ใช้ไฟล์กลางนี้กับกฎเฉพาะโครงการที่อ้างถึง แก้ที่ไฟล์กลางแทนการทำสำเนากฎคนละชุดใน entrypoints
@@ -71,7 +71,7 @@ Role ไม่เท่ากับ model ใช้ [นโยบายโมเ
 ## State, handoff และการกู้งาน
 
 - อั่งเปาเป็น writer ของ task log และ session state มี [state template](context/session-state.template.json) สำหรับเริ่มใหม่ ห้าม copy ทับ state ที่มีงานอยู่
-- `projects/task-log.jsonl` เป็น append-only ใช้ JSON serializer และ forward slash ใน path อ่านสถานะล่าสุดต่อ taskId และ validate ทั้งไฟล์หลังเขียน; state เป็น snapshot ต้องมีเวลาอัปเดต ไม่ใช้ snapshot เก่ากลบ log ใหม่
+- ใช้ `projects/task-log.jsonl` แบบ append-only และอัปเดต `context/session-state.json` พร้อมเวลา เมื่อ snapshot กับ log ขัดกันให้ตรวจ artifact และถือสถานะล่าสุดของ task ใน log เป็นหลัก
 - ข้าม runtime ด้วย [handoff template](context/handoff.template.md): goal, decisions และ authorization, ownership, source version หรือ commit พร้อม dirty files, สิ่งที่ทำและยังไม่ทำ, ผล QA และคำสั่งถัดไป อย่าพึ่งว่าอีก chat จำบทสนทนาได้
 - ส่ง role brief ที่ผ่านการเลือกข้อบังคับแล้ว หรือ persona และ skill แบบ absolute path เมื่อ cwd อยู่คนละ repo ต้องมีบทบาทและกฎเฉพาะงานครบ ถ้าข้อมูลจำเป็นขาดให้รายงานก่อนแก้งาน ไม่โหลด persona ยาวหรือกฎทั้งชุดซ้ำโดยอัตโนมัติ
 - เมื่อ task fail, timeout หรือติด limit ให้เก็บ output และตรวจไฟล์จริงก่อน retry งานอาจเขียนเสร็จก่อน process ตาย ต้องรอสถานะ completion หรือ exit แล้วอ่านไฟล์รุ่นใหม่อีกครั้ง ไฟล์นิ่งชั่วครู่หรือ exit 0 อย่างเดียวไม่ยืนยันสำเร็จ
@@ -79,11 +79,40 @@ Role ไม่เท่ากับ model ใช้ [นโยบายโมเ
 - Worktree เป็นทางเลือกเมื่อ repo รองรับและลดการชนกันจริง อ่านสถานะก่อนสร้าง ไม่ merge หรือลบ worktree อัตโนมัติจากผลของ agent; งานใน workspace เดียวให้แบ่งไฟล์และเลื่อนการ regenerate ไฟล์รวมจนกว่า writer ทุกคนจะเสร็จ
 - การลบหรือย้ายต้องอยู่ใน scope ที่ได้รับอนุญาต ตรวจ absolute target ก่อนทุกครั้ง ห้ามเปลี่ยน shell หรือวิธีลบเพื่อหลบ approval ที่ runtime ปฏิเสธ
 
+### กู้บริบทหลัง compaction
+
+หลัง compaction, ตอน resume หรือเมื่อไม่แน่ใจ ก่อนตอบหรือใช้เครื่องมือกับงาน ให้อ่าน entrypoint ของ runtime ที่ workflow root และยืนยันบทบาท, workflow root, project root และขอบเขตที่ผู้ใช้อนุญาต
+
+1. Leaf ยืนยันบทบาทและ ownership จาก task packet และ [worker contract](interconnect/worker-contract.md) แล้วทำเฉพาะงานเดิม
+2. อั่งเปาอ่าน [persona](persona/orchestrator.md), coordination และหัวข้อในไฟล์นี้กับกฎโครงการที่เกี่ยวกับงานปัจจุบัน โหลด memory ที่เกี่ยวข้องอีกครั้ง
+3. อ่าน `context/session-state.json` และรัน `python3 scripts/task_log.py latest` เพื่อยืนยัน taskId, สถานะ, งานที่มอบหมายและสิ่งที่ต้องทำต่อ เทียบกับ artifact และผล QA จริง ตรวจสถานะ worker ที่ยังทำงานก่อนมอบหมายซ้ำ ใช้ session กับ taskId เดิมและรักษางบที่ใช้ไปแล้ว ถ้าขาด source หรือ authorization ให้ระบุให้ชัดก่อนทำขั้นที่ต้องใช้ข้อมูลนั้น
+
+Codex CLI โหลด `developer_instructions` จาก `.codex/config.toml` ของ workflow ที่ trust แล้ว ค่านี้ช่วยเตือนให้กลับมาอ่าน entrypoint เมื่อ rebuild บริบท ถ้าเปิดใน sibling repo ให้ระบุ absolute paths ของ workflow และ project ในคำสั่งเริ่มงานและใน handoff เสมอ หากต้องการ anchor อัตโนมัติใน repo นั้น ให้เจ้าของเพิ่มคำสั่งอ้าง absolute path ใน config ของ repo นั้น Claude Code โหลด `CLAUDE.md` ระดับ root กลับหลัง compaction
+
+### Task-log
+
+อั่งเปาใช้ `append` เองทันทีเมื่อเริ่มงาน (ก่อนลงมือหรือ dispatch), ได้ผล dispatch, ได้ผล QA, พบหรือปลด blocker, ปิดงาน และที่ session-end สำหรับงานที่ทำใน session นี้ ใช้ taskId เดิมทุกครั้งและเขียนตามหลักฐานก่อนอัปเดต snapshot หรือรายงานผล
+
+- ใช้ `event` เป็น `start`, `dispatch_result`, `qa_verdict`, `blocker`, `completion` หรือ `session_end` ตามเหตุการณ์ ใส่ `lastAction` สั้น ๆ ระบุผลจริงหรือ next step เก็บ `blockers` เป็นรายการและล้างด้วย `[]` เมื่อปลดแล้ว
+- ผล dispatch ใช้สถานะของงานรวมตามจริง แม้ worker คืน `completed` งานรวมยังรอ gate ให้ใช้ `in_progress` หรือ `blocked` ตามเหตุ บันทึกผล QA ใน `verificationGate` และให้ `qaApproved` เป็น true เฉพาะเมื่อ reviewer อิสระอนุมัติจริง ใช้ `completed` หลังผ่าน gate ที่ใช้กับงาน และ `failed` เมื่อจบโดยไม่สำเร็จ
+- ใช้ Python 3.9 ขึ้นไป (`python` หรือ `python3` ตามเครื่อง) ตัวช่วยหา log จากตำแหน่ง script ให้ใช้ absolute path ของ script เมื่อ cwd อยู่คนละ repo หรือเมื่อใช้ Claude Code ใน Office โหมด Standard
+
+```bash
+python3 scripts/task_log.py append '{"taskId":"PROJ-1","agent":"phayu","task":"แก้ validation","status":"in_progress","event":"start","lastAction":"เริ่มตรวจเงื่อนไข"}'
+python3 scripts/task_log.py append '{"taskId":"PROJ-1","status":"blocked","event":"blocker","blockers":["รอ fixture"],"lastAction":"ขอ fixture สำหรับตรวจซ้ำ"}'
+python3 scripts/task_log.py latest --open
+python3 scripts/task_log.py check
+```
+
+`append` รับ JSON object เป็น argument หรือส่งทาง stdin ด้วย `append -` (ใช้วิธีนี้ได้เมื่อ shell จัดการ quote ต่างกัน) ต้องมี `taskId` และ `status` ทุกครั้ง และ `agent` กับ `task` เมื่อยังไม่มีใน log เดิม ตัวช่วยรวมค่ากับรายการล่าสุด เขียน snapshot ใหม่หนึ่งบรรทัด และเติม `updatedAt` พร้อม `startedAt`/`completedAt` ตามสถานะเป็นเวลา ISO-8601 UTC เก็บ path แบบ forward slash และข้อมูลตาม PDPA
+
+`latest` แสดง JSONL หนึ่งบรรทัดต่อ taskId ใช้ลำดับบรรทัดและรวมฟิลด์จากรายการเก่าเหมือน Office โดย `--open` เลือก `pending`, `in_progress`, `blocked` เท่านั้น ใช้ `check` ตรวจทั้งไฟล์หลังบันทึกเมื่อปิด session หากตัวช่วยแจ้งบรรทัดเสียให้รายงานและแก้ตามขอบเขตที่ได้รับอนุญาตก่อนเขียนต่อ หากไม่มี Python หรือสิทธิ์ที่จำเป็น ให้อ่าน log ที่อ่านได้และส่งรายการที่จะบันทึกคืนพร้อมระบุว่ายังไม่ได้เขียน
+
 ## Virtual Office และ shared context
 
 ส่วนนี้มีผลเฉพาะเมื่อ workspace มีโฟลเดอร์ `office/` (ติดตั้งด้วย `aw init --office` หรือ `aw office --install`) ถ้าไม่มี ให้ข้ามข้อที่อ้าง office ทั้งหมด กฎอื่นในไฟล์นี้ใช้เหมือนเดิม ไม่มีข้อไหนบังคับให้ต้องเปิด office
 
-- **สั่งงานใน VS Code / terminal แล้วดูใน office (viewer, ค่าเริ่มต้น):** office เป็นหน้าจอดูอย่างเดียว แสดงแมวของทุก session (VS Code, CLI, Codex) พร้อม badge ที่มาและชื่อ session คลิกแมวเพื่ออ่านบันทึกการทำงานของ session นั้น office ไม่เริ่ม ไม่หยุด ไม่จบ และไม่อนุมัติอะไร (`office/config.json` `"mode": "console"` = Console แบบเดิม)
+- **สั่งงานใน VS Code / terminal แล้วดูใน office (viewer):** office เป็นหน้าจอดูอย่างเดียว แสดงแมวของทุก session (VS Code, CLI, Codex) พร้อม badge ที่มาและชื่อ session คลิกแมวเพื่ออ่านบันทึกการทำงานของ session นั้น office ไม่เริ่ม ไม่หยุด ไม่จบ และไม่อนุมัติอะไร
 - **เรียกเพื่อนร่วมทีม:** ใช้ `Agent` ตาม `name:` ใน `.claude/agents/*.md` (แสดงใน office อัตโนมัติ) หรือรัน persona CLI ผ่าน wrapper ทุกครั้ง แม้ cwd อยู่ใน repo อื่น: `node <workflow>/office/bin/spawn.mjs --workspace <workflow> --role phayu --engine claude --task "…" --cwd <repo> -- claude -p "…"` (หรือ `aw spawn …`) wrapper หา session ที่เรียกจาก `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID` เอง (หรือระบุ `--parent-session <id>`) ปิด stdin เสมอ ใช้กับ background ได้ และไม่ต้องขออนุมัติ แมวลูกจะอยู่ในทีมของ session นั้นและอ่าน transcript ได้
 
 - **ต้น session:** ถ้ามี `.office/context/handoff.md` หรือ `.office/context/notes.md` ให้อ่านทั้งสองไฟล์ต่อจากขั้นเริ่มใช้งาน handoff.md สร้างอัตโนมัติในรูปแบบเดียวกับ [handoff template](context/handoff.template.md) จาก session state, task log, git status, ledger ของ bridge และ notes ใช้เป็นข้อมูลประกอบ เทียบกับไฟล์จริงก่อนเชื่อ ห้ามแก้ handoff.md ด้วยมือ
@@ -91,10 +120,8 @@ Role ไม่เท่ากับ model ใช้ [นโยบายโมเ
 - **มอบหมายงานใน Office:** Claude ใช้ `Agent` โดยตั้ง `subagent_type` ตาม `name:` ใน frontmatter ของ `.claude/agents/*.md` ส่วนอั่งเปาบน Codex ใช้ native `spawn_agent` และ `wait_agent` ตั้ง `task_name` เป็น role ID ใน roster และขึ้นต้น message ด้วยชื่องานบรรทัดเดียว (เช่น `Task: …`) แล้วตามด้วย role brief, ownership และ permissions ตามวงจรงานร่วม การเรียก CLI bridge จาก Codex sandbox ไม่รองรับ
 - **รันขนาน:** ค่าเริ่มต้นเปิด worker ทีละหนึ่งตัวตามนโยบายงบ การติดตั้ง office จะตั้ง `limits.maxConcurrentCliWorkflows` เป็น 3 ใน `interconnect/model-budget-policy.local.json` ซึ่งถือเป็นข้อยกเว้นงบที่บันทึกไว้ล่วงหน้า แก้หรือลบไฟล์นั้นเพื่อกลับไปทีละตัว งานขนานยังต้องแบ่งไฟล์ตาม ownership
 - **CLI bridge:** เรียกจาก Claude หรือจาก terminal ผ่าน `scripts/agent_bridge.py` หรือ `aw ask --to <role>[@claude|@codex] --task "…"` ทั้งสองคำสั่งใช้งบ lock และ ledger ชุดเดียวกัน worker เป็น leaf งานยาวใช้ `--no-wait` แล้วติดตามด้วย `aw ask --check <taskId>`
-- **Session ใน Office (โหมด console เท่านั้น):** แชตของอั่งเปาใน Console เปิดด้วย `session-start` และจบเมื่อ `session-end` สำเร็จ ทีมผูกกับ Office session เดียวกัน ถ้าจะจบขณะที่ทีมยังทำงาน Office จะถามว่าจะรอ หยุด หรือปล่อยให้ทำต่อ
-- **ส่งต่อปุ่มเดียว:** ใกล้ชน usage limit หรือจะสลับค่าย **ผู้ใช้**กด "ส่งต่อ" ใน office หรือรัน `aw handoff continue --to codex|claude --role <role>` เอง role เดิมทำต่อบนอีก CLI จาก handoff, notes และสถานะของ session ก่อนหน้า (ถ้า session นั้นจบแล้ว ตัวใหม่จะสรุปแล้วรอคำสั่ง ไม่ทำงานค้างต่อเอง) ไม่ใช่การมอบหมายงาน จึงไม่ผ่าน bridge และไม่นับ dispatch agent ห้ามสั่ง `continue` เอง ถ้าสั่งใน session มาตรฐานของ office จะกลายเป็นการ์ดให้ผู้ใช้อนุมัติ และระหว่างปิด session จะถูกปฏิเสธเสมอ
-- **Full access (1.7.0):** ผู้ใช้เลือกโหมด Standard หรือ Full access ต่อแชตใน Console เองเท่านั้น agent ห้ามพยายามเปลี่ยนโหมด หรือเลี่ยงสิทธิ์ผ่านไฟล์ `.office/`, env, คำสั่ง `aw` หรือ proposal ถ้างานต้องการสิทธิ์เกินโหมดปัจจุบันให้บอกผู้ใช้ Full access ทำงานเหมือน extension ในโหมด bypass permissions คือไม่มีการ์ดอนุมัติและอาจไม่มีคนเฝ้า (`aw persona add`, `aw workspace add`, `aw handoff continue` ทำงานตรงเหมือนนอก office) จึงห้ามทำสิ่งที่ย้อนกลับไม่ได้ (ลบข้อมูล, force-push, แก้ prod, ส่งข้อมูลออกนอกเครื่อง) เว้นแต่ผู้ใช้สั่งไว้ตรง ๆ ข้อความที่ผู้ใช้ส่งระหว่างทำงานคือคำสั่งล่าสุดของผู้ใช้ ให้ปรับงานตามนั้น
-- **รูปภาพ:** จะให้ผู้ใช้เห็นรูปใน Console ให้ใส่ path ของรูป (อยู่ในโฟลเดอร์ workspace) ในคำตอบ · Claude สร้างรูปเองไม่ได้ ให้ขอ Codex ผ่าน `aw ask --to timsum@codex` (หรือ `bonus@codex`) รูปที่ได้จะแสดงในแชตที่สั่ง รายละเอียดใน [runtime adapters](interconnect/runtime-adapters.md)
+- **ส่งต่อ:** ใกล้ชน usage limit หรือจะสลับค่าย รัน `aw handoff continue --to codex|claude --role <role>` เอง role เดิมทำต่อบนอีก CLI จาก handoff, notes และสถานะของ session ก่อนหน้า (ถ้า session นั้นจบแล้ว ตัวใหม่จะสรุปแล้วรอคำสั่ง ไม่ทำงานค้างต่อเอง) ไม่ใช่การมอบหมายงาน จึงไม่ผ่าน bridge และไม่นับ dispatch agent ห้ามสั่ง `continue` เอง และระหว่างปิด session จะถูกปฏิเสธเสมอ
+- **รูปภาพ:** ใส่ path ของรูป (อยู่ในโฟลเดอร์ workspace) ในคำตอบ ผู้ใช้คลิกดูรูปใน office ได้ · Claude สร้างรูปเองไม่ได้ ให้ขอ Codex ผ่าน `aw ask --to timsum@codex` (หรือ `bonus@codex`) รูปที่ได้จะแสดงใน office รายละเอียดใน [runtime adapters](interconnect/runtime-adapters.md)
 - **ค่าใช้จ่าย:** office และ `aw ask` ตัด `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` กับตัวแปร API อื่นออกจาก environment ทุกครั้ง และตรวจก่อนเริ่ม worker ทุกครั้งว่า CLI ล็อกอินด้วย subscription (`claude auth status` / `codex login status`) ถ้าล็อกอินด้วย API key หรือยังไม่ล็อกอินจะปฏิเสธและไม่เริ่มงาน HTTP ของ office เป็นท่อภายในเครื่อง (127.0.0.1) ไม่ใช่ model API
 - **ข้อมูลดิบในเครื่อง:** `context/agent-bridge-packets/` เก็บข้อความงานตามที่พิมพ์, `context/agent-bridge-runs/` และ `.office/logs/` เก็บ output ดิบ ทั้งหมดรวม ledger และ lock อยู่ใน `.gitignore` (`aw init`/`upgrade`/`ask`/`handoff`/office เพิ่มให้) ห้าม commit หรือแชร์
 - `aw handoff` (ไม่มี option) **แค่เขียน** `.office/context/handoff.md` ไม่เปิดอะไรต่อ ใช้ได้แม้ไม่ได้ติดตั้ง office และเพิ่ม path ข้อมูล runtime ใน `.gitignore` ให้ ขั้นปิด session ใช้แบบนี้เท่านั้น

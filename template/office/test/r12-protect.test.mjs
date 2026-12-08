@@ -179,7 +179,7 @@ const req = (port, method, p, { headers = {}, body, raw } = {}) =>
     r.end();
   });
 
-test('media (r11 ⚠️): an oversized non-image upload says "file", re-signing an over-cap file says too_big', async () => {
+test('media (r11 ⚠️): POST /api/uploads is viewer_mode blocked; re-signing an over-cap file says too_big', async () => {
   const f = fixture();
   fs.writeFileSync(path.join(f.root, 'office', 'config.json'), JSON.stringify({ mode: 'console', port: 4777, lang: 'en', media: { maxUploadBytes: 2048, maxServeBytes: 2048 } }));
   const big = path.join(f.root, 'projects', 'big.csv');
@@ -187,12 +187,14 @@ test('media (r11 ⚠️): an oversized non-image upload says "file", re-signing 
   const srv = await startServer({ workspace: f.root, port: 0, watchCodex: false, quiet: true });
   const T = { 'x-office-token': srv.token };
   try {
+    // uploads are blocked by the viewer gate (write route)
     const file = await req(srv.port, 'POST', '/api/uploads', { headers: { ...T, 'content-type': 'application/pdf', 'content-length': '4096' }, raw: Buffer.alloc(4096) });
-    assert.equal(file.status, 413);
-    assert.match(file.body.error, /^file is larger than/);
-    assert.equal(file.body.code, 'too_big');
+    assert.equal(file.status, 403);
+    assert.equal(file.body.code, 'viewer_mode');
     const img = await req(srv.port, 'POST', '/api/uploads', { headers: { ...T, 'content-type': 'image/png', 'content-length': '4096' }, raw: Buffer.alloc(4096) });
-    assert.match(img.body.error, /^image is larger than/);
+    assert.equal(img.status, 403);
+    assert.equal(img.body.code, 'viewer_mode');
+    // /api/media/sign (a VIEWER_POST) correctly identifies over-cap files
     const signed = await req(srv.port, 'POST', '/api/media/sign', { headers: T, body: { items: [{ file: big }, { file: path.join(f.outside, 'secret.txt') }] } });
     assert.deepEqual(signed.body.items[0], { file: big, error: 'too_big', code: 'too_big' });
     assert.equal(signed.body.items[1].error, 'not found', 'outside the roots stays "not found"');

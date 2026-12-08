@@ -12,6 +12,17 @@
 
 ---
 
+## What's new in 1.9.0
+
+- **Desktop connector (MCP) for people who don't use a terminal.** Claude Desktop and the Codex desktop app can now work in the same workspace as Claude Code and Codex CLI: the same identity (Angpao), task log, memory and handoff. See [Desktop connector](#desktop-connector-claude-desktop--codex-desktop).
+- **Codex keeps the Angpao identity after compaction.** `AGENTS.md` and `CLAUDE.md` share one core: identity, session start, task-log rules, and re-anchoring after compaction. Codex also gets `developer_instructions` that send it back to `AGENTS.md` when its context is compacted. Both runtimes write the task log through one helper, `scripts/task_log.py` (`append`, `latest --open`, `check`), which validates and locks each entry.
+- **A new office: a two-level high-rise.** The office now has a mezzanine with a grand staircase, a glass elevator, an elevator entrance and a golden Angpao statue in the atrium. It has a city skyline with day and night themes and comes in S, M and L sizes. Walls and furniture block the cats, so a cat never walks through a wall.
+- **Old cat sprites no longer appear.** A sheet that fails to load is retried on its own. Nothing is drawn before the sheets are ready. Helper agents (Claude and Codex) get one of the six pool cats. A failed agent leaves through the elevator, and an agent whose process has died is removed.
+- **The office is a viewer only.** The console mode and the Office Bus panel are removed. Every write endpoint returns `403 viewer_mode`, except the two that the viewer needs.
+- **Budget counting in one place.** `office/bin/spawn.mjs` counts dispatches in the same ledger as the bridge. It takes `--task-id`, refuses a spawn once a task reaches its cap, and `--over-budget "<reason>"` overrides the cap and records why.
+
+---
+
 ## Quick start
 
 ```bash
@@ -86,6 +97,30 @@ aw office --font ~/fonts/MyFont.ttf         # use your own font (local only) · 
 **Privacy.** The office makes no outbound calls: it has zero npm dependencies, no CDN and no telemetry. Event summaries, titles and transcripts pass a redactor that removes emails, phone numbers, national IDs, card numbers, keys and tokens. Raw task text and CLI output stay in `context/agent-bridge-packets/`, `context/agent-bridge-runs/` and `.office/logs/`. All of these are gitignored, so never share or commit them. Full details are in `office/README.md`.
 
 > Spawned agents are real OS processes, so they also appear in the [PIXEL AGENTS](https://marketplace.visualstudio.com/items?itemName=sahagan.pixel-agents) VS Code extension.
+
+---
+
+## Desktop connector (Claude Desktop & Codex desktop)
+
+A small local MCP server (`office/mcp/server.mjs`, no dependencies) lets **Claude Desktop** and the **Codex desktop app** work in the same workspace as the CLIs, so people who don't code can work with the team too. It runs on your machine, reads and writes only inside the workspace folder you choose, and sends nothing anywhere else.
+
+| Tool | What it does |
+|---|---|
+| `start_session` | Loads the Angpao identity, the project, the memory index, open tasks and the handoff (the same as `/session-start`) |
+| `log_task` | Appends one task-log entry, validated the same way as `scripts/task_log.py` |
+| `list_tasks` | Lists open tasks, or all tasks |
+| `read_workflow` | Reads only `WORKFLOW.md`, `CLAUDE.md`, `AGENTS.md`, `PROJECT.md`, `persona/`, `memories/` and `context/` |
+| `save_memory` | Writes a memory file and its index entry. It refuses content that contains an email, a phone number or an ID or card number (PDPA) |
+| `end_session` | Updates the session state and writes the handoff |
+| `open_office` | Starts the Virtual Office and returns its URL |
+
+It also offers an **Angpao** prompt, which starts the chat as the orchestrator. Sessions from the desktop apps show up in the Virtual Office as well.
+
+**Claude Desktop.** Run `aw desktop pack` in the workspace to create `agents-workflow.mcpb`, then share that file. To install it, double-click the file in Claude Desktop and choose the workspace folder (the one with `WORKFLOW.md`). You can also add it by hand under `mcpServers` with `node <workspace>/office/mcp/server.mjs --workspace <workspace>`.
+
+**Codex desktop app.** Run `aw desktop codex` to print the `[mcp_servers]` block for `~/.codex/config.toml`, then paste it in yourself. `aw desktop codex --write` appends the block for you, after backing up the file. It never changes your config unless you pass `--write`.
+
+Details: [`office/mcp/README.md`](template/office/mcp/README.md).
 
 ---
 

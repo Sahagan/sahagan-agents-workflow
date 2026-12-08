@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { tmpWorkspace, rm } from './helpers.mjs';
 import { fromClaudeRateLimitEvent, fromClaudeStatusline, recordLimit, mergePersistedLimits, claudeLimitFromLog } from '../lib/limits.mjs';
-import { parseStreamLine } from '../lib/chat.mjs';
 import { readEvents } from '../lib/events.mjs';
 import { reduce } from '../lib/reducer.mjs';
 
@@ -41,14 +40,6 @@ test('rate_limit_event levels: warn ≥ 80% (either window), hit when status is 
   assert.equal(fromClaudeRateLimitEvent(withInfo({ status: 'rejected' })).level, 'hit');
   assert.equal(fromClaudeRateLimitEvent({ type: 'assistant' }), null);
   assert.equal(fromClaudeRateLimitEvent({ type: 'rate_limit_event' }), null);
-});
-
-test('console stream: parseStreamLine(claude) yields a limit event', () => {
-  const evs = parseStreamLine('claude', FIXTURE, '/tmp');
-  assert.equal(evs.length, 1);
-  assert.equal(evs[0].type, 'limit');
-  assert.equal(evs[0].limit.usedPercent, 43);
-  assert.deepEqual(parseStreamLine('codex', FIXTURE, '/tmp'), [], 'codex lines are not parsed as Claude limits');
 });
 
 test('recordLimit persists the last value (survives restart); newest source wins; reset passed → ok', () => {

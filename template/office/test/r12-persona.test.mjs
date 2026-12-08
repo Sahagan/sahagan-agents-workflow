@@ -3,17 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { OFFICE_DIR, tmpWorkspace, rm, readJsonl, waitFor } from './helpers.mjs';
+import { OFFICE_DIR, tmpWorkspace, rm, readJsonl } from './helpers.mjs';
 import { validateSpec, parseDraft, planAdd, writePersona, planRemove, removePersona, specInput, PersonaError, PERSONA_ID_RE } from '../lib/persona.mjs';
 import { createProposalStore, writePersonaProposal, unifiedDiff, assessRisk, intendedContent, ProposalError } from '../lib/proposals.mjs';
-import { createAccessTracker } from '../lib/access.mjs';
 import { delegationBashRules, permissionsFor, buildContext } from '../lib/engines.mjs';
 import { loadRoster } from '../lib/roster.mjs';
 import { MESSAGES } from '../bin/persona.mjs';
-import { startServer } from '../server.mjs';
 
 const CLI = path.join(OFFICE_DIR, 'bin', 'persona.mjs');
 const GOOD = { id: 'kanom', name: 'ขนม', nameEn: 'Khanom', role: 'Data Analyst', room: 'research', permissions: 'dev' };
@@ -375,31 +372,6 @@ test('diff / risk / intended content helpers', () => {
   assert.equal(intendedContent('Edit', { old_string: 'a', new_string: '$&$&' }, 'a'), '$&$&'); // no replacement patterns
 });
 
-test('access tracker: a refused Claude Edit on a protected path becomes a proposal (with the input); markers too', () => {
-  const root = tmpWorkspace();
-  try {
-    const roots = { workspace: [root], read: [root], write: [root], extra: [] };
-    const seen = [];
-    const marks = [];
-    const t = createAccessTracker({
-      engine: 'claude', cwd: root, roots, protect: [path.join(root, 'office')],
-      onProtected: (x) => (seen.push(x), { id: 'p1' }), onPropose: (rel) => (marks.push(rel), { id: 'p2' }),
-    });
-    const file = path.join(root, 'office', 'config.json');
-    t.line(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Edit', input: { file_path: file, old_string: 'a', new_string: 'b' } }, { type: 'text', text: 'staged it. PROPOSE_FILE: `scripts/x.py`' }] } }));
-    const reqs = t.line(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: 'File is in a directory that is denied by your permission settings.' }] } }));
-    assert.deepEqual(reqs, [], 'no folder access card for a protected path');
-    t.line(JSON.stringify({ type: 'result', permission_denials: [{ tool_name: 'Edit', tool_use_id: 'tu1', tool_input: { file_path: file } }] }));
-    assert.equal(seen.length, 1, 'deduped by tool_use id');
-    assert.equal(seen[0].abs, file);
-    assert.equal(seen[0].input.new_string, 'b');
-    assert.deepEqual(marks, ['scripts/x.py']);
-    assert.deepEqual(t.takeProposals().map((x) => x.id), ['p2', 'p1']);
-  } finally {
-    rm(root);
-  }
-});
-
 test('engines: only the orchestrator gets the persona Bash rules; write roles are told how to propose', () => {
   const root = tmpWorkspace();
   try {
@@ -419,51 +391,4 @@ test('engines: only the orchestrator gets the persona Bash rules; write roles ar
   }
 });
 
-const req = (port, method, p, { headers = {}, body } = {}) =>
-  new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { host: `127.0.0.1:${port}`, 'content-type': 'application/json', ...headers } }, (res) => {
-      let data = '';
-      res.on('data', (c) => (data += c));
-      res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null }));
-    });
-    r.on('error', reject);
-    if (body !== undefined) r.write(JSON.stringify(body));
-    r.end();
-  });
 
-test('server: persona proposal event → GET /api/proposals → PATCH (edit) → POST approve → roster; token required', async () => {
-  const root = tmpWorkspace();
-  const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
-  try {
-    const H = { 'x-office-token': srv.token };
-    assert.equal((await req(srv.port, 'GET', '/api/proposals')).status, 403);
-    const pid = writePersonaProposal(root, { action: 'add', input: { ...GOOD, id: 'khanom' }, by: { sessionId: 'chat_abcd1234', role: 'angpao' } });
-    const listed = await waitFor(async () => {
-      const r = await req(srv.port, 'GET', '/api/proposals', { headers: H });
-      return r.body.proposals.find((x) => x.id === pid) || null;
-    });
-    assert.equal(listed.persona.id, 'khanom');
-    assert.equal(srv.buildState().proposals.pending, 1);
-    const full = await req(srv.port, 'GET', `/api/proposals/${pid}`, { headers: H });
-    assert.match(full.body.proposal.persona.spriteUrl, /^assets\/sprites\/pool\/pool-[a-z]+\.png$/);
-    assert.ok(full.body.proposal.files[0].diff.includes('+name: "ขนม"'));
-    const edited = await req(srv.port, 'PATCH', `/api/proposals/${pid}`, { headers: H, body: { changes: { id: 'kanom', accessory: 'glasses' } } });
-    assert.equal(edited.body.proposal.persona.id, 'kanom');
-    const badEdit = await req(srv.port, 'PATCH', `/api/proposals/${pid}`, { headers: H, body: { changes: { name: 'a:b' } } });
-    assert.equal(badEdit.status, 400);
-    assert.ok(badEdit.body.error_th);
-    assert.equal((await req(srv.port, 'POST', `/api/proposals/${pid}`, { body: { decision: 'approve' } })).status, 403);
-    const ok = await req(srv.port, 'POST', `/api/proposals/${pid}`, { headers: H, body: { decision: 'approve' } });
-    assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.equal(ok.body.role.id, 'kanom');
-    assert.equal(ok.body.role.accessory, 'glasses');
-    assert.ok(srv.buildState().roles.some((r) => r.id === 'kanom'));
-    assert.equal((await req(srv.port, 'POST', `/api/proposals/${pid}`, { headers: H, body: { decision: 'approve' } })).status, 409);
-    assert.equal((await req(srv.port, 'POST', '/api/proposals/prop_0000000000000000', { headers: H, body: { decision: 'deny' } })).status, 404);
-    const draw = await req(srv.port, 'POST', '/api/persona/angpao/draw', { headers: H, body: {} });
-    assert.equal(draw.body.code, 'builtin');
-  } finally {
-    await srv.close();
-    rm(root);
-  }
-});

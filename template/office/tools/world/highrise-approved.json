@@ -1,0 +1,3172 @@
+{
+ "S": {
+  "size": "S",
+  "W": 724,
+  "H": 432,
+  "tile": 16,
+  "center": 338,
+  "left_wing": 223,
+  "right_wing": 490,
+  "stair_x": 393,
+  "shaft_x": 602,
+  "lower": 0,
+  "front": 397,
+  "mezz_walk_y": 144,
+  "seats": [
+   {
+    "id": "of01",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 148,
+    "y": 106,
+    "furniture": "f0"
+   },
+   {
+    "id": "of02",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 287,
+    "y": 106,
+    "furniture": "f1"
+   },
+   {
+    "id": "bd01",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 195,
+    "y": 124,
+    "furniture": "f2"
+   },
+   {
+    "id": "bd02",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 334,
+    "y": 124,
+    "furniture": "f3"
+   },
+   {
+    "id": "lb01",
+    "group": "library",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 551,
+    "y": 138,
+    "furniture": "f4"
+   },
+   {
+    "id": "hd01",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 76,
+    "y": 270,
+    "furniture": "f5"
+   },
+   {
+    "id": "hd02",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 133,
+    "y": 270,
+    "furniture": "f6"
+   },
+   {
+    "id": "hd03",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 190,
+    "y": 270,
+    "furniture": "f7"
+   },
+   {
+    "id": "qa01",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 114,
+    "y": 371,
+    "furniture": "f8"
+   },
+   {
+    "id": "qa02",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 371,
+    "furniture": "f8"
+   },
+   {
+    "id": "ar01",
+    "group": "art",
+    "activity": "paint",
+    "facing": "left",
+    "level": 0,
+    "x": 540,
+    "y": 274,
+    "furniture": "f9"
+   },
+   {
+    "id": "ar02",
+    "group": "art",
+    "activity": "read",
+    "facing": "front",
+    "level": 0,
+    "x": 576,
+    "y": 277,
+    "furniture": "f10"
+   },
+   {
+    "id": "lo01",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 568,
+    "y": 341,
+    "furniture": "f11"
+   },
+   {
+    "id": "lo02",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 600,
+    "y": 341,
+    "furniture": "f11"
+   },
+   {
+    "id": "lo03",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 514,
+    "y": 339,
+    "furniture": "f12"
+   },
+   {
+    "id": "lo04",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 654,
+    "y": 339,
+    "furniture": "f13"
+   },
+   {
+    "id": "lo05",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 514,
+    "y": 375,
+    "furniture": "f14"
+   },
+   {
+    "id": "lo06",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 654,
+    "y": 375,
+    "furniture": "f15"
+   },
+   {
+    "id": "at01",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 260,
+    "y": 350,
+    "furniture": "f16"
+   },
+   {
+    "id": "at02",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 416,
+    "y": 350,
+    "furniture": "f17"
+   }
+  ],
+  "furniture": [
+   {
+    "id": "f0",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 114,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f1",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 253,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f2",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 179,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f3",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 318,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f4",
+    "sprite": "reading_table_unlit",
+    "room": "library",
+    "x": 519,
+    "y": 102,
+    "w": 64,
+    "h": 38,
+    "level": 1
+   },
+   {
+    "id": "f5",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 50,
+    "y": 236,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f6",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 107,
+    "y": 236,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f7",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 164,
+    "y": 236,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f8",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 85,
+    "y": 326,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f9",
+    "sprite": "easel_painting",
+    "room": "art",
+    "x": 515,
+    "y": 228,
+    "w": 36,
+    "h": 48,
+    "level": 0
+   },
+   {
+    "id": "f10",
+    "sprite": "drafting_table",
+    "room": "art",
+    "x": 553,
+    "y": 235,
+    "w": 46,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f11",
+    "sprite": "indigo_sofa",
+    "room": "lounge",
+    "x": 548,
+    "y": 309,
+    "w": 72,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f12",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 498,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f13",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 638,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f14",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 498,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f15",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 638,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f16",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 239,
+    "y": 337,
+    "w": 42,
+    "h": 23,
+    "level": 0
+   },
+   {
+    "id": "f17",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 395,
+    "y": 337,
+    "w": 42,
+    "h": 23,
+    "level": 0
+   }
+  ],
+  "blockers": [
+   {
+    "id": "wall_left",
+    "x": 0,
+    "y": 0,
+    "w": 13,
+    "h": 432,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "wall_right",
+    "x": 711,
+    "y": 0,
+    "w": 13,
+    "h": 432,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "facade_left",
+    "x": 13,
+    "y": 150,
+    "w": 39,
+    "h": 236,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "facade_right",
+    "x": 704,
+    "y": 150,
+    "w": 20,
+    "h": 236,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "atrium_backwall",
+    "x": 217,
+    "y": 150,
+    "w": 286,
+    "h": 74,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "statue_plinth",
+    "x": 294,
+    "y": 280,
+    "w": 88,
+    "h": 48,
+    "kind": "plinth",
+    "level": 0
+   },
+   {
+    "id": "statue_body",
+    "x": 296,
+    "y": 226,
+    "w": 84,
+    "h": 54,
+    "kind": "statue",
+    "level": 0
+   },
+   {
+    "id": "planter_c0",
+    "x": 286,
+    "y": 252,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "planter_c1",
+    "x": 286,
+    "y": 292,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "stair_base",
+    "x": 399,
+    "y": 196,
+    "w": 120,
+    "h": 62,
+    "kind": "stair",
+    "level": 0
+   },
+   {
+    "id": "shaft",
+    "x": 610,
+    "y": 150,
+    "w": 62,
+    "h": 155,
+    "kind": "shaft",
+    "level": 0
+   },
+   {
+    "id": "divider_left",
+    "x": 46,
+    "y": 307,
+    "w": 133,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "divider_right",
+    "x": 534,
+    "y": 307,
+    "w": 166,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "rail_front_l",
+    "x": 13,
+    "y": 387,
+    "w": 249,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_front_r",
+    "x": 415,
+    "y": 387,
+    "w": 296,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_mezz",
+    "x": 60,
+    "y": 170,
+    "w": 613,
+    "h": 432,
+    "kind": "void",
+    "level": 1
+   }
+  ],
+  "walkable": [
+   {
+    "x": 46,
+    "y": 186,
+    "w": 197,
+    "h": 115,
+    "level": 0
+   },
+   {
+    "x": 46,
+    "y": 307,
+    "w": 197,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 470,
+    "y": 186,
+    "w": 230,
+    "h": 115,
+    "level": 0
+   },
+   {
+    "x": 470,
+    "y": 307,
+    "w": 230,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 199,
+    "y": 222,
+    "w": 315,
+    "h": 162,
+    "level": 0
+   },
+   {
+    "x": 298,
+    "y": 378,
+    "w": 80,
+    "h": 50,
+    "level": 0
+   },
+   {
+    "x": 54,
+    "y": 134,
+    "w": 619,
+    "h": 20,
+    "level": 1
+   }
+  ],
+  "mezzanine": {
+   "stair": {
+    "origin": [
+     393,
+     123
+    ],
+    "waypoints": [
+     [
+      458,
+      141
+     ],
+     [
+      458,
+      147
+     ],
+     [
+      460,
+      153
+     ],
+     [
+      463,
+      159
+     ],
+     [
+      467,
+      165
+     ],
+     [
+      471,
+      171
+     ],
+     [
+      476,
+      177
+     ],
+     [
+      481,
+      183
+     ],
+     [
+      484,
+      189
+     ],
+     [
+      486,
+      195
+     ],
+     [
+      485,
+      201
+     ],
+     [
+      482,
+      207
+     ],
+     [
+      478,
+      213
+     ],
+     [
+      474,
+      219
+     ],
+     [
+      469,
+      225
+     ],
+     [
+      463,
+      231
+     ],
+     [
+      457,
+      237
+     ],
+     [
+      450,
+      243
+     ],
+     [
+      445,
+      253
+     ]
+    ]
+   },
+   "elevator": {
+    "shaft": [
+     602,
+     57
+    ],
+    "lowerFeet": [
+     641,
+     277
+    ],
+    "upperFeet": [
+     641,
+     135
+    ],
+    "travel": 142
+   }
+  },
+  "entrance": {
+   "portal": [
+    296,
+    359
+   ],
+   "feet": [
+    338,
+    429
+   ]
+  },
+  "door": [
+   338,
+   432
+  ],
+  "bossDeskSlot": "of01",
+  "atrium": {
+   "statue": [
+    304,
+    286,
+    68,
+    40
+   ],
+   "center": 338
+  }
+ },
+ "M": {
+  "size": "M",
+  "W": 912,
+  "H": 432,
+  "tile": 16,
+  "center": 448,
+  "left_wing": 250,
+  "right_wing": 643,
+  "stair_x": 530,
+  "shaft_x": 790,
+  "lower": 0,
+  "front": 397,
+  "mezz_walk_y": 144,
+  "seats": [
+   {
+    "id": "of01",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 148,
+    "y": 106,
+    "furniture": "f0"
+   },
+   {
+    "id": "of02",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 287,
+    "y": 106,
+    "furniture": "f1"
+   },
+   {
+    "id": "of03",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 426,
+    "y": 106,
+    "furniture": "f2"
+   },
+   {
+    "id": "of04",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 565,
+    "y": 106,
+    "furniture": "f3"
+   },
+   {
+    "id": "bd01",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 195,
+    "y": 124,
+    "furniture": "f4"
+   },
+   {
+    "id": "bd02",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 334,
+    "y": 124,
+    "furniture": "f5"
+   },
+   {
+    "id": "bd03",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 473,
+    "y": 124,
+    "furniture": "f6"
+   },
+   {
+    "id": "bd04",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 612,
+    "y": 124,
+    "furniture": "f7"
+   },
+   {
+    "id": "lb01",
+    "group": "library",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 734,
+    "y": 138,
+    "furniture": "f8"
+   },
+   {
+    "id": "hd01",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 78,
+    "y": 252,
+    "furniture": "f9"
+   },
+   {
+    "id": "hd02",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 252,
+    "furniture": "f10"
+   },
+   {
+    "id": "hd03",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 196,
+    "y": 252,
+    "furniture": "f11"
+   },
+   {
+    "id": "hd04",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 78,
+    "y": 292,
+    "furniture": "f12"
+   },
+   {
+    "id": "hd05",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 292,
+    "furniture": "f13"
+   },
+   {
+    "id": "hd06",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 196,
+    "y": 292,
+    "furniture": "f14"
+   },
+   {
+    "id": "qa01",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 82,
+    "y": 371,
+    "furniture": "f15"
+   },
+   {
+    "id": "qa02",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 105,
+    "y": 371,
+    "furniture": "f15"
+   },
+   {
+    "id": "qa03",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 177,
+    "y": 371,
+    "furniture": "f16"
+   },
+   {
+    "id": "qa04",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 200,
+    "y": 371,
+    "furniture": "f16"
+   },
+   {
+    "id": "ar01",
+    "group": "art",
+    "activity": "paint",
+    "facing": "left",
+    "level": 0,
+    "x": 693,
+    "y": 274,
+    "furniture": "f17"
+   },
+   {
+    "id": "ar02",
+    "group": "art",
+    "activity": "read",
+    "facing": "front",
+    "level": 0,
+    "x": 746,
+    "y": 277,
+    "furniture": "f18"
+   },
+   {
+    "id": "lo01",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 752,
+    "y": 341,
+    "furniture": "f19"
+   },
+   {
+    "id": "lo02",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 784,
+    "y": 341,
+    "furniture": "f19"
+   },
+   {
+    "id": "lo03",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 663,
+    "y": 339,
+    "furniture": "f20"
+   },
+   {
+    "id": "lo04",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 703,
+    "y": 339,
+    "furniture": "f21"
+   },
+   {
+    "id": "lo05",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 833,
+    "y": 339,
+    "furniture": "f22"
+   },
+   {
+    "id": "lo06",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 873,
+    "y": 339,
+    "furniture": "f23"
+   },
+   {
+    "id": "lo07",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 663,
+    "y": 375,
+    "furniture": "f24"
+   },
+   {
+    "id": "lo08",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 703,
+    "y": 375,
+    "furniture": "f25"
+   },
+   {
+    "id": "lo09",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 833,
+    "y": 375,
+    "furniture": "f26"
+   },
+   {
+    "id": "lo10",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 873,
+    "y": 375,
+    "furniture": "f27"
+   },
+   {
+    "id": "at01",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 360,
+    "y": 357,
+    "furniture": "f28"
+   },
+   {
+    "id": "at02",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 536,
+    "y": 357,
+    "furniture": "f29"
+   }
+  ],
+  "furniture": [
+   {
+    "id": "f0",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 114,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f1",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 253,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f2",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 392,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f3",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 531,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f4",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 179,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f5",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 318,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f6",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 457,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f7",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 596,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f8",
+    "sprite": "reading_table_unlit",
+    "room": "library",
+    "x": 702,
+    "y": 102,
+    "w": 64,
+    "h": 38,
+    "level": 1
+   },
+   {
+    "id": "f9",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 52,
+    "y": 218,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f10",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 111,
+    "y": 218,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f11",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 170,
+    "y": 218,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f12",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 52,
+    "y": 258,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f13",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 111,
+    "y": 258,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f14",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 170,
+    "y": 258,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f15",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 53,
+    "y": 326,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f16",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 148,
+    "y": 326,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f17",
+    "sprite": "easel_painting",
+    "room": "art",
+    "x": 668,
+    "y": 228,
+    "w": 36,
+    "h": 48,
+    "level": 0
+   },
+   {
+    "id": "f18",
+    "sprite": "drafting_table",
+    "room": "art",
+    "x": 723,
+    "y": 235,
+    "w": 46,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f19",
+    "sprite": "indigo_sofa",
+    "room": "lounge",
+    "x": 732,
+    "y": 309,
+    "w": 72,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f20",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 647,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f21",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 687,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f22",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 817,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f23",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 857,
+    "y": 316,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f24",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 647,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f25",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 687,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f26",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 817,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f27",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 857,
+    "y": 352,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f28",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 335,
+    "y": 344,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   },
+   {
+    "id": "f29",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 511,
+    "y": 344,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   }
+  ],
+  "blockers": [
+   {
+    "id": "wall_left",
+    "x": 0,
+    "y": 0,
+    "w": 13,
+    "h": 432,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "wall_right",
+    "x": 899,
+    "y": 0,
+    "w": 13,
+    "h": 432,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "facade_left",
+    "x": 13,
+    "y": 150,
+    "w": 39,
+    "h": 236,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "facade_right",
+    "x": 892,
+    "y": 150,
+    "w": 20,
+    "h": 236,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "atrium_backwall",
+    "x": 244,
+    "y": 150,
+    "w": 412,
+    "h": 74,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "statue_plinth",
+    "x": 404,
+    "y": 280,
+    "w": 88,
+    "h": 48,
+    "kind": "plinth",
+    "level": 0
+   },
+   {
+    "id": "statue_body",
+    "x": 406,
+    "y": 226,
+    "w": 84,
+    "h": 54,
+    "kind": "statue",
+    "level": 0
+   },
+   {
+    "id": "planter_c0",
+    "x": 396,
+    "y": 252,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "planter_c1",
+    "x": 396,
+    "y": 292,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "stair_base",
+    "x": 536,
+    "y": 196,
+    "w": 120,
+    "h": 62,
+    "kind": "stair",
+    "level": 0
+   },
+   {
+    "id": "shaft",
+    "x": 798,
+    "y": 150,
+    "w": 62,
+    "h": 155,
+    "kind": "shaft",
+    "level": 0
+   },
+   {
+    "id": "divider_left",
+    "x": 46,
+    "y": 307,
+    "w": 160,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "divider_right",
+    "x": 687,
+    "y": 307,
+    "w": 201,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "rail_front_l",
+    "x": 13,
+    "y": 387,
+    "w": 359,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_front_r",
+    "x": 525,
+    "y": 387,
+    "w": 374,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_mezz",
+    "x": 60,
+    "y": 170,
+    "w": 801,
+    "h": 432,
+    "kind": "void",
+    "level": 1
+   }
+  ],
+  "walkable": [
+   {
+    "x": 46,
+    "y": 186,
+    "w": 224,
+    "h": 115,
+    "level": 0
+   },
+   {
+    "x": 46,
+    "y": 307,
+    "w": 224,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 623,
+    "y": 186,
+    "w": 265,
+    "h": 115,
+    "level": 0
+   },
+   {
+    "x": 623,
+    "y": 307,
+    "w": 265,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 226,
+    "y": 222,
+    "w": 441,
+    "h": 162,
+    "level": 0
+   },
+   {
+    "x": 408,
+    "y": 378,
+    "w": 80,
+    "h": 50,
+    "level": 0
+   },
+   {
+    "x": 54,
+    "y": 134,
+    "w": 807,
+    "h": 20,
+    "level": 1
+   }
+  ],
+  "mezzanine": {
+   "stair": {
+    "origin": [
+     530,
+     123
+    ],
+    "waypoints": [
+     [
+      595,
+      141
+     ],
+     [
+      595,
+      147
+     ],
+     [
+      597,
+      153
+     ],
+     [
+      600,
+      159
+     ],
+     [
+      604,
+      165
+     ],
+     [
+      608,
+      171
+     ],
+     [
+      613,
+      177
+     ],
+     [
+      618,
+      183
+     ],
+     [
+      621,
+      189
+     ],
+     [
+      623,
+      195
+     ],
+     [
+      622,
+      201
+     ],
+     [
+      619,
+      207
+     ],
+     [
+      615,
+      213
+     ],
+     [
+      611,
+      219
+     ],
+     [
+      606,
+      225
+     ],
+     [
+      600,
+      231
+     ],
+     [
+      594,
+      237
+     ],
+     [
+      587,
+      243
+     ],
+     [
+      582,
+      253
+     ]
+    ]
+   },
+   "elevator": {
+    "shaft": [
+     790,
+     57
+    ],
+    "lowerFeet": [
+     829,
+     277
+    ],
+    "upperFeet": [
+     829,
+     135
+    ],
+    "travel": 142
+   }
+  },
+  "entrance": {
+   "portal": [
+    406,
+    359
+   ],
+   "feet": [
+    448,
+    429
+   ]
+  },
+  "door": [
+   448,
+   432
+  ],
+  "bossDeskSlot": "of01",
+  "atrium": {
+   "statue": [
+    414,
+    286,
+    68,
+    40
+   ],
+   "center": 448
+  }
+ },
+ "L": {
+  "size": "L",
+  "W": 1312,
+  "H": 472,
+  "tile": 16,
+  "center": 645,
+  "left_wing": 367,
+  "right_wing": 925,
+  "stair_x": 808,
+  "shaft_x": 1190,
+  "lower": 40,
+  "front": 437,
+  "mezz_walk_y": 144,
+  "seats": [
+   {
+    "id": "of01",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 148,
+    "y": 106,
+    "furniture": "f0"
+   },
+   {
+    "id": "of02",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 287,
+    "y": 106,
+    "furniture": "f1"
+   },
+   {
+    "id": "of03",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 426,
+    "y": 106,
+    "furniture": "f2"
+   },
+   {
+    "id": "of04",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 565,
+    "y": 106,
+    "furniture": "f3"
+   },
+   {
+    "id": "of05",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 704,
+    "y": 106,
+    "furniture": "f4"
+   },
+   {
+    "id": "of06",
+    "group": "office",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 843,
+    "y": 106,
+    "furniture": "f5"
+   },
+   {
+    "id": "bd01",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 195,
+    "y": 124,
+    "furniture": "f6"
+   },
+   {
+    "id": "bd02",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 334,
+    "y": 124,
+    "furniture": "f7"
+   },
+   {
+    "id": "bd03",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 473,
+    "y": 124,
+    "furniture": "f8"
+   },
+   {
+    "id": "bd04",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 612,
+    "y": 124,
+    "furniture": "f9"
+   },
+   {
+    "id": "bd05",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 751,
+    "y": 124,
+    "furniture": "f10"
+   },
+   {
+    "id": "bd06",
+    "group": "bed",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 1,
+    "x": 890,
+    "y": 124,
+    "furniture": "f11"
+   },
+   {
+    "id": "lb01",
+    "group": "library",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 976,
+    "y": 138,
+    "furniture": "f12"
+   },
+   {
+    "id": "lb02",
+    "group": "library",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 1067,
+    "y": 138,
+    "furniture": "f13"
+   },
+   {
+    "id": "lb03",
+    "group": "library",
+    "activity": "read",
+    "facing": "front",
+    "level": 1,
+    "x": 1158,
+    "y": 138,
+    "furniture": "f14"
+   },
+   {
+    "id": "hd01",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 78,
+    "y": 249,
+    "furniture": "f15"
+   },
+   {
+    "id": "hd02",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 249,
+    "furniture": "f16"
+   },
+   {
+    "id": "hd03",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 196,
+    "y": 249,
+    "furniture": "f17"
+   },
+   {
+    "id": "hd04",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 255,
+    "y": 249,
+    "furniture": "f18"
+   },
+   {
+    "id": "hd05",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 314,
+    "y": 249,
+    "furniture": "f19"
+   },
+   {
+    "id": "hd06",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 78,
+    "y": 288,
+    "furniture": "f20"
+   },
+   {
+    "id": "hd07",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 288,
+    "furniture": "f21"
+   },
+   {
+    "id": "hd08",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 196,
+    "y": 288,
+    "furniture": "f22"
+   },
+   {
+    "id": "hd09",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 255,
+    "y": 288,
+    "furniture": "f23"
+   },
+   {
+    "id": "hd10",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 314,
+    "y": 288,
+    "furniture": "f24"
+   },
+   {
+    "id": "hd11",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 78,
+    "y": 327,
+    "furniture": "f25"
+   },
+   {
+    "id": "hd12",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 137,
+    "y": 327,
+    "furniture": "f26"
+   },
+   {
+    "id": "hd13",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 196,
+    "y": 327,
+    "furniture": "f27"
+   },
+   {
+    "id": "hd14",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 255,
+    "y": 327,
+    "furniture": "f28"
+   },
+   {
+    "id": "hd15",
+    "group": "hotdesk",
+    "activity": "type",
+    "facing": "front",
+    "level": 0,
+    "x": 314,
+    "y": 327,
+    "furniture": "f29"
+   },
+   {
+    "id": "qa01",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 82,
+    "y": 411,
+    "furniture": "f30"
+   },
+   {
+    "id": "qa02",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 105,
+    "y": 411,
+    "furniture": "f30"
+   },
+   {
+    "id": "qa03",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 181,
+    "y": 411,
+    "furniture": "f31"
+   },
+   {
+    "id": "qa04",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 204,
+    "y": 411,
+    "furniture": "f31"
+   },
+   {
+    "id": "qa05",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 280,
+    "y": 411,
+    "furniture": "f32"
+   },
+   {
+    "id": "qa06",
+    "group": "qa",
+    "activity": "lab",
+    "facing": "front",
+    "level": 0,
+    "x": 303,
+    "y": 411,
+    "furniture": "f32"
+   },
+   {
+    "id": "ar01",
+    "group": "art",
+    "activity": "paint",
+    "facing": "left",
+    "level": 0,
+    "x": 971,
+    "y": 287,
+    "furniture": "f33"
+   },
+   {
+    "id": "ar02",
+    "group": "art",
+    "activity": "paint",
+    "facing": "left",
+    "level": 0,
+    "x": 1063,
+    "y": 287,
+    "furniture": "f34"
+   },
+   {
+    "id": "ar03",
+    "group": "art",
+    "activity": "paint",
+    "facing": "left",
+    "level": 0,
+    "x": 1155,
+    "y": 287,
+    "furniture": "f35"
+   },
+   {
+    "id": "ar04",
+    "group": "art",
+    "activity": "read",
+    "facing": "front",
+    "level": 0,
+    "x": 1008,
+    "y": 290,
+    "furniture": "f36"
+   },
+   {
+    "id": "ar05",
+    "group": "art",
+    "activity": "read",
+    "facing": "front",
+    "level": 0,
+    "x": 1100,
+    "y": 290,
+    "furniture": "f37"
+   },
+   {
+    "id": "lo01",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 1080,
+    "y": 381,
+    "furniture": "f38"
+   },
+   {
+    "id": "lo02",
+    "group": "lounge",
+    "activity": "sit_sofa",
+    "facing": "front",
+    "level": 0,
+    "x": 1112,
+    "y": 381,
+    "furniture": "f38"
+   },
+   {
+    "id": "lo03",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 944,
+    "y": 379,
+    "furniture": "f39"
+   },
+   {
+    "id": "lo04",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 986,
+    "y": 379,
+    "furniture": "f40"
+   },
+   {
+    "id": "lo05",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1028,
+    "y": 379,
+    "furniture": "f41"
+   },
+   {
+    "id": "lo06",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1164,
+    "y": 379,
+    "furniture": "f42"
+   },
+   {
+    "id": "lo07",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1206,
+    "y": 379,
+    "furniture": "f43"
+   },
+   {
+    "id": "lo08",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1248,
+    "y": 379,
+    "furniture": "f44"
+   },
+   {
+    "id": "lo09",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 944,
+    "y": 415,
+    "furniture": "f45"
+   },
+   {
+    "id": "lo10",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 986,
+    "y": 415,
+    "furniture": "f46"
+   },
+   {
+    "id": "lo11",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1028,
+    "y": 415,
+    "furniture": "f47"
+   },
+   {
+    "id": "lo12",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1164,
+    "y": 415,
+    "furniture": "f48"
+   },
+   {
+    "id": "lo13",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1206,
+    "y": 415,
+    "furniture": "f49"
+   },
+   {
+    "id": "lo14",
+    "group": "lounge",
+    "activity": "sleep_bed",
+    "facing": "front",
+    "level": 0,
+    "x": 1248,
+    "y": 415,
+    "furniture": "f50"
+   },
+   {
+    "id": "at01",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 462,
+    "y": 377,
+    "furniture": "f51"
+   },
+   {
+    "id": "at02",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 549,
+    "y": 377,
+    "furniture": "f52"
+   },
+   {
+    "id": "at03",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 741,
+    "y": 377,
+    "furniture": "f53"
+   },
+   {
+    "id": "at04",
+    "group": "atrium",
+    "activity": "bench_sit",
+    "facing": "up",
+    "level": 0,
+    "x": 828,
+    "y": 377,
+    "furniture": "f54"
+   }
+  ],
+  "furniture": [
+   {
+    "id": "f0",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 114,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f1",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 253,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f2",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 392,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f3",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 531,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f4",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 670,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f5",
+    "sprite": "boss_desk_day",
+    "room": "office",
+    "x": 809,
+    "y": 78,
+    "w": 72,
+    "h": 58,
+    "level": 1
+   },
+   {
+    "id": "f6",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 179,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f7",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 318,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f8",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 457,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f9",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 596,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f10",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 735,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f11",
+    "sprite": "bed_blue",
+    "room": "bed",
+    "x": 874,
+    "y": 100,
+    "w": 32,
+    "h": 32,
+    "level": 1
+   },
+   {
+    "id": "f12",
+    "sprite": "reading_table_unlit",
+    "room": "library",
+    "x": 944,
+    "y": 102,
+    "w": 64,
+    "h": 38,
+    "level": 1
+   },
+   {
+    "id": "f13",
+    "sprite": "reading_table_unlit",
+    "room": "library",
+    "x": 1035,
+    "y": 102,
+    "w": 64,
+    "h": 38,
+    "level": 1
+   },
+   {
+    "id": "f14",
+    "sprite": "reading_table_unlit",
+    "room": "library",
+    "x": 1126,
+    "y": 102,
+    "w": 64,
+    "h": 38,
+    "level": 1
+   },
+   {
+    "id": "f15",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 52,
+    "y": 215,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f16",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 111,
+    "y": 215,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f17",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 170,
+    "y": 215,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f18",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 229,
+    "y": 215,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f19",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 288,
+    "y": 215,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f20",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 52,
+    "y": 254,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f21",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 111,
+    "y": 254,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f22",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 170,
+    "y": 254,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f23",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 229,
+    "y": 254,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f24",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 288,
+    "y": 254,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f25",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 52,
+    "y": 293,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f26",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 111,
+    "y": 293,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f27",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 170,
+    "y": 293,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f28",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 229,
+    "y": 293,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f29",
+    "sprite": "hot_desk_day",
+    "room": "hotdesk",
+    "x": 288,
+    "y": 293,
+    "w": 52,
+    "h": 36,
+    "level": 0
+   },
+   {
+    "id": "f30",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 53,
+    "y": 366,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f31",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 152,
+    "y": 366,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f32",
+    "sprite": "qa_bench_unlit",
+    "room": "qa",
+    "x": 251,
+    "y": 366,
+    "w": 80,
+    "h": 42,
+    "level": 0
+   },
+   {
+    "id": "f33",
+    "sprite": "easel_painting",
+    "room": "art",
+    "x": 946,
+    "y": 241,
+    "w": 36,
+    "h": 48,
+    "level": 0
+   },
+   {
+    "id": "f34",
+    "sprite": "easel_painting",
+    "room": "art",
+    "x": 1038,
+    "y": 241,
+    "w": 36,
+    "h": 48,
+    "level": 0
+   },
+   {
+    "id": "f35",
+    "sprite": "easel_painting",
+    "room": "art",
+    "x": 1130,
+    "y": 241,
+    "w": 36,
+    "h": 48,
+    "level": 0
+   },
+   {
+    "id": "f36",
+    "sprite": "drafting_table",
+    "room": "art",
+    "x": 985,
+    "y": 248,
+    "w": 46,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f37",
+    "sprite": "drafting_table",
+    "room": "art",
+    "x": 1077,
+    "y": 248,
+    "w": 46,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f38",
+    "sprite": "indigo_sofa",
+    "room": "lounge",
+    "x": 1060,
+    "y": 349,
+    "w": 72,
+    "h": 40,
+    "level": 0
+   },
+   {
+    "id": "f39",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 928,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f40",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 970,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f41",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1012,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f42",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1148,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f43",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1190,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f44",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1232,
+    "y": 356,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f45",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 928,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f46",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 970,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f47",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1012,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f48",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1148,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f49",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1190,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f50",
+    "sprite": "bed_blue",
+    "room": "lounge",
+    "x": 1232,
+    "y": 392,
+    "w": 32,
+    "h": 32,
+    "level": 0
+   },
+   {
+    "id": "f51",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 437,
+    "y": 364,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   },
+   {
+    "id": "f52",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 524,
+    "y": 364,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   },
+   {
+    "id": "f53",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 716,
+    "y": 364,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   },
+   {
+    "id": "f54",
+    "sprite": "atrium_bench",
+    "room": "atrium",
+    "x": 803,
+    "y": 364,
+    "w": 50,
+    "h": 23,
+    "level": 0
+   }
+  ],
+  "blockers": [
+   {
+    "id": "wall_left",
+    "x": 0,
+    "y": 0,
+    "w": 13,
+    "h": 472,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "wall_right",
+    "x": 1299,
+    "y": 0,
+    "w": 13,
+    "h": 472,
+    "kind": "wall",
+    "level": "both"
+   },
+   {
+    "id": "facade_left",
+    "x": 13,
+    "y": 150,
+    "w": 39,
+    "h": 276,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "facade_right",
+    "x": 1292,
+    "y": 150,
+    "w": 20,
+    "h": 276,
+    "kind": "facade",
+    "level": "both"
+   },
+   {
+    "id": "atrium_backwall",
+    "x": 361,
+    "y": 150,
+    "w": 577,
+    "h": 74,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "statue_plinth",
+    "x": 601,
+    "y": 290,
+    "w": 88,
+    "h": 48,
+    "kind": "plinth",
+    "level": 0
+   },
+   {
+    "id": "statue_body",
+    "x": 603,
+    "y": 236,
+    "w": 84,
+    "h": 54,
+    "kind": "statue",
+    "level": 0
+   },
+   {
+    "id": "planter_c0",
+    "x": 593,
+    "y": 252,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "planter_c1",
+    "x": 593,
+    "y": 302,
+    "w": 104,
+    "h": 16,
+    "kind": "planter",
+    "level": 0
+   },
+   {
+    "id": "stair_base",
+    "x": 814,
+    "y": 196,
+    "w": 120,
+    "h": 62,
+    "kind": "stair",
+    "level": 0
+   },
+   {
+    "id": "shaft",
+    "x": 1198,
+    "y": 150,
+    "w": 62,
+    "h": 155,
+    "kind": "shaft",
+    "level": 0
+   },
+   {
+    "id": "divider_left",
+    "x": 46,
+    "y": 347,
+    "w": 277,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "divider_right",
+    "x": 969,
+    "y": 347,
+    "w": 319,
+    "h": 36,
+    "kind": "wall",
+    "level": 0
+   },
+   {
+    "id": "rail_front_l",
+    "x": 13,
+    "y": 427,
+    "w": 556,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_front_r",
+    "x": 722,
+    "y": 427,
+    "w": 577,
+    "h": 40,
+    "kind": "rail",
+    "level": 0
+   },
+   {
+    "id": "rail_mezz",
+    "x": 60,
+    "y": 170,
+    "w": 1201,
+    "h": 472,
+    "kind": "void",
+    "level": 1
+   }
+  ],
+  "walkable": [
+   {
+    "x": 46,
+    "y": 186,
+    "w": 341,
+    "h": 155,
+    "level": 0
+   },
+   {
+    "x": 46,
+    "y": 347,
+    "w": 341,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 905,
+    "y": 186,
+    "w": 383,
+    "h": 155,
+    "level": 0
+   },
+   {
+    "x": 905,
+    "y": 347,
+    "w": 383,
+    "h": 77,
+    "level": 0
+   },
+   {
+    "x": 343,
+    "y": 222,
+    "w": 606,
+    "h": 202,
+    "level": 0
+   },
+   {
+    "x": 605,
+    "y": 418,
+    "w": 80,
+    "h": 50,
+    "level": 0
+   },
+   {
+    "x": 54,
+    "y": 134,
+    "w": 1207,
+    "h": 20,
+    "level": 1
+   }
+  ],
+  "mezzanine": {
+   "stair": {
+    "origin": [
+     808,
+     123
+    ],
+    "waypoints": [
+     [
+      873,
+      141
+     ],
+     [
+      873,
+      147
+     ],
+     [
+      875,
+      153
+     ],
+     [
+      878,
+      159
+     ],
+     [
+      882,
+      165
+     ],
+     [
+      886,
+      171
+     ],
+     [
+      891,
+      177
+     ],
+     [
+      896,
+      183
+     ],
+     [
+      899,
+      189
+     ],
+     [
+      901,
+      195
+     ],
+     [
+      900,
+      201
+     ],
+     [
+      897,
+      207
+     ],
+     [
+      893,
+      213
+     ],
+     [
+      889,
+      219
+     ],
+     [
+      884,
+      225
+     ],
+     [
+      878,
+      231
+     ],
+     [
+      872,
+      237
+     ],
+     [
+      865,
+      243
+     ],
+     [
+      860,
+      253
+     ]
+    ]
+   },
+   "elevator": {
+    "shaft": [
+     1190,
+     57
+    ],
+    "lowerFeet": [
+     1229,
+     277
+    ],
+    "upperFeet": [
+     1229,
+     135
+    ],
+    "travel": 142
+   }
+  },
+  "entrance": {
+   "portal": [
+    603,
+    399
+   ],
+   "feet": [
+    645,
+    469
+   ]
+  },
+  "door": [
+   645,
+   472
+  ],
+  "bossDeskSlot": "of01",
+  "atrium": {
+   "statue": [
+    611,
+    296,
+    68,
+    40
+   ],
+   "center": 645
+  }
+ }
+}

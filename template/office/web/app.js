@@ -163,22 +163,18 @@
     renderSound();
   }
 
-  /* ---------- Advanced (round 9): the one place for direct chat / direct assign — outside every session ---------- */
+  /* ---------- Advanced menu ---------- */
   function initAdvanced() {
     const menu = $('advMenu');
     const btn = $('advBtn');
+    if (!menu || !btn) return; // the advanced menu is not in every layout (stripped build) — skip, don't abort boot
     O.clear(btn.querySelector('.btn-icon')).append(O.icon('tool', 12));
     O.clear(menu.querySelector('.pdpa-icon')).append(O.icon('shield', 12));
-    O.clear($('advChat').querySelector('.adv-item-icon')).append(O.icon('chat', 14));
-    O.clear($('advAssign').querySelector('.adv-item-icon')).append(O.icon('mail', 14));
     let back = null;
     const set = (open, from) => {
       menu.hidden = !open;
       btn.setAttribute('aria-expanded', String(open));
-      if (open) {
-        back = from || btn;
-        setTimeout(() => $('advChat').focus(), 0);
-      }
+      if (open) back = from || btn;
     };
     O.Advanced = { open: (from) => set(true, from), close: () => set(false) };
     btn.addEventListener('click', () => set(menu.hidden, btn));
@@ -191,15 +187,6 @@
     document.addEventListener('pointerdown', (e) => {
       if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) set(false);
     });
-    const firstTeammate = () => O.ROLE_ORDER.find((r) => r !== 'angpao' && O.ROLES[r]) || 'phayu';
-    $('advChat').addEventListener('click', () => {
-      set(false);
-      O.Console.openDirect(firstTeammate(), null, null, btn);
-    });
-    $('advAssign').addEventListener('click', () => {
-      set(false);
-      O.Panel.openRequest(firstTeammate(), null, btn);
-    });
   }
 
   /* ---------- scene + panel + console ---------- */
@@ -207,7 +194,6 @@
   const post = (path, body) => (source ? source.post(path, body) : Promise.reject(new Error(O.t('err.notConnected'))));
 
   O.Panel.init({ post });
-  O.Console.init({ source: null });
   O.Folders.init();
   O.Scene.init($('office'), {
     // อั่งเปา → its session (wake a sleeping one); a teammate → the detail drawer (talking to it is Advanced)
@@ -217,10 +203,9 @@
     onCatClick: (role, agent, engine, info) => {
       if (role === 'angpao') {
         const sid = (info && info.sessionId) || (agent && agent.sessionId) || null;
-        if (sid && !O.isViewer() && O.Sessions.selected() !== sid) O.Sessions.select(sid);
+        if (sid && O.Sessions.selected() !== sid) O.Sessions.select(sid);
         if (sid) O.Drawer.openSession(sid, $('office'), agent && !agent.resident ? agent : null, info);
         else if (agent && !agent.resident) O.Drawer.open(agent, info, $('office'));
-        else if (!O.isViewer()) O.Sessions.talk($('office'));
       } else O.Drawer.open(agent, info, $('office'));
     },
     onFocusCat: (text) => {
@@ -252,12 +237,10 @@
     onState(s) {
       if (!s || typeof s !== 'object') return;
       lastState = s;
-      // r19: viewer (default) | console — CSS hides every control in viewer mode (style.css [data-mode="viewer"])
-      O.setMode(s.mode === 'console' ? 'console' : 'viewer');
-      // r19 viewer: the "All cats" monitor is the panel's first view (the Team tab is the console's)
+      O.setMode('viewer');
       if (!modeTabSet) {
         modeTabSet = true;
-        O.Panel.selectTab(O.isViewer() ? 'tab-monitor' : 'tab-team');
+        O.Panel.selectTab('tab-monitor');
       }
       if (s.ui && typeof s.ui === 'object') {
         if (s.ui.lang) O.setServerLang(s.ui.lang);
@@ -268,10 +251,8 @@
       O.Sessions.setState(s); // picks the session scope before the scene draws it
       O.Scene.setOffice(s);
       O.Panel.setState(s);
-      O.Console.setState(s);
       O.Drawer.setState(s);
       O.Monitor.setState(s);
-      proposalToasts(s);
     },
     onEvent(e) {
       if (!e || typeof e !== 'object') return;
@@ -279,7 +260,7 @@
       O.Panel.onEvent(e);
       O.Monitor.onEvent(e);
       if (e.type === 'access_request') accessToast(e);
-      onProposalEvent(e);
+      onPersonaEvent(e);
     },
     onStatus(m) {
       O.Panel.setMode(m);
@@ -291,7 +272,6 @@
   function accessToast(e) {
     const d = Object.assign({ role: e.role }, e.data || {}, e.access || {});
     if (!d.path || !d.requestId || asked.has(d.requestId)) return;
-    if (d.chatId && O.Console.isOpen() && O.Console.showsChat && O.Console.showsChat(d.chatId)) return; // the console shows it
     asked.add(d.requestId);
     const box = O.el('div', { class: 'toast toast-access', dataset: { kind: 'warn' } });
     const x = O.el('button', { type: 'button', class: 'icon-btn toast-x', 'aria-label': O.t('acc.later'), title: O.t('acc.later') }, O.icon('close', 12));
@@ -300,44 +280,18 @@
     $('toasts').append(box);
   }
 
-  /* ---------- round 12: proposals raised outside the console (bridge workers) + persona lifecycle ----------
-   * office events: kind 'proposal', detail { proposalId, type: persona|file|sprite, action: created|edited|applied|denied|failed,
-   * op: add|remove|create|modify, target }. Pending proposals come in state.proposals.items (summaries). */
-  const proposed = new Set();
-  function onProposalEvent(e) {
+  /* persona lifecycle events: welcome a new sprite onto the map when it's applied */
+  function onPersonaEvent(e) {
     const d = e.detail || e.data || {};
     if (e.kind !== 'proposal' && e.type !== 'proposal') return;
     if (d.type === 'persona' && d.action === 'applied' && d.op === 'add' && d.target && O.Scene.welcome) O.Scene.welcome(d.target);
-    if (d.type === 'sprite' && d.action === 'applied') O.Proposals.drawn(d.target || d.personaId);
-    if (d.proposalId && /^(applied|denied|failed|stale|superseded)$/.test(d.action)) {
-      const fn = () => O.Proposals.resolved({ id: d.proposalId, status: d.action === 'failed' ? 'pending' : d.action });
-      if (O.ChatLog) O.ChatLog.change(fn);
-      else fn();
-    }
-  }
-  function proposalToasts(s) {
-    const items = s && s.proposals && Array.isArray(s.proposals.items) ? s.proposals.items : [];
-    for (const it of items) {
-      if (!it || !it.id || proposed.has(it.id) || (it.status !== 'pending' && it.status !== 'invalid')) continue;
-      const chatId = it.by && (it.by.chatId || it.by.sessionId);
-      if (chatId && O.Console.isOpen() && O.Console.showsChat(chatId)) continue; // the console shows its chat (the stream brings the card)
-      proposed.add(it.id);
-      const box = O.el('div', { class: 'toast toast-access toast-proposal', dataset: { kind: 'warn' } });
-      const x = O.el('button', { type: 'button', class: 'icon-btn toast-x', 'aria-label': O.t('acc.later'), title: O.t('acc.later') }, O.icon('close', 12));
-      x.addEventListener('click', () => box.remove());
-      box.append(O.Proposals.card(it, { onDecided: () => setTimeout(() => box.remove(), 4000) }), x);
-      $('toasts').append(box);
-      if (O.Sound) O.Sound.play('waiting');
-    }
   }
 
   let mockReason = null;
   function startMock(reasonKey) {
     mockReason = reasonKey;
     source = O.createMockSource();
-    O.Console.setSource(source);
     O.Folders.setSource(source);
-    O.Proposals.setSource(source);
     O.Sessions.setSource(source);
     O.Drawer.setSource(source);
     O.Reader.setSource(source);
@@ -356,7 +310,6 @@
       startMock(mockReason);
     }
     O.Panel.relocalize();
-    O.Console.relocalize();
     O.Folders.relocalize();
     O.Sessions.relocalize();
     O.Drawer.relocalize();
@@ -370,9 +323,7 @@
   else {
     const live = O.createLiveSource();
     source = live;
-    O.Console.setSource(live);
     O.Folders.setSource(live);
-    O.Proposals.setSource(live);
     O.Sessions.setSource(live);
     O.Drawer.setSource(live);
     O.Reader.setSource(live);
@@ -417,23 +368,4 @@
   }, hookDelay);
   const tSel = params.get('select');
   if (tSel) setTimeout(() => { const s = (lastState && lastState.sessions || []).find((x) => x.engine === tSel); if (s) O.Sessions.select(s.sessionId); }, hookDelay - 800);
-  // test hook for screenshots: ?console=<role> opens the console, ?attach=<n> attaches n synthetic
-  // canvas images (no external assets), ?say=<text> sends a message once the uploads are ready
-  const cRole = params.get('console');
-  if (cRole) {
-    setTimeout(async () => {
-      O.Console.open(cRole, null, params.get('engine') || null);
-      const nAtt = Math.min(4, Number(params.get('attach') || 0));
-      if (nAtt > 0) O.Console.attachFiles(await Promise.all(Array.from({ length: nAtt }, () => O.Media.synth('attached'))));
-      // round 11: ?files=pdf,xlsx,… attaches small synthetic non-image files (no personal data)
-      const fx = (params.get('files') || '').split(',').filter(Boolean).slice(0, 4);
-      if (fx.length) O.Console.attachFiles(fx.map((ext, i) => new File([`synthetic ${ext} #${i + 1}\n`.repeat(200 * (i + 1))], `${['brief', 'scores-summary', 'notes', 'export'][i]}.${ext}`, { type: ext === 'pdf' ? 'application/pdf' : ext === 'csv' ? 'text/csv' : '' })));
-      const say = params.get('say');
-      if (say != null) {
-        for (let i = 0; i < 50 && $('csSend').getAttribute('aria-disabled') === 'true'; i++) await new Promise((r) => setTimeout(r, 100));
-        $('csInput').value = say;
-        $('csSend').click();
-      }
-    }, Number(params.get('consoleDelay') || 1200));
-  }
 })();

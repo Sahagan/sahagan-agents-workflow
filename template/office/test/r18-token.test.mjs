@@ -17,7 +17,7 @@ import { previousSessionEngine, startContinuation } from '../bin/handoff.mjs';
 import { OFFICE_DIR, tmpWorkspace, rm, waitFor, POSIX_ONLY } from './helpers.mjs';
 
 const WEB = fileURLToPath(new URL('../web', import.meta.url));
-const OK_LOGIN = () => ({ ok: true, message: 'test' });
+
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const mode = (f) => fs.statSync(f).mode & 0o777;
 
@@ -88,27 +88,27 @@ test('server: a tab keeps working across a restart with the kept token; after a 
   const root = tmpWorkspace();
   const base = tmp('office-tok-');
   const dir = path.join(base, 'state');
-  const opts = { workspace: root, port: 0, watchCodex: false, quiet: true, chatOptions: { loginCheck: OK_LOGIN, stateDir: path.join(base, 'chat-state') } };
+  const opts = { workspace: root, port: 0, watchCodex: false, quiet: true };
   let srv = null;
   try {
     const t1 = officeToken(dir).token;
     srv = await startServer({ ...opts, token: t1 });
-    assert.equal((await get(srv.port, '/api/chats', { 'x-office-token': t1 })).status, 200);
+    assert.equal((await get(srv.port, '/api/workspace', { 'x-office-token': t1 })).status, 200);
     await srv.close();
     // restart (same workspace) → same token → the tab's sessionStorage token still works
     srv = await startServer({ ...opts, token: officeToken(dir).token });
-    assert.equal((await get(srv.port, '/api/chats', { 'x-office-token': t1 })).status, 200, 'old tab still authorised after restart');
+    assert.equal((await get(srv.port, '/api/workspace', { 'x-office-token': t1 })).status, 200, 'old tab still authorised after restart');
     await srv.close();
     // rotate → the old tab is refused with the error data.js recognises; a reload gets the new token from the meta
     const t2 = officeToken(dir, { rotate: true }).token;
     srv = await startServer({ ...opts, token: t2 });
-    const stale = await get(srv.port, '/api/chats', { 'x-office-token': t1 });
+    const stale = await get(srv.port, '/api/workspace', { 'x-office-token': t1 });
     assert.equal(stale.status, 403);
     assert.match(JSON.parse(stale.body).error, /X-Office-Token/);
     const page = await get(srv.port, '/');
     assert.ok(page.body.includes(`<meta name="office-token" content="${t2}">`));
     // Host check unchanged
-    assert.equal((await get(srv.port, '/api/chats', { 'x-office-token': t2, host: 'evil.example:80' })).status, 403);
+    assert.equal((await get(srv.port, '/api/workspace', { 'x-office-token': t2, host: 'evil.example:80' })).status, 403);
     await srv.close();
     srv = null;
     for (const f of walk(root)) {
@@ -126,7 +126,7 @@ test('server.mjs main: the token is not passed through env or argv to children (
   const src = fs.readFileSync(path.join(OFFICE_DIR, 'server.mjs'), 'utf8');
   assert.ok(!/process\.env\.[A-Z_]*TOKEN\s*=/.test(src), 'no env export of the token');
   assert.ok(!/OFFICE_TOKEN/.test(src));
-  for (const f of ['lib/chat.mjs', 'lib/bridge.mjs', 'bin/spawn.mjs', 'bin/ask.mjs']) {
+  for (const f of ['lib/bridge.mjs', 'bin/spawn.mjs', 'bin/ask.mjs']) {
     assert.ok(!/officeToken|token\.json/.test(fs.readFileSync(path.join(OFFICE_DIR, f), 'utf8')), `${f} must not read the office token`);
   }
 });
@@ -160,11 +160,6 @@ test('web: the reload meta token wins over an older sessionStorage token; i18n h
   const i18n = fs.readFileSync(path.join(WEB, 'i18n.js'), 'utf8');
   assert.match(i18n, /'err\.staleToken': 'office ถูกรีสตาร์ท\/เปลี่ยน token — เปิดลิงก์ใหม่จาก terminal หรือรัน aw office/);
   assert.match(i18n, /'err\.staleToken': 'The office restarted \/ its token changed — open the new link from the terminal or run aw office/);
-  // the console clears the draft only after a successful post
-  const cs = fs.readFileSync(path.join(WEB, 'console.js'), 'utf8');
-  const sendFn = cs.slice(cs.indexOf('async function send(opts)'), cs.indexOf('async function sendText('));
-  assert.ok(sendFn.indexOf("await source.post('/api/chat'") < sendFn.indexOf("input.value = ''"), 'draft cleared only after success');
-  assert.match(sendFn, /err\.code === 'STALE_TOKEN' \? O\.errMsg\(err\)/);
 });
 
 // ---- 3. handoff source engine ---------------------------------------------------------------------------------

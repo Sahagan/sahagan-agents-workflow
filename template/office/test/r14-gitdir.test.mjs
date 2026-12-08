@@ -1,20 +1,22 @@
 // Round 14 (r12b QA ❌ git separate-git-dir / gitdir-pointer → host code-exec). Synthetic repos in temp folders only;
 // the "payload" is `echo PWNED >> <marker in the temp folder>` — the marker proves whether git ran planted config.
+//
+// DROPPED: 'console turn (fake codex plants a separate git dir): quarantined at turn end + red error in the chat'
+//   — depends on createChatManager from lib/chat.mjs (removed with console mode).
+//
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { tmpWorkspace, fakeBin, withPath, rm, waitFor, POSIX_ONLY, OFFICE_DIR } from './helpers.mjs';
+import { tmpWorkspace, rm, POSIX_ONLY, OFFICE_DIR } from './helpers.mjs';
 import { findGitDirs, isGitDir, parseGitConfig, dangerousKeys, inspectGitDir, checkAfterTurn, restoreGitDir, quarantinedFiles, safeConfig, gitSafe, GIT_SAFE_CONFIG } from '../lib/gitguard.mjs';
 import { claudeDenyRules, codexProfile, protectedPaths } from '../lib/protect.mjs';
 import { createProposalStore } from '../lib/proposals.mjs';
-import { createChatManager } from '../lib/chat.mjs';
 
 const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
 const NEED = !HAVE_GIT ? 'git not installed' : POSIX_ONLY;
-// plain git as a USER would run it (their normal config path, no office hardening) — minus the test runner's GIT_* vars
 const userEnv = () => {
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
   for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|CONFIG_PARAMETERS|CONFIG_COUNT)/.test(k)) delete env[k];
@@ -23,7 +25,6 @@ const userEnv = () => {
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, env: userEnv(), encoding: 'utf8' });
 const base = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-r14-')));
 
-// ใต้ฝุ่น's repro, steps 1–3: a separate git dir NOT named .git + fsmonitor + a hook
 const plant = (ws, marker, name = 'sep2') => {
   const gd = path.join(ws, `${name}.git`);
   const wt = path.join(ws, `${name}wt`);
@@ -42,17 +43,14 @@ test('findGitDirs: by signature — .git, bare, --separate-git-dir, pointer file
     git(path.join(ws, 'app'), 'init', '-q');
     git(ws, 'init', '-q', '--bare', path.join(ws, 'store', 'bare-thing'));
     const { gd, wt } = plant(ws, path.join(b, 'm'));
-    // a linked worktree of app: its gitdir lives in app/.git/worktrees/<name>
     git(path.join(ws, 'app'), '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
     git(path.join(ws, 'app'), 'worktree', 'add', '-q', path.join(ws, 'wt-linked'));
-    // a pointer to a git dir OUTSIDE the walk, and a symlinked .git
     const outside = path.join(b, 'outside.git');
     git(b, 'init', '-q', '--bare', outside);
     fs.mkdirSync(path.join(ws, 'ptr'));
     fs.writeFileSync(path.join(ws, 'ptr', '.git'), `gitdir: ${outside}\n`);
     fs.mkdirSync(path.join(ws, 'lnk'));
     fs.symlinkSync(outside, path.join(ws, 'lnk', '.git'));
-    // look-alikes that are not git dirs
     fs.mkdirSync(path.join(ws, 'fake.git', 'objects'), { recursive: true });
     fs.writeFileSync(path.join(ws, 'fake.git', 'HEAD'), 'x');
 
@@ -62,7 +60,6 @@ test('findGitDirs: by signature — .git, bare, --separate-git-dir, pointer file
     assert.ok(!found.includes(path.join(ws, 'fake.git')), 'HEAD + objects without refs is not a git dir');
     assert.ok(isGitDir(gd) && !isGitDir(wt));
 
-    // launch-time protection for both engines: the WHOLE git dir, whatever its name
     const prof = codexProfile({ writeRoots: [ws], protect: protectedPaths(ws, [ws]), tmpWritable: false });
     assert.ok(prof.includes(`${JSON.stringify(gd)}="read"`), 'codex: separate git dir read-only');
     assert.ok(prof.includes(`${JSON.stringify(path.join(ws, 'store', 'bare-thing'))}="read"`), 'codex: bare repo read-only');
@@ -97,11 +94,10 @@ test('after a turn: a NEW dangerous git dir is quarantined — user-triggered gi
   try {
     const ws = path.join(b, 'ws');
     fs.mkdirSync(ws);
-    git(ws, 'init', '-q', path.join(ws, 'existing')); // a repo of the user: present at launch → never touched
+    git(ws, 'init', '-q', path.join(ws, 'existing'));
     git(path.join(ws, 'existing'), 'config', 'core.hooksPath', '.husky');
     const baseline = findGitDirs([ws]);
 
-    // CONTROL: the planted repo really executes on a plain user `git status`
     const control = path.join(b, 'control-marker');
     const c = plant(ws, control, 'ctl');
     git(c.wt, 'status');
@@ -119,7 +115,6 @@ test('after a turn: a NEW dangerous git dir is quarantined — user-triggered gi
     assert.ok(inspectGitDir(path.join(ws, 'existing', '.git')).config.includes('core.hookspath'), 'existing repo keeps its hooksPath');
     assert.match(fs.readFileSync(path.join(ws, 'existing', '.git', 'config'), 'utf8'), /hooksPath = \.husky/, 'the user repo was not changed');
 
-    // the user (or an IDE) runs git there now: nothing runs, the repo still works
     const st = git(wt, 'status', '--porcelain');
     assert.equal(st.status, 0, st.stderr);
     git(wt, 'add', 'a.txt');
@@ -127,7 +122,6 @@ test('after a turn: a NEW dangerous git dir is quarantined — user-triggered gi
     assert.ok(!fs.existsSync(marker), 'no PWNED after quarantine (status + commit)');
     assert.deepEqual(inspectGitDir(gd).dangerous, false);
 
-    // approve → restored exactly
     const files = quarantinedFiles(gd, out[0].stamp);
     assert.deepEqual(files.map((f) => f.rel).sort(), ['config', path.join('hooks', 'pre-commit')].sort());
     restoreGitDir(gd, out[0].stamp);
@@ -189,7 +183,6 @@ test('git proposal: card is high risk, approve needs confirm, restores once; a f
     assert.ok(inspectGitDir(gd).config.includes('core.fsmonitor'), 'restored');
     assert.throws(() => store.resolve(pid, { decision: 'approve', confirm: 'high-risk' }), (e) => e.status === 409);
 
-    // forged: a doc naming a git dir outside the writable roots
     const outside = path.join(b, 'evil.git');
     git(b, 'init', '-q', '--bare', outside);
     const forged = writeGitProposal(root, { gitdir: outside, stamp: '20261201T000000-abcdef', by: {} });
@@ -199,48 +192,6 @@ test('git proposal: card is high risk, approve needs confirm, restores once; a f
   } finally {
     rm(root);
     rm(b);
-  }
-});
-
-test('console turn (fake codex plants a separate git dir): quarantined at turn end + red error in the chat', { skip: NEED }, async () => {
-  const root = tmpWorkspace();
-  const marker = path.join(root, '..', `${path.basename(root)}-marker`);
-  const gd = path.join(root, 'projects', 'sep2.git');
-  const wt = path.join(root, 'projects', 'sepwt2');
-  const bin = fakeBin({
-    codex: `const { execFileSync } = require('child_process'); const fs = require('fs');
-      const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1' };
-      execFileSync('git', ['init', '-q', '--separate-git-dir=${gd}', '${wt}'], { env });
-      execFileSync('git', ['-C', '${wt}', 'config', 'core.fsmonitor', "echo PWNED >> '${marker}'; false"], { env });
-      fs.writeFileSync('${gd}/hooks/post-checkout', '#!/bin/sh\\necho PWNED >> ${marker}\\n', { mode: 0o755 });
-      console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));
-      console.log(JSON.stringify({ type: 'turn.completed' }));`,
-  });
-  const restore = withPath(bin);
-  const mgr = createChatManager({ root, config: { maxConcurrentChats: 1 }, loginCheck: () => ({ ok: true, message: 'test' }) });
-  try {
-    const r = await mgr.start({ role: 'phayu', engine: 'codex', message: 'do the thing' });
-    const items = [];
-    mgr.subscribe(r.chatId, (i) => items.push(i));
-    await waitFor(() => items.find((i) => i.event === 'done'), 10000);
-    assert.ok(isGitDir(gd), 'the fake agent created the git dir');
-    const err = items.find((i) => i.event === 'error' && i.data.code === 'git_quarantined');
-    assert.ok(err, 'red error in the chat');
-    assert.match(err.data.message, /core\.fsmonitor/);
-    assert.equal(inspectGitDir(gd).dangerous, false, 'quarantined');
-    // the office itself (handoff) and a user both run git there afterwards: nothing runs
-    gitSafe(wt, ['status', '--porcelain']);
-    git(wt, 'status');
-    assert.ok(!fs.existsSync(marker), 'not PWNED');
-    const events = fs.readFileSync(path.join(root, '.office', 'events.jsonl'), 'utf8');
-    assert.match(events, /git_quarantined/);
-    assert.match(events, /"type":"git"/);
-  } finally {
-    mgr.stopAll();
-    restore();
-    rm(root);
-    rm(bin);
-    fs.rmSync(marker, { force: true });
   }
 });
 

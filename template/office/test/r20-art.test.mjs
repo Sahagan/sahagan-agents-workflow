@@ -18,14 +18,29 @@ const pngSize = (file) => {
   return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
 };
 const NEW_ROWS = ['sleep_bed', 'doze_desk', 'paint', 'read', 'lab', 'drink', 'perch', 'bench_sit', 'stretch', 'deliver'];
+const SHEET_ROWS = [
+  'idle', 'type', 'think', 'eureka', 'talk', 'walk_down', 'walk_up', 'walk_side', 'carry_report_side',
+  'raise_paw', 'sleep', 'celebrate', 'exhausted', 'error', 'sit_sofa', ...NEW_ROWS,
+  'walk_left', 'carry_report_down', 'carry_report_up', 'carry_report_left',
+];
+const EIGHT_FRAME_ROWS = [
+  'type', 'bench_sit', 'sleep_bed', 'read', 'paint', 'lab', 'walk_down', 'walk_up', 'walk_side', 'walk_left',
+  'carry_report_side', 'carry_report_down', 'carry_report_up', 'carry_report_left',
+];
 
-test('cats: the approved 25-row sheets replace the old ones (built-ins + pool), every row inside its PNG', () => {
+test('cats: all 29 rows retain their assigned slots, including the new paper-report and left-facing rows', () => {
   const groups = { ...manifest.characters, ...manifest.pool };
   assert.deepEqual(Object.keys(manifest.characters).sort(), ['angpao', 'bonus', 'phayu', 'taifoon', 'timsum']);
   assert.equal(Object.keys(manifest.pool).length, 6);
+  assert.deepEqual(manifest.frame, { w: 32, h: 32 });
   for (const [id, c] of Object.entries(groups)) {
     const { w, h } = pngSize(path.join(ASSETS, c.sheet));
+    assert.deepEqual([w, h], [8 * manifest.frame.w, SHEET_ROWS.length * manifest.frame.h], id);
+    assert.deepEqual(Object.keys(c.anims).sort(), [...SHEET_ROWS, 'carry_side'].sort(), id);
+    for (const [index, row] of SHEET_ROWS.entries()) assert.equal(c.anims[row].row, index, `${id}.${row}: assigned slot`);
     for (const r of NEW_ROWS) assert.ok(c.anims[r], `${id}: row ${r}`);
+    for (const r of EIGHT_FRAME_ROWS) assert.equal(c.anims[r].frames, 8, `${id}.${r}: eight frames`);
+    assert.deepEqual(c.anims.carry_side, c.anims.carry_report_side, `${id}: compatibility alias draws the paper report`);
     for (const [name, a] of Object.entries(c.anims)) {
       assert.ok((a.row + 1) * manifest.frame.h <= h, `${id}.${name}: row inside the sheet`);
       assert.ok(a.frames * manifest.frame.w <= w, `${id}.${name}: frames inside the sheet`);
@@ -117,8 +132,6 @@ test('r19 carry-over: dozing tooltip, external sessions read-only in the console
   assert.match(office, /if \(c\.pose === 'sleep-desk'\) return O\.t\('scene\.pose\.sleepDesk'\);/, 'only a paused session is "asleep (paused)"');
   const drawer = fs.readFileSync(path.join(WEB, 'drawer.js'), 'utf8');
   assert.match(drawer, /for \(const id of \['drSesTalk', 'drSesEnd', 'drSesRename'\]\) \$\(id\)\.hidden = external;/);
-  assert.match(fs.readFileSync(path.join(WEB, 'index.html'), 'utf8'), /id="busChatsRow"/);
-  assert.match(fs.readFileSync(path.join(WEB, 'panel.js'), 'utf8'), /\$\('busChatsRow'\)\.hidden = O\.isViewer\(\);/);
   const O = loadWorld();
   for (const s of SIZES) {
     const W = O.World2.get(s);

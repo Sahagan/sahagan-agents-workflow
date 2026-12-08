@@ -27,3 +27,11 @@ Thumbs.db
 # built sheets and web/assets are committed; how to get / regenerate the sources: template/office/tools/sprites/README.md
 template/office/tools/sprites/world/source/*.png
 template/office/tools/sprites/cats/source/*.png
+
+# v1.9: owner-review renders of the high-rise art (concepts, previews, route overlays; ~64 MB) stay local. The scripts
+# and notes in those folders (compose.py, LAYOUT-RULES.md, LAYERS.md, CITY-ANIM.md, ROUTES.md, …) are committed.
+template/office/tools/sprites/world/v19/review*/**/*.png
+template/office/tools/sprites/world/v19/review*/**/*.gif
+template/office/tools/sprites/world/v19/review*/*.png
+template/office/tools/sprites/world/v19/review*/*.gif
+template/office/tools/sprites/world/v19/concept2/

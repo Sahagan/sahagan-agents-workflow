@@ -1,0 +1,4743 @@
+[
+  {
+    "sheet": "skyline_day.png",
+    "name": "skyline_day",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "skyline_day.png",
+    "name": "skyline_day_side",
+    "x": 1,
+    "y": 91,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "skyline_night.png",
+    "name": "skyline_night",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "skyline_night.png",
+    "name": "skyline_night_side",
+    "x": 1,
+    "y": 91,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_panel_day",
+    "x": 1,
+    "y": 1,
+    "w": 96,
+    "h": 76,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 48,
+      "y": 74
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_mullion",
+    "x": 1,
+    "y": 79,
+    "w": 12,
+    "h": 76,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 6,
+      "y": 74
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_corner",
+    "x": 1,
+    "y": 157,
+    "w": 24,
+    "h": 72,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 12,
+      "y": 70
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_sill",
+    "x": 1,
+    "y": 231,
+    "w": 96,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 48,
+      "y": 14
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_top_rail",
+    "x": 1,
+    "y": 249,
+    "w": 96,
+    "h": 12,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 48,
+      "y": 10
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "curtain_wall.png",
+    "name": "glass_panel_night",
+    "x": 1,
+    "y": 263,
+    "w": 96,
+    "h": 76,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 48,
+      "y": 74
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "elevator.png",
+    "name": "elevator_door",
+    "x": 1,
+    "y": 1,
+    "w": 72,
+    "h": 72,
+    "frames": 4,
+    "fps": 8,
+    "loop": false,
+    "anchor": {
+      "x": 36,
+      "y": 70
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "elevator.png",
+    "name": "elevator_indicator_day",
+    "x": 1,
+    "y": 75,
+    "w": 28,
+    "h": 20,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 14,
+      "y": 18
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "elevator.png",
+    "name": "elevator_indicator_night",
+    "x": 1,
+    "y": 97,
+    "w": 28,
+    "h": 20,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 14,
+      "y": 18
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "elevator.png",
+    "name": "elevator_lobby_sign",
+    "x": 1,
+    "y": 119,
+    "w": 20,
+    "h": 26,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 10,
+      "y": 24
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "polished_concrete",
+    "x": 1,
+    "y": 1,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 16,
+      "y": 31
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "light_oak",
+    "x": 1,
+    "y": 35,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 16,
+      "y": 31
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "woven_carpet",
+    "x": 1,
+    "y": 69,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 16,
+      "y": 31
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "wall_cap_horizontal",
+    "x": 1,
+    "y": 103,
+    "w": 64,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 32,
+      "y": 14
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "wall_cap_vertical",
+    "x": 1,
+    "y": 121,
+    "w": 12,
+    "h": 48,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 6,
+      "y": 46
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "highrise_floors.png",
+    "name": "wall_cap_corner",
+    "x": 1,
+    "y": 171,
+    "w": 16,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 8,
+      "y": 14
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "hot_desk_night",
+    "x": 1,
+    "y": 1,
+    "w": 52,
+    "h": 44,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 26,
+      "y": 41
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "boss_desk_night",
+    "x": 1,
+    "y": 47,
+    "w": 72,
+    "h": 58,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 36,
+      "y": 56
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "task_chair",
+    "x": 1,
+    "y": 107,
+    "w": 28,
+    "h": 34,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 14,
+      "y": 32
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "task_lamp_night",
+    "x": 1,
+    "y": 143,
+    "w": 24,
+    "h": 28,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 12,
+      "y": 26
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "hot_desk_day",
+    "x": 1,
+    "y": 173,
+    "w": 52,
+    "h": 44,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 26,
+      "y": 41
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "boss_desk_day",
+    "x": 1,
+    "y": 219,
+    "w": 72,
+    "h": 58,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 36,
+      "y": 56
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "desk_light_amber",
+    "x": 1,
+    "y": 279,
+    "w": 72,
+    "h": 40,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 36,
+      "y": 20
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "desk_light_cyan",
+    "x": 1,
+    "y": 321,
+    "w": 72,
+    "h": 40,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 36,
+      "y": 20
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "night_desk.png",
+    "name": "hot_desk_off",
+    "x": 1,
+    "y": 363,
+    "w": 52,
+    "h": 44,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 26,
+      "y": 41
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "work_furniture.png",
+    "name": "reading_table_unlit",
+    "x": 1,
+    "y": 1,
+    "w": 64,
+    "h": 38,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 32,
+      "y": 36
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "work_furniture.png",
+    "name": "qa_bench_unlit",
+    "x": 1,
+    "y": 41,
+    "w": 80,
+    "h": 42,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 40,
+      "y": 40
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "work_furniture.png",
+    "name": "monitor_pool",
+    "x": 1,
+    "y": 85,
+    "w": 47,
+    "h": 31,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 23,
+      "y": 15
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "atrium_planter",
+    "x": 1,
+    "y": 1,
+    "w": 92,
+    "h": 110,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 46,
+      "y": 108
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "atrium_bench",
+    "x": 1,
+    "y": 113,
+    "w": 56,
+    "h": 30,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 28,
+      "y": 28
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "atrium_plant_teal",
+    "x": 1,
+    "y": 145,
+    "w": 38,
+    "h": 52,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 19,
+      "y": 50
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "atrium_plant_bronze",
+    "x": 1,
+    "y": 199,
+    "w": 36,
+    "h": 58,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 18,
+      "y": 56
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "ceiling_downlight",
+    "x": 1,
+    "y": 259,
+    "w": 22,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 14
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "downlight_halo",
+    "x": 1,
+    "y": 277,
+    "w": 76,
+    "h": 48,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 38,
+      "y": 24
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "atrium_planter_empty",
+    "x": 1,
+    "y": 327,
+    "w": 128,
+    "h": 128,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 64,
+      "y": 126
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "angpao_statue_day",
+    "x": 1,
+    "y": 457,
+    "w": 128,
+    "h": 128,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 64,
+      "y": 126
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "angpao_statue_night",
+    "x": 1,
+    "y": 587,
+    "w": 128,
+    "h": 128,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 64,
+      "y": 126
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "atrium.png",
+    "name": "statue_uplight_pool",
+    "x": 1,
+    "y": 717,
+    "w": 45,
+    "h": 29,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 22,
+      "y": 14
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "pendant_off",
+    "x": 1,
+    "y": 1,
+    "w": 26,
+    "h": 25,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 13,
+      "y": 23
+    },
+    "fixture": "pendant",
+    "state": "off",
+    "overlay": "pendant_pool",
+    "radius": [
+      52,
+      30
+    ],
+    "poolOffset": [
+      0,
+      29
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "pendant_on",
+    "x": 1,
+    "y": 28,
+    "w": 26,
+    "h": 25,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 13,
+      "y": 23
+    },
+    "fixture": "pendant",
+    "state": "on",
+    "overlay": "pendant_pool",
+    "radius": [
+      52,
+      30
+    ],
+    "poolOffset": [
+      0,
+      29
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "pendant_pool",
+    "x": 1,
+    "y": 55,
+    "w": 105,
+    "h": 61,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 52,
+      "y": 30
+    },
+    "fixture": "pendant",
+    "state": "pool",
+    "overlay": "pendant_pool",
+    "radius": [
+      52,
+      30
+    ],
+    "poolOffset": [
+      0,
+      29
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "ceiling_downlight_off",
+    "x": 1,
+    "y": 118,
+    "w": 22,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 14
+    },
+    "fixture": "ceiling_downlight",
+    "state": "off",
+    "overlay": "ceiling_downlight_pool",
+    "radius": [
+      57,
+      34
+    ],
+    "poolOffset": [
+      0,
+      31
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "ceiling_downlight_on",
+    "x": 1,
+    "y": 136,
+    "w": 22,
+    "h": 16,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 14
+    },
+    "fixture": "ceiling_downlight",
+    "state": "on",
+    "overlay": "ceiling_downlight_pool",
+    "radius": [
+      57,
+      34
+    ],
+    "poolOffset": [
+      0,
+      31
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "ceiling_downlight_pool",
+    "x": 1,
+    "y": 154,
+    "w": 115,
+    "h": 69,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 57,
+      "y": 34
+    },
+    "fixture": "ceiling_downlight",
+    "state": "pool",
+    "overlay": "ceiling_downlight_pool",
+    "radius": [
+      57,
+      34
+    ],
+    "poolOffset": [
+      0,
+      31
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "desk_lamp_off",
+    "x": 1,
+    "y": 225,
+    "w": 17,
+    "h": 22,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 8,
+      "y": 20
+    },
+    "fixture": "desk_lamp",
+    "state": "off",
+    "overlay": "desk_lamp_pool",
+    "radius": [
+      29,
+      19
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "desk_lamp_on",
+    "x": 1,
+    "y": 249,
+    "w": 17,
+    "h": 22,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 8,
+      "y": 20
+    },
+    "fixture": "desk_lamp",
+    "state": "on",
+    "overlay": "desk_lamp_pool",
+    "radius": [
+      29,
+      19
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "desk_lamp_pool",
+    "x": 1,
+    "y": 273,
+    "w": 59,
+    "h": 39,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 29,
+      "y": 19
+    },
+    "fixture": "desk_lamp",
+    "state": "pool",
+    "overlay": "desk_lamp_pool",
+    "radius": [
+      29,
+      19
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "boss_lamp_off",
+    "x": 1,
+    "y": 314,
+    "w": 22,
+    "h": 28,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 26
+    },
+    "fixture": "boss_lamp",
+    "state": "off",
+    "overlay": "boss_lamp_pool",
+    "radius": [
+      35,
+      22
+    ],
+    "poolOffset": [
+      2,
+      5
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "boss_lamp_on",
+    "x": 1,
+    "y": 344,
+    "w": 22,
+    "h": 28,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 26
+    },
+    "fixture": "boss_lamp",
+    "state": "on",
+    "overlay": "boss_lamp_pool",
+    "radius": [
+      35,
+      22
+    ],
+    "poolOffset": [
+      2,
+      5
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "boss_lamp_pool",
+    "x": 1,
+    "y": 374,
+    "w": 71,
+    "h": 45,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 35,
+      "y": 22
+    },
+    "fixture": "boss_lamp",
+    "state": "pool",
+    "overlay": "boss_lamp_pool",
+    "radius": [
+      35,
+      22
+    ],
+    "poolOffset": [
+      2,
+      5
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "floor_lamp_off",
+    "x": 1,
+    "y": 421,
+    "w": 23,
+    "h": 39,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 37
+    },
+    "fixture": "floor_lamp",
+    "state": "off",
+    "overlay": "floor_lamp_pool",
+    "radius": [
+      46,
+      29
+    ],
+    "poolOffset": [
+      -2,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "floor_lamp_on",
+    "x": 1,
+    "y": 462,
+    "w": 23,
+    "h": 39,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 37
+    },
+    "fixture": "floor_lamp",
+    "state": "on",
+    "overlay": "floor_lamp_pool",
+    "radius": [
+      46,
+      29
+    ],
+    "poolOffset": [
+      -2,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "floor_lamp_pool",
+    "x": 1,
+    "y": 503,
+    "w": 93,
+    "h": 59,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 46,
+      "y": 29
+    },
+    "fixture": "floor_lamp",
+    "state": "pool",
+    "overlay": "floor_lamp_pool",
+    "radius": [
+      46,
+      29
+    ],
+    "poolOffset": [
+      -2,
+      4
+    ],
+    "color": [
+      255,
+      162,
+      66
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "bankers_lamp_off",
+    "x": 1,
+    "y": 564,
+    "w": 24,
+    "h": 18,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 12,
+      "y": 16
+    },
+    "fixture": "bankers_lamp",
+    "state": "off",
+    "overlay": "bankers_lamp_pool",
+    "radius": [
+      34,
+      22
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "bankers_lamp_on",
+    "x": 1,
+    "y": 584,
+    "w": 24,
+    "h": 18,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 12,
+      "y": 16
+    },
+    "fixture": "bankers_lamp",
+    "state": "on",
+    "overlay": "bankers_lamp_pool",
+    "radius": [
+      34,
+      22
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "bankers_lamp_pool",
+    "x": 1,
+    "y": 604,
+    "w": 69,
+    "h": 45,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 34,
+      "y": 22
+    },
+    "fixture": "bankers_lamp",
+    "state": "pool",
+    "overlay": "bankers_lamp_pool",
+    "radius": [
+      34,
+      22
+    ],
+    "poolOffset": [
+      3,
+      4
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "lab_bench_light_off",
+    "x": 1,
+    "y": 651,
+    "w": 31,
+    "h": 19,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 15,
+      "y": 17
+    },
+    "fixture": "lab_bench_light",
+    "state": "off",
+    "overlay": "lab_bench_light_pool",
+    "radius": [
+      46,
+      23
+    ],
+    "poolOffset": [
+      5,
+      4
+    ],
+    "color": [
+      86,
+      216,
+      255
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "lab_bench_light_on",
+    "x": 1,
+    "y": 672,
+    "w": 31,
+    "h": 19,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 15,
+      "y": 17
+    },
+    "fixture": "lab_bench_light",
+    "state": "on",
+    "overlay": "lab_bench_light_pool",
+    "radius": [
+      46,
+      23
+    ],
+    "poolOffset": [
+      5,
+      4
+    ],
+    "color": [
+      86,
+      216,
+      255
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "lab_bench_light_pool",
+    "x": 1,
+    "y": 693,
+    "w": 93,
+    "h": 47,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 46,
+      "y": 23
+    },
+    "fixture": "lab_bench_light",
+    "state": "pool",
+    "overlay": "lab_bench_light_pool",
+    "radius": [
+      46,
+      23
+    ],
+    "poolOffset": [
+      5,
+      4
+    ],
+    "color": [
+      86,
+      216,
+      255
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "easel_spotlight_off",
+    "x": 1,
+    "y": 742,
+    "w": 23,
+    "h": 24,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 22
+    },
+    "fixture": "easel_spotlight",
+    "state": "off",
+    "overlay": "easel_spotlight_pool",
+    "radius": [
+      37,
+      26
+    ],
+    "poolOffset": [
+      5,
+      16
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "easel_spotlight_on",
+    "x": 1,
+    "y": 768,
+    "w": 23,
+    "h": 24,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 11,
+      "y": 22
+    },
+    "fixture": "easel_spotlight",
+    "state": "on",
+    "overlay": "easel_spotlight_pool",
+    "radius": [
+      37,
+      26
+    ],
+    "poolOffset": [
+      5,
+      16
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "room_lights.png",
+    "name": "easel_spotlight_pool",
+    "x": 1,
+    "y": 794,
+    "w": 75,
+    "h": 53,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 37,
+      "y": 26
+    },
+    "fixture": "easel_spotlight",
+    "state": "pool",
+    "overlay": "easel_spotlight_pool",
+    "radius": [
+      37,
+      26
+    ],
+    "poolOffset": [
+      5,
+      16
+    ],
+    "color": [
+      255,
+      216,
+      158
+    ],
+    "blend": "lighter",
+    "layer": "emissive",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_walnut_day",
+    "x": 1,
+    "y": 1,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_walnut_night",
+    "x": 1,
+    "y": 35,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_carpet_day",
+    "x": 1,
+    "y": 69,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_carpet_night",
+    "x": 1,
+    "y": 103,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_marble_day",
+    "x": 1,
+    "y": 137,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_marble_night",
+    "x": 1,
+    "y": 171,
+    "w": 64,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "xy"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_straight_day",
+    "x": 1,
+    "y": 205,
+    "w": 64,
+    "h": 7,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_straight_night",
+    "x": 1,
+    "y": 214,
+    "w": 64,
+    "h": 7,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_vertical_day",
+    "x": 1,
+    "y": 223,
+    "w": 7,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "y"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_vertical_night",
+    "x": 1,
+    "y": 257,
+    "w": 7,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": true,
+    "tileAxis": "y"
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_corner_day",
+    "x": 1,
+    "y": 291,
+    "w": 23,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_corner_night",
+    "x": 1,
+    "y": 316,
+    "w": 23,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_curve_day",
+    "x": 1,
+    "y": 341,
+    "w": 41,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "marble_inlay_curve_night",
+    "x": 1,
+    "y": 370,
+    "w": 41,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_landing_return_day",
+    "x": 1,
+    "y": 399,
+    "w": 53,
+    "h": 21,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_floors.png",
+    "name": "mezz_landing_return_night",
+    "x": 1,
+    "y": 422,
+    "w": 53,
+    "h": 21,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "floor",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_edge_day",
+    "x": 1,
+    "y": 1,
+    "w": 64,
+    "h": 13,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_corner_day",
+    "x": 1,
+    "y": 16,
+    "w": 27,
+    "h": 29,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_turn_day",
+    "x": 1,
+    "y": 47,
+    "w": 53,
+    "h": 33,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_run_day",
+    "x": 1,
+    "y": 82,
+    "w": 32,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_corner_day",
+    "x": 1,
+    "y": 107,
+    "w": 27,
+    "h": 39,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_turn_day",
+    "x": 1,
+    "y": 148,
+    "w": 53,
+    "h": 44,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_foreground_day",
+    "x": 1,
+    "y": 194,
+    "w": 32,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_post_day",
+    "x": 1,
+    "y": 233,
+    "w": 7,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_end_day",
+    "x": 1,
+    "y": 258,
+    "w": 7,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "structural_column_day",
+    "x": 1,
+    "y": 283,
+    "w": 17,
+    "h": 178,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "room_post_day",
+    "x": 1,
+    "y": 463,
+    "w": 17,
+    "h": 75,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_pane_day",
+    "x": 1,
+    "y": 540,
+    "w": 78,
+    "h": 73,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_mullion_day",
+    "x": 1,
+    "y": 615,
+    "w": 9,
+    "h": 75,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "y"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_transom_day",
+    "x": 1,
+    "y": 692,
+    "w": 64,
+    "h": 9,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "side_glass_left_day",
+    "x": 1,
+    "y": 703,
+    "w": 76,
+    "h": 420,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "side_glass_right_day",
+    "x": 1,
+    "y": 1125,
+    "w": 76,
+    "h": 420,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_walnut_day",
+    "x": 1,
+    "y": 1547,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_stone_day",
+    "x": 1,
+    "y": 1609,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_slate_day",
+    "x": 1,
+    "y": 1671,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_edge_night",
+    "x": 1,
+    "y": 1733,
+    "w": 64,
+    "h": 13,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_corner_night",
+    "x": 1,
+    "y": 1748,
+    "w": 27,
+    "h": 29,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_turn_night",
+    "x": 1,
+    "y": 1779,
+    "w": 53,
+    "h": 33,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_run_night",
+    "x": 1,
+    "y": 1814,
+    "w": 32,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_corner_night",
+    "x": 1,
+    "y": 1839,
+    "w": 27,
+    "h": 39,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_turn_night",
+    "x": 1,
+    "y": 1880,
+    "w": 53,
+    "h": 44,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_foreground_night",
+    "x": 1,
+    "y": 1926,
+    "w": 32,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_post_night",
+    "x": 1,
+    "y": 1965,
+    "w": 7,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "balustrade_end_night",
+    "x": 1,
+    "y": 1990,
+    "w": 7,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "structural_column_night",
+    "x": 99,
+    "y": 1,
+    "w": 17,
+    "h": 178,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "room_post_night",
+    "x": 99,
+    "y": 181,
+    "w": 17,
+    "h": 75,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_pane_night",
+    "x": 99,
+    "y": 258,
+    "w": 78,
+    "h": 73,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_mullion_night",
+    "x": 99,
+    "y": 333,
+    "w": 9,
+    "h": 75,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "y"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "window_transom_night",
+    "x": 99,
+    "y": 410,
+    "w": 64,
+    "h": 9,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "side_glass_left_night",
+    "x": 99,
+    "y": 421,
+    "w": 76,
+    "h": 420,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "side_glass_right_night",
+    "x": 99,
+    "y": 843,
+    "w": 76,
+    "h": 420,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_walnut_night",
+    "x": 99,
+    "y": 1265,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_stone_night",
+    "x": 99,
+    "y": 1327,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "wall_slate_night",
+    "x": 99,
+    "y": 1389,
+    "w": 96,
+    "h": 60,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_structure.png",
+    "name": "slab_soffit",
+    "x": 99,
+    "y": 1451,
+    "w": 64,
+    "h": 23,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "stair_base_day",
+    "x": 1,
+    "y": 1,
+    "w": 128,
+    "h": 139,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "origin": [
+      530,
+      123
+    ],
+    "walkLine": [
+      [
+        65,
+        18
+      ],
+      [
+        65,
+        24
+      ],
+      [
+        67,
+        30
+      ],
+      [
+        70,
+        36
+      ],
+      [
+        74,
+        42
+      ],
+      [
+        78,
+        48
+      ],
+      [
+        83,
+        54
+      ],
+      [
+        88,
+        60
+      ],
+      [
+        91,
+        66
+      ],
+      [
+        93,
+        72
+      ],
+      [
+        92,
+        78
+      ],
+      [
+        89,
+        84
+      ],
+      [
+        85,
+        90
+      ],
+      [
+        81,
+        96
+      ],
+      [
+        76,
+        102
+      ],
+      [
+        70,
+        108
+      ],
+      [
+        64,
+        114
+      ],
+      [
+        57,
+        120
+      ],
+      [
+        52,
+        130
+      ]
+    ],
+    "stepCount": 14,
+    "risePerStep": 3,
+    "projectedStepPitch": 6,
+    "landingWalkLine": [
+      [
+        91,
+        66
+      ],
+      [
+        93,
+        72
+      ],
+      [
+        92,
+        78
+      ]
+    ]
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "stair_rail_front_day",
+    "x": 1,
+    "y": 142,
+    "w": 128,
+    "h": 139,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "stair_base_night",
+    "x": 1,
+    "y": 283,
+    "w": 128,
+    "h": 139,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "origin": [
+      530,
+      123
+    ],
+    "walkLine": [
+      [
+        65,
+        18
+      ],
+      [
+        65,
+        24
+      ],
+      [
+        67,
+        30
+      ],
+      [
+        70,
+        36
+      ],
+      [
+        74,
+        42
+      ],
+      [
+        78,
+        48
+      ],
+      [
+        83,
+        54
+      ],
+      [
+        88,
+        60
+      ],
+      [
+        91,
+        66
+      ],
+      [
+        93,
+        72
+      ],
+      [
+        92,
+        78
+      ],
+      [
+        89,
+        84
+      ],
+      [
+        85,
+        90
+      ],
+      [
+        81,
+        96
+      ],
+      [
+        76,
+        102
+      ],
+      [
+        70,
+        108
+      ],
+      [
+        64,
+        114
+      ],
+      [
+        57,
+        120
+      ],
+      [
+        52,
+        130
+      ]
+    ],
+    "stepCount": 14,
+    "risePerStep": 3,
+    "projectedStepPitch": 6,
+    "landingWalkLine": [
+      [
+        91,
+        66
+      ],
+      [
+        93,
+        72
+      ],
+      [
+        92,
+        78
+      ]
+    ]
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "stair_rail_front_night",
+    "x": 1,
+    "y": 424,
+    "w": 128,
+    "h": 139,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_core_back_day",
+    "x": 1,
+    "y": 565,
+    "w": 78,
+    "h": 246,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "origin": [
+      790,
+      57
+    ],
+    "doorOrigins": {
+      "lower": [
+        11,
+        160
+      ],
+      "upper": [
+        11,
+        18
+      ]
+    }
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_core_front_day",
+    "x": 1,
+    "y": 813,
+    "w": 78,
+    "h": 246,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_door_lower_day",
+    "x": 1,
+    "y": 1061,
+    "w": 56,
+    "h": 65,
+    "frames": 4,
+    "fps": 8,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_door_upper_day",
+    "x": 1,
+    "y": 1128,
+    "w": 56,
+    "h": 65,
+    "frames": 4,
+    "fps": 8,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_core_back_night",
+    "x": 1,
+    "y": 1195,
+    "w": 78,
+    "h": 246,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "origin": [
+      790,
+      57
+    ],
+    "doorOrigins": {
+      "lower": [
+        11,
+        160
+      ],
+      "upper": [
+        11,
+        18
+      ]
+    }
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_core_front_night",
+    "x": 1,
+    "y": 1443,
+    "w": 78,
+    "h": 246,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_door_lower_night",
+    "x": 1,
+    "y": 1691,
+    "w": 56,
+    "h": 65,
+    "frames": 4,
+    "fps": 8,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_door_upper_night",
+    "x": 1,
+    "y": 1758,
+    "w": 56,
+    "h": 65,
+    "frames": 4,
+    "fps": 8,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_cab_day",
+    "x": 1,
+    "y": 1825,
+    "w": 49,
+    "h": 65,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 25,
+      "y": 61
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "stopOffsets": {
+      "lower": [
+        14,
+        159
+      ],
+      "upper": [
+        14,
+        17
+      ]
+    },
+    "catFeet": [
+      25,
+      61
+    ],
+    "travelPx": 142
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_cab_glass_day",
+    "x": 1,
+    "y": 1892,
+    "w": 49,
+    "h": 65,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor1_day",
+    "x": 1,
+    "y": 1959,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor2_day",
+    "x": 1,
+    "y": 1971,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_cab_night",
+    "x": 227,
+    "y": 1,
+    "w": 49,
+    "h": 65,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 25,
+      "y": 61
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "stopOffsets": {
+      "lower": [
+        14,
+        159
+      ],
+      "upper": [
+        14,
+        17
+      ]
+    },
+    "catFeet": [
+      25,
+      61
+    ],
+    "travelPx": 142
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_cab_glass_night",
+    "x": 227,
+    "y": 68,
+    "w": 49,
+    "h": 65,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor1_night",
+    "x": 227,
+    "y": 135,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor2_night",
+    "x": 227,
+    "y": 147,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_cab_off",
+    "x": 227,
+    "y": 159,
+    "w": 49,
+    "h": 65,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 25,
+      "y": 61
+    },
+    "layer": "under-cat",
+    "tileable": false,
+    "stopOffsets": {
+      "lower": [
+        14,
+        159
+      ],
+      "upper": [
+        14,
+        17
+      ]
+    },
+    "catFeet": [
+      25,
+      61
+    ],
+    "travelPx": 142
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor1_off",
+    "x": 227,
+    "y": 226,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_circulation.png",
+    "name": "elevator_indicator_floor2_off",
+    "x": 227,
+    "y": 238,
+    "w": 20,
+    "h": 10,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "slab_cove_on",
+    "x": 1,
+    "y": 1,
+    "w": 64,
+    "h": 7,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "slab_cove_off",
+    "x": 1,
+    "y": 10,
+    "w": 64,
+    "h": 7,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": true,
+    "tileAxis": "x"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "slab_cove_turn_on",
+    "x": 1,
+    "y": 19,
+    "w": 53,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "slab_cove_turn_off",
+    "x": 1,
+    "y": 48,
+    "w": 53,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "slab_cove_pool",
+    "x": 1,
+    "y": 77,
+    "w": 63,
+    "h": 19,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 31,
+      "y": 9
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_large_pool",
+    "x": 1,
+    "y": 98,
+    "w": 151,
+    "h": 89,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 75,
+      "y": 44
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_small_pool",
+    "x": 1,
+    "y": 189,
+    "w": 91,
+    "h": 69,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 45,
+      "y": 34
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "atrium_sconce_pool",
+    "x": 1,
+    "y": 260,
+    "w": 49,
+    "h": 61,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 24,
+      "y": 30
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "window_bounce_pool",
+    "x": 1,
+    "y": 323,
+    "w": 151,
+    "h": 43,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 75,
+      "y": 21
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "atrium_reflection_pool",
+    "x": 1,
+    "y": 368,
+    "w": 25,
+    "h": 87,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 12,
+      "y": 43
+    },
+    "layer": "emissive",
+    "tileable": false,
+    "blend": "lighter"
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_large_day",
+    "x": 1,
+    "y": 457,
+    "w": 65,
+    "h": 53,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_small_day",
+    "x": 1,
+    "y": 512,
+    "w": 41,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "atrium_sconce_day",
+    "x": 1,
+    "y": 551,
+    "w": 13,
+    "h": 26,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_large_night",
+    "x": 1,
+    "y": 579,
+    "w": 65,
+    "h": 53,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_small_night",
+    "x": 1,
+    "y": 634,
+    "w": 41,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "atrium_sconce_night",
+    "x": 1,
+    "y": 673,
+    "w": 13,
+    "h": 26,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_large_off",
+    "x": 1,
+    "y": 701,
+    "w": 65,
+    "h": 53,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "chandelier_small_off",
+    "x": 1,
+    "y": 756,
+    "w": 41,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_lighting.png",
+    "name": "atrium_sconce_off",
+    "x": 1,
+    "y": 795,
+    "w": 13,
+    "h": 26,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "furniture_shadow",
+    "x": 1,
+    "y": 1,
+    "w": 59,
+    "h": 21,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "statue_shadow",
+    "x": 1,
+    "y": 24,
+    "w": 137,
+    "h": 37,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "flower_planter_day",
+    "x": 1,
+    "y": 63,
+    "w": 58,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "flower_planter_night",
+    "x": 1,
+    "y": 97,
+    "w": 58,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "green_wall_panel_day",
+    "x": 1,
+    "y": 131,
+    "w": 48,
+    "h": 56,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 24,
+      "y": 55
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "green_wall_panel_night",
+    "x": 1,
+    "y": 189,
+    "w": 48,
+    "h": 56,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 24,
+      "y": 55
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "flower_border_box_day",
+    "x": 1,
+    "y": 247,
+    "w": 59,
+    "h": 19,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "flower_border_box_night",
+    "x": 1,
+    "y": 268,
+    "w": 59,
+    "h": 19,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "entrance_portal_day",
+    "x": 1,
+    "y": 289,
+    "w": 85,
+    "h": 70,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "entrance_portal_night",
+    "x": 1,
+    "y": 361,
+    "w": 85,
+    "h": 70,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_dressing.png",
+    "name": "entrance_portal_off",
+    "x": 1,
+    "y": 433,
+    "w": 85,
+    "h": 70,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "over-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "boss_bookshelf",
+    "x": 1,
+    "y": 1,
+    "w": 34,
+    "h": 48,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "boss_chair",
+    "x": 1,
+    "y": 51,
+    "w": 26,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "boss_cat_picture",
+    "x": 1,
+    "y": 85,
+    "w": 24,
+    "h": 22,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "boss_plant",
+    "x": 1,
+    "y": 109,
+    "w": 24,
+    "h": 30,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "bed_blue",
+    "x": 1,
+    "y": 141,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "bed_red",
+    "x": 1,
+    "y": 175,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "bed_green",
+    "x": 1,
+    "y": 209,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "bed_purple",
+    "x": 1,
+    "y": 243,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "basket_padded",
+    "x": 1,
+    "y": 277,
+    "w": 32,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "library_bookshelf",
+    "x": 1,
+    "y": 311,
+    "w": 54,
+    "h": 50,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "library_ladder",
+    "x": 1,
+    "y": 363,
+    "w": 19,
+    "h": 45,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "library_globe",
+    "x": 1,
+    "y": 410,
+    "w": 26,
+    "h": 31,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "whiteboard_diagram",
+    "x": 1,
+    "y": 443,
+    "w": 50,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "server_rack",
+    "x": 1,
+    "y": 472,
+    "w": 24,
+    "h": 42,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "microscope",
+    "x": 1,
+    "y": 516,
+    "w": 23,
+    "h": 27,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "test_tubes",
+    "x": 1,
+    "y": 545,
+    "w": 24,
+    "h": 22,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "studio_stool",
+    "x": 1,
+    "y": 569,
+    "w": 24,
+    "h": 24,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "easel_painting",
+    "x": 1,
+    "y": 595,
+    "w": 36,
+    "h": 48,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "drafting_table",
+    "x": 1,
+    "y": 645,
+    "w": 46,
+    "h": 40,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "leaning_canvases",
+    "x": 1,
+    "y": 687,
+    "w": 35,
+    "h": 36,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "wall_swatch_chart",
+    "x": 1,
+    "y": 725,
+    "w": 42,
+    "h": 32,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "indigo_rug",
+    "x": 1,
+    "y": 759,
+    "w": 72,
+    "h": 54,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "indigo_sofa",
+    "x": 1,
+    "y": 815,
+    "w": 72,
+    "h": 40,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_furniture.png",
+    "name": "lounge_wall_art",
+    "x": 1,
+    "y": 857,
+    "w": 25,
+    "h": 22,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_city_sides.png",
+    "name": "side_city_left_day",
+    "x": 1,
+    "y": 1,
+    "w": 76,
+    "h": 432,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_city_sides.png",
+    "name": "side_city_right_day",
+    "x": 1,
+    "y": 435,
+    "w": 76,
+    "h": 432,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_city_sides.png",
+    "name": "side_city_left_night",
+    "x": 1,
+    "y": 869,
+    "w": 76,
+    "h": 432,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "mezzanine_city_sides.png",
+    "name": "side_city_right_night",
+    "x": 1,
+    "y": 1303,
+    "w": 76,
+    "h": 432,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 0,
+      "y": 0
+    },
+    "layer": "under-cat",
+    "tileable": false
+  },
+  {
+    "sheet": "city_day_sky.png",
+    "name": "city_sky_day",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "sky_background"
+  },
+  {
+    "sheet": "city_day_sky.png",
+    "name": "city_clouds_day",
+    "x": 1,
+    "y": 91,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "scroll": 1.25
+  },
+  {
+    "sheet": "city_day_sky.png",
+    "name": "city_birds_day",
+    "x": 1,
+    "y": 181,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 1,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 3,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_day_sky.png",
+    "name": "city_foreground_day",
+    "x": 1,
+    "y": 447,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "skyline"
+  },
+  {
+    "sheet": "city_day_overlays.png",
+    "name": "city_cars_day",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 24,
+    "fps": 6,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 7,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_day_overlays.png",
+    "name": "city_ferry_day",
+    "x": 1,
+    "y": 707,
+    "w": 576,
+    "h": 88,
+    "frames": 24,
+    "fps": 3,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 12,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_day_overlays.png",
+    "name": "city_train_day",
+    "x": 1,
+    "y": 1413,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 3,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_day_overlays.png",
+    "name": "city_glints_day",
+    "x": 1,
+    "y": 1679,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_sky_night",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "sky_background"
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_clouds_night",
+    "x": 1,
+    "y": 91,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "scroll": 0.75
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_moon_night",
+    "x": 1,
+    "y": 181,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 0
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_stars_night",
+    "x": 1,
+    "y": 271,
+    "w": 576,
+    "h": 88,
+    "frames": 16,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_aircraft_night",
+    "x": 1,
+    "y": 801,
+    "w": 576,
+    "h": 88,
+    "frames": 32,
+    "fps": 4,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 16,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_sky.png",
+    "name": "city_foreground_night",
+    "x": 1,
+    "y": 1771,
+    "w": 576,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "skyline"
+  },
+  {
+    "sheet": "city_night_overlays.png",
+    "name": "city_windows_night",
+    "x": 1,
+    "y": 1,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 1,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_overlays.png",
+    "name": "city_neon_night",
+    "x": 1,
+    "y": 267,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_overlays.png",
+    "name": "city_beacons_night",
+    "x": 1,
+    "y": 533,
+    "w": 576,
+    "h": 88,
+    "frames": 8,
+    "fps": 4,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 6,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_overlays.png",
+    "name": "city_trails_night",
+    "x": 1,
+    "y": 799,
+    "w": 576,
+    "h": 88,
+    "frames": 24,
+    "fps": 6,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 7,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_night_overlays.png",
+    "name": "city_reflections_night",
+    "x": 1,
+    "y": 1505,
+    "w": 576,
+    "h": 88,
+    "frames": 16,
+    "fps": 4,
+    "loop": true,
+    "anchor": {
+      "x": 288,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 3
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_sky_day_side",
+    "x": 1,
+    "y": 1,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "sky_background"
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_clouds_day_side",
+    "x": 1,
+    "y": 91,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "scroll": 1.25
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_birds_day_side",
+    "x": 1,
+    "y": 181,
+    "w": 144,
+    "h": 88,
+    "frames": 8,
+    "fps": 1,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 3
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_foreground_day_side",
+    "x": 1,
+    "y": 271,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "skyline"
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_glints_day_side",
+    "x": 1,
+    "y": 361,
+    "w": 144,
+    "h": 88,
+    "frames": 8,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_sky_night_side",
+    "x": 1,
+    "y": 451,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "sky_background"
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_clouds_night_side",
+    "x": 1,
+    "y": 541,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "scroll": 0.75
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_stars_night_side",
+    "x": 1,
+    "y": 631,
+    "w": 144,
+    "h": 88,
+    "frames": 16,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 0,
+    "frameColumns": 12
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_aircraft_night_side",
+    "x": 1,
+    "y": 809,
+    "w": 144,
+    "h": 88,
+    "frames": 32,
+    "fps": 4,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "sky",
+    "tileable": false,
+    "reducedMotionFrame": 16,
+    "frameColumns": 12
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_foreground_night_side",
+    "x": 1,
+    "y": 1075,
+    "w": 144,
+    "h": 88,
+    "frames": 1,
+    "fps": 0,
+    "loop": false,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": true,
+    "reducedMotionFrame": 0,
+    "tileAxis": "x",
+    "role": "skyline"
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_windows_night_side",
+    "x": 1,
+    "y": 1165,
+    "w": 144,
+    "h": 88,
+    "frames": 8,
+    "fps": 1,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0
+  },
+  {
+    "sheet": "city_side.png",
+    "name": "city_neon_night_side",
+    "x": 1,
+    "y": 1255,
+    "w": 144,
+    "h": 88,
+    "frames": 8,
+    "fps": 2,
+    "loop": true,
+    "anchor": {
+      "x": 72,
+      "y": 87
+    },
+    "layer": "city_overlay",
+    "tileable": false,
+    "reducedMotionFrame": 0
+  }
+]

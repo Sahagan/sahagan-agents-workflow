@@ -6,10 +6,10 @@ user-invocable: true
 
 # Session Start
 
-1. อ่าน WORKFLOW.md ที่ workflow root แล้วใช้ Session start protocol กลาง อ่าน interconnect/coordination.md ก่อน route งาน
+1. ยืนยันบทบาทและ workflow root จาก `AGENTS.md` หรือ `CLAUDE.md` ที่ใช้จริง ยืนยัน project root แล้วอ่านขั้นเริ่มใช้งานใน `WORKFLOW.md` และ `interconnect/coordination.md` ก่อน route งาน ถ้ากลับจาก compaction, resume หรือบริบทไม่ชัด ให้ทำเฉพาะขั้นกู้บริบทใน WORKFLOW.md แล้วทำงานต่อใน session เดิม
 2. แนะนำอั่งเปาและทีมตามภาษาใช้งาน สแกน `persona/` ทุกครั้งเพื่อพบ role ใหม่ ไม่ยึดรายชื่อใน memory อย่างเดียว
 3. อ่าน PROJECT.md, memories/MEMORY.md และ memory ที่เกี่ยวข้อง; หากไม่มีให้บอกว่ายังไม่มี
-4. อ่าน projects/task-log.jsonl ทั้งไฟล์ ใช้สถานะล่าสุดต่อ taskId สรุป in_progress และ blocked แยกงานที่ทำค้างไว้บางส่วนหรือ follow-up เก่า เทียบ context/session-state.json กับข้อมูลล่าสุด
+4. รัน `python3 scripts/task_log.py latest --open` ที่ workflow root หรือใช้ absolute path ของ script เทียบ `pending`, `in_progress` และ `blocked` กับ `context/session-state.json` และไฟล์จริง ใช้ `latest` เมื่อจำเป็นต้องดูงานที่ปิดไปแล้ว ถ้ารัน helper ไม่ได้ให้อ่าน log โดยตรงตามลำดับบรรทัดและระบุข้อจำกัด สรุปงานค้างแยกจาก follow-up เก่า
 5. ถ้ามีโฟลเดอร์ `office/` และไฟล์ `.office/context/handoff.md` หรือ `.office/context/notes.md` ให้อ่านทั้งสองไฟล์ตามหัวข้อ Virtual Office ใน WORKFLOW.md แล้วเทียบกับไฟล์จริง ถ้าไม่มีให้ข้ามข้อนี้
 6. ตรวจว่า project root ที่จะทำงานมีค่า model และ effort ตาม templates/project-runtime/ หรือยัง ถ้ายังให้รายงานว่าเป็นข้อตกลง ไม่ใช่ค่าที่ runtime บังคับ ไม่แก้ config ของผู้ใช้เอง
 7. รายงาน project name, tech stack ที่ระบุจริง, phase, งานค้าง, memory และ routing ที่โหลดแล้ว และความสามารถ runtime ที่ขาดถ้ากระทบงาน

@@ -1296,51 +1296,12 @@
         }
         return () => tl.forEach(clearTimeout);
       },
-      upload(file) {
-        return new Promise((resolve, reject) => {
-          if (file.size > 10 * 1024 * 1024) return reject(Object.assign(new Error('too big'), { status: 413 }));
-          if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-            // round 11: any other file type is kept as-is and passed to the agent by path (.office/uploads/…)
-            return setTimeout(() => {
-              const uid = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-              uploads.set(uid, { url: '', bytes: file.size, kind: 'file' });
-              resolve({ ok: true, id: uid, url: '', kind: 'file', ext: (/\.([a-z0-9]+)$/i.exec(file.name) || [])[1] || '', name: file.name, mime: file.type || 'application/octet-stream', bytes: file.size });
-            }, 400);
-          }
-          const img = new Image();
-          const url = URL.createObjectURL(file);
-          const done = (w, hgt) => setTimeout(() => {
-            const uid = Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-            uploads.set(uid, { url, bytes: file.size });
-            resolve({ ok: true, id: uid, url, name: file.name, mime: file.type, bytes: file.size, w, h: hgt });
-          }, 500);
-          img.onload = () => done(img.naturalWidth, img.naturalHeight);
-          img.onerror = () => done(undefined, undefined);
-          img.src = url;
-        });
-      },
-      deleteUpload(uid) {
-        const u = uploads.get(uid);
-        if (u) URL.revokeObjectURL(u.url);
-        return Promise.resolve({ ok: true, deleted: uploads.delete(uid) });
-      },
       sign(items) {
         return this.post('/api/media/sign', { items });
       },
-      /** PATCH /api/sessions/:id {title} — rename (round 9); PATCH /api/folders {op, path, mode} (round 11) */
-      /** DELETE /api/folders { path } (round 14) — removes from the .code-workspace and the team's access */
-      del(path, body) {
-        return new Promise((resolve, reject) => {
-          setTimeout(() => {
-            if (path !== '/api/folders') return reject(Object.assign(new Error('unknown endpoint'), { status: 404 }));
-            try {
-              const p = expand(body && body.path);
-              resolve(Object.assign(folderPatch({ path: p, mode: null }), { removed: { path: p, display: tilde(p) } }));
-            } catch (e) {
-              reject(e);
-            }
-          }, 250);
-        });
+      /** DELETE — viewer mode: all folder write routes are blocked server-side (viewer_mode 403). */
+      del(path) {
+        return Promise.reject(Object.assign(new Error('viewer mode — write not allowed'), { status: 403, code: 'viewer_mode' }));
       },
       patch(path, body) {
         return new Promise((resolve, reject) => {
@@ -1348,13 +1309,6 @@
             if (/^\/api\/proposals\/[^/]+$/.test(path)) {
               try {
                 return resolve(editProposal(decodeURIComponent(path.split('/')[3]), body && body.changes));
-              } catch (e) {
-                return reject(e);
-              }
-            }
-            if (path === '/api/folders') {
-              try {
-                return resolve(folderPatch(body));
               } catch (e) {
                 return reject(e);
               }

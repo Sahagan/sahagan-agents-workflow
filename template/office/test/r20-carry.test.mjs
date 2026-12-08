@@ -1,4 +1,8 @@
 // r20 — carry-over fixes from the r19 QA report (synthetic data only).
+//
+// DROPPED: 'uniqueTitle: a second identical automatic title gets " · 2"' — depends on uniqueTitle from lib/chat.mjs
+//   (removed with console mode).
+//
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +13,6 @@ import { spawnSync } from 'node:child_process';
 import { OFFICE_DIR, TEMPLATE_DIR, viewerWorkspace, fakeBin, rm, readJsonl, POSIX_ONLY } from './helpers.mjs';
 import { AGENT_VIA } from '../lib/reducer.mjs';
 import { externalSessions, readThreads } from '../lib/threads.mjs';
-import { uniqueTitle } from '../lib/chat.mjs';
 import { readPage, readSince, claudeItems, codexItems, collapseSkillPrompt } from '../lib/transcript.mjs';
 import { inlineSkillPrompt } from '../lib/skills.mjs';
 import { solidPng } from './png-fixture.mjs';
@@ -25,7 +28,6 @@ test('every agent via value has dr.via.* in TH and EN, and the emitters use only
     assert.ok(DICT.th[`dr.via.${v}`], `th dr.via.${v}`);
     assert.ok(DICT.en[`dr.via.${v}`], `en dr.via.${v}`);
   }
-  // scan the emitters: subagent_spawn details, the spawn registry, and direct `a.via = '…'` assignments
   const files = [];
   const walk = (d) => {
     for (const n of fs.readdirSync(d, { withFileTypes: true })) {
@@ -72,14 +74,6 @@ test('externalSessions: an idle boss with a working child (nested too) stays act
   assert.equal(externalSessions(mk('done', at(0)), { now, idleMs: 20 * 60 * 1000 })[0].state, 'away');
 });
 
-// ---- ⚠️ chat.mjs: automatic titles are unique ----------------------------------------------------------------------
-test('uniqueTitle: a second identical automatic title gets " · 2", then " · 3"', () => {
-  const t = 'Session · 2026-12-02 14:21';
-  assert.equal(uniqueTitle(t, []), t);
-  assert.equal(uniqueTitle(t, [t]), `${t} · 2`);
-  assert.equal(uniqueTitle(t, new Set([t, `${t} · 2`])), `${t} · 3`);
-});
-
 // ---- ⚠️ transcript: Codex session_meta id on every page and the live tail ------------------------------------------
 test('codex transcript: an older page and the live tail also check the session_meta id', () => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-r20-cx-')));
@@ -88,7 +82,6 @@ test('codex transcript: an older page and the live tail also check the session_m
     const otherId = '019a0000-0000-7000-8000-00000000beef';
     const dir = path.join(home, '.codex', 'sessions', '2026', '12', '02');
     fs.mkdirSync(dir, { recursive: true });
-    // the file NAME claims otherId; the content is realId's rollout → requesting otherId must fail on every page
     const file = path.join(dir, `rollout-2026-12-02T10-00-00-${otherId}.jsonl`);
     const L = (o) => JSON.stringify({ timestamp: at(0), ...o });
     const lines = [L({ type: 'session_meta', payload: { id: realId, cwd: '/w', source: 'cli' } })];
@@ -101,7 +94,6 @@ test('codex transcript: an older page and the live tail also check the session_m
     assert.throws(() => readPage(rec, { ...opts, limit: 5 }), /mismatch/, 'the newest page');
     assert.throws(() => readPage(rec, { ...opts, before: Math.floor(size / 2), limit: 5 }), /mismatch/, 'an older page');
     assert.throws(() => readSince(rec, { offset: Math.floor(size / 2), ino: fs.statSync(file).ino }, opts), /mismatch/, 'live tail');
-    // the right id passes (same content under its own name)
     const good = path.join(dir, `rollout-2026-12-02T10-00-00-${realId}.jsonl`);
     fs.copyFileSync(file, good);
     assert.equal(readPage({ engine: 'codex', threadId: realId, transcriptPath: good }, { ...opts, limit: 5 }).items.length, 5);

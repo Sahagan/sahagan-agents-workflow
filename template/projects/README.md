@@ -1,9 +1,9 @@
 # Projects
 
 ## Task Log
-`task-log.jsonl` — JSON Lines format, one task per line
+`task-log.jsonl` — append-only JSON Lines format, one update per line
 
-อั่งเปา update ไฟล์นี้ระหว่าง session เพื่อ track งานของแต่ละ agent
+อั่งเปาใช้ `scripts/task_log.py` ตาม [วิธีบันทึกใน WORKFLOW.md](../WORKFLOW.md#task-log) เพื่อบันทึกและอ่านรายการล่าสุดของแต่ละ taskId
 
 ## Schema
 ```json

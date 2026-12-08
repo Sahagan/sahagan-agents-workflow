@@ -1,6 +1,9 @@
 // v1.8.1 — session titles show what the session is doing NOW (lib/title.mjs): the latest meaningful prompt, never a
 // slash command / skill body, stable on acknowledgements, PDPA-redacted, ~28 chars on the label with the full text kept
 // for the tooltip; an explicit title (office session title, Codex thread name, transcript summary) wins. Synthetic data.
+//
+// ADAPTED: dropped 3 assertions from test 1 that used titleFromMessage from lib/chat.mjs (removed with console mode).
+//
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +15,6 @@ import { reduce } from '../lib/reducer.mjs';
 import { externalSessions, registerThread, readThreads, getThread, threadKey } from '../lib/threads.mjs';
 import { peekTitles } from '../lib/transcript.mjs';
 import { promptTitle, isAck, isCommandPrompt, cleanTitle, pickTitle } from '../lib/title.mjs';
-import { titleFromMessage } from '../lib/chat.mjs';
 
 const T0 = Date.parse('2026-12-02T06:00:00.000Z');
 const at = (x) => new Date(T0 + x).toISOString();
@@ -36,10 +38,7 @@ test('title rules: slash commands, skill bodies and system reminders are never a
   // Claude Code's ai-title of a skill-first session names the command → not usable
   assert.equal(cleanTitle('ขั้นตอน /session-start'), null);
   assert.equal(cleanTitle('Session plan for export CSV'), 'Session plan for export CSV');
-  // an office session (lib/chat.mjs) is never named by a skill body or an acknowledgement either
-  assert.equal(titleFromMessage(SKILL_BODY), null);
-  assert.equal(titleFromMessage('ลุยต่อครับ'), null);
-  assert.equal(titleFromMessage('Fix the login page'), 'Fix the login page');
+  // titleFromMessage was removed with lib/chat.mjs (console mode) — assertions dropped
 });
 
 test('title rules: acknowledgements and status pings keep the previous title', () => {
@@ -57,7 +56,6 @@ test('skill-first session: no title from /session-start (or its ai-title); the n
   assert.equal(s.title, '', 'falls back to the UI date title, never "ขั้นตอน /session-start"');
   s = session(['/session-start', 'วางแผนฟีเจอร์ export CSV ให้ทีมขาย'], { titles: new Map([[`ext-claude-${S1}`, ai]]) });
   assert.equal(s.titleFull, 'วางแผนฟีเจอร์ export CSV ให้ทีมขาย');
-  // a usable ai-title is only a fallback when no prompt names the session
   s = session(['/session-start'], { titles: new Map([[`ext-claude-${S1}`, { ai: 'Dark mode plan' }]]) });
   assert.equal(s.title, 'Dark mode plan');
 });
@@ -86,9 +84,8 @@ test('the title is redacted and cut to ~28 chars on the label; the full text sta
   assert.equal(s.title.length, 28);
   assert.ok(s.title.endsWith('…'));
   assert.ok(s.titleFull.startsWith(s.title.slice(0, -1)));
-  // the extra title text never reaches the public agent state
   const r = reduce([ev('prompt', { ts: at(0), role: 'angpao', agentId: S1, sessionId: S1, summary: 'Ship the quarterly report' })], { now: T0 + 1000 });
-  assert.equal(r.agents[0].liveTitle, 'Ship the quarterly report'); // server.mjs drops it from /api/state (lite) and /api/agent
+  assert.equal(r.agents[0].liveTitle, 'Ship the quarterly report');
 });
 
 test('an explicit title wins: a transcript summary / custom title and a Codex thread name beat the latest prompt', () => {
@@ -96,7 +93,6 @@ test('an explicit title wins: a transcript summary / custom title and a Codex th
   assert.equal(session(later, { titles: new Map([[`ext-claude-${S1}`, { explicit: 'Release checklist', ai: 'ขั้นตอน /session-start' }]]) }).title, 'Release checklist');
   assert.equal(session(later, { titles: new Map([[`ext-claude-${S1}`, 'Release checklist']]) }).title, 'Release checklist', 'a plain string is explicit');
   assert.equal(pickTitle({ explicit: [null, 'Named'], latest: ['real prompt text here'] }), 'Named');
-  // Codex: the latest UserMessage display item (thread index) — and the thread name wins over it
   const T = 'cdx-thread-0001';
   const root = viewerWorkspace();
   try {

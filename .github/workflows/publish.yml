@@ -25,7 +25,14 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
-        run: gh release create ${{ github.ref_name }} --generate-notes --title "Release ${{ github.ref_name }}"
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          awk -v v="$VER" '$0 ~ "^## \\[" v "\\]" {f=1; next} f && /^## \[/ {exit} f' CHANGELOG.md > release-notes.md
+          if [ -s release-notes.md ]; then
+            gh release create "$GITHUB_REF_NAME" --notes-file release-notes.md --title "Release $GITHUB_REF_NAME"
+          else
+            gh release create "$GITHUB_REF_NAME" --generate-notes --title "Release $GITHUB_REF_NAME"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 

@@ -33,8 +33,12 @@ test('permissions: only the orchestrator in work mode may delegate (Agent + narr
     assert.ok(allowed.includes('Bash(aw ask:*)') && allowed.includes('Bash(node office/bin/ask.mjs:*)'));
     assert.ok(allowed.includes(`Bash(node ${path.join(root, 'office', 'bin', 'ask.mjs')}:*)`));
     assert.ok(!allowed.includes('Bash'), 'never general Bash');
-    // round 12: + the persona front-end, round 14: + aw workspace, v1.7.0: + aw handoff (inside a session: write / propose only)
-    for (const rule of allowed.filter((r) => r.startsWith('Bash'))) assert.match(rule, /^Bash\((aw ask|aw persona|aw workspace|aw handoff|node \S*office\/bin\/(ask|persona|workspace|handoff)\.mjs):\*\)$/);
+    const taskLog = path.join(root, 'scripts', 'task_log.py').replace(/\\/g, '/');
+    const taskLogRules = [`Bash(python3 ${taskLog}:*)`, `Bash(python ${taskLog}:*)`];
+    for (const rule of taskLogRules) assert.ok(allowed.includes(rule));
+    for (const rule of allowed.filter((r) => r.startsWith('Bash') && !taskLogRules.includes(r))) {
+      assert.match(rule, /^Bash\((aw ask|aw persona|aw workspace|aw handoff|node \S*office\/bin\/(ask|persona|workspace|handoff)\.mjs):\*\)$/);
+    }
     const plan = permissionsFor('angpao', 'plan', 'orchestrator', root);
     assert.equal(plan.delegate, false);
     assert.equal(plan.claudeTools, 'Read,Glob,Grep');

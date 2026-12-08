@@ -16,7 +16,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -28,7 +28,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -40,38 +40,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -83,12 +83,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -100,37 +100,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -142,8 +142,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -154,9 +154,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -171,7 +201,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -183,7 +213,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -195,38 +225,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -238,12 +268,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -255,37 +285,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -297,8 +327,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -309,9 +339,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -326,7 +386,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -338,7 +398,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -350,38 +410,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -393,12 +453,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -410,37 +470,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -452,8 +512,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -464,9 +524,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -481,7 +571,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -493,7 +583,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -505,38 +595,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -548,12 +638,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -565,37 +655,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -607,8 +697,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -619,9 +709,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -636,7 +756,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -648,7 +768,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -660,38 +780,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -703,12 +823,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -720,37 +840,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -762,8 +882,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -774,9 +894,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     }
@@ -886,7 +1036,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -898,7 +1048,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -910,38 +1060,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -953,12 +1103,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -970,37 +1120,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1012,8 +1162,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1024,9 +1174,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -1041,7 +1221,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -1053,7 +1233,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -1065,38 +1245,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -1108,12 +1288,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -1125,37 +1305,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1167,8 +1347,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1179,9 +1359,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -1196,7 +1406,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -1208,7 +1418,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -1220,38 +1430,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -1263,12 +1473,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -1280,37 +1490,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1322,8 +1532,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1334,9 +1544,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -1351,7 +1591,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -1363,7 +1603,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -1375,38 +1615,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -1418,12 +1658,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -1435,37 +1675,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1477,8 +1717,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1489,9 +1729,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -1506,7 +1776,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -1518,7 +1788,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -1530,38 +1800,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -1573,12 +1843,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -1590,37 +1860,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1632,8 +1902,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1644,9 +1914,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     },
@@ -1661,7 +1961,7 @@
         },
         "type": {
           "row": 1,
-          "frames": 4,
+          "frames": 8,
           "fps": 9,
           "loop": true
         },
@@ -1673,7 +1973,7 @@
         },
         "eureka": {
           "row": 3,
-          "frames": 4,
+          "frames": 6,
           "fps": 8,
           "loop": false
         },
@@ -1685,38 +1985,38 @@
         },
         "walk_down": {
           "row": 5,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_up": {
           "row": 6,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "walk_side": {
           "row": 7,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
-        "carry_side": {
+        "carry_report_side": {
           "row": 8,
-          "frames": 4,
+          "frames": 8,
           "fps": 8,
           "loop": true
         },
         "raise_paw": {
           "row": 9,
-          "frames": 2,
-          "fps": 3,
+          "frames": 4,
+          "fps": 5,
           "loop": true
         },
         "sleep": {
           "row": 10,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "celebrate": {
@@ -1728,12 +2028,12 @@
         "exhausted": {
           "row": 12,
           "frames": 4,
-          "fps": 3,
+          "fps": 4,
           "loop": false
         },
         "error": {
           "row": 13,
-          "frames": 2,
+          "frames": 4,
           "fps": 7,
           "loop": false
         },
@@ -1745,37 +2045,37 @@
         },
         "sleep_bed": {
           "row": 15,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "doze_desk": {
           "row": 16,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "paint": {
           "row": 17,
-          "frames": 4,
-          "fps": 5,
+          "frames": 8,
+          "fps": 7,
           "loop": true
         },
         "read": {
           "row": 18,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 4,
           "loop": true
         },
         "lab": {
           "row": 19,
-          "frames": 4,
-          "fps": 4,
+          "frames": 8,
+          "fps": 6,
           "loop": true
         },
         "drink": {
           "row": 20,
-          "frames": 4,
+          "frames": 8,
           "fps": 6,
           "loop": true
         },
@@ -1787,8 +2087,8 @@
         },
         "bench_sit": {
           "row": 22,
-          "frames": 4,
-          "fps": 3,
+          "frames": 8,
+          "fps": 5,
           "loop": true
         },
         "stretch": {
@@ -1799,9 +2099,39 @@
         },
         "deliver": {
           "row": 24,
-          "frames": 4,
+          "frames": 6,
           "fps": 6,
           "loop": false
+        },
+        "walk_left": {
+          "row": 25,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_down": {
+          "row": 26,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_up": {
+          "row": 27,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_report_left": {
+          "row": 28,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
+        },
+        "carry_side": {
+          "row": 8,
+          "frames": 8,
+          "fps": 8,
+          "loop": true
         }
       }
     }
@@ -2583,6 +2913,2277 @@
           "y": -13
         },
         "layer": "behind_furniture"
+      }
+    }
+  },
+  "highrise": {
+    "sheet": "sprites/highrise.png",
+    "w": 1732,
+    "h": 13016,
+    "sprites": {
+      "skyline_day": {
+        "x": 454,
+        "y": 12365,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "skyline_day_side": {
+        "x": 454,
+        "y": 12455,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "skyline_night": {
+        "x": 1034,
+        "y": 12365,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "skyline_night_side": {
+        "x": 1034,
+        "y": 12455,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "glass_panel_day": {
+        "x": 286,
+        "y": 12365,
+        "w": 96,
+        "h": 76,
+        "ax": 48,
+        "ay": 74,
+        "layer": "under-cat"
+      },
+      "glass_mullion": {
+        "x": 286,
+        "y": 12443,
+        "w": 12,
+        "h": 76,
+        "ax": 6,
+        "ay": 74,
+        "layer": "under-cat"
+      },
+      "glass_corner": {
+        "x": 286,
+        "y": 12521,
+        "w": 24,
+        "h": 72,
+        "ax": 12,
+        "ay": 70,
+        "layer": "under-cat"
+      },
+      "glass_sill": {
+        "x": 286,
+        "y": 12595,
+        "w": 96,
+        "h": 16,
+        "ax": 48,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "glass_top_rail": {
+        "x": 286,
+        "y": 12613,
+        "w": 96,
+        "h": 12,
+        "ax": 48,
+        "ay": 10,
+        "layer": "under-cat"
+      },
+      "glass_panel_night": {
+        "x": 286,
+        "y": 12627,
+        "w": 96,
+        "h": 76,
+        "ax": 48,
+        "ay": 74,
+        "layer": "under-cat"
+      },
+      "elevator_door": {
+        "x": 1,
+        "y": 12871,
+        "w": 72,
+        "h": 72,
+        "ax": 36,
+        "ay": 70,
+        "layer": "under-cat",
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "elevator_indicator_day": {
+        "x": 1,
+        "y": 12945,
+        "w": 28,
+        "h": 20,
+        "ax": 14,
+        "ay": 18,
+        "layer": "under-cat"
+      },
+      "elevator_indicator_night": {
+        "x": 1,
+        "y": 12967,
+        "w": 28,
+        "h": 20,
+        "ax": 14,
+        "ay": 18,
+        "layer": "under-cat"
+      },
+      "elevator_lobby_sign": {
+        "x": 1,
+        "y": 12989,
+        "w": 20,
+        "h": 26,
+        "ax": 10,
+        "ay": 24,
+        "layer": "under-cat"
+      },
+      "polished_concrete": {
+        "x": 386,
+        "y": 12365,
+        "w": 32,
+        "h": 32,
+        "ax": 16,
+        "ay": 31,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "light_oak": {
+        "x": 386,
+        "y": 12399,
+        "w": 32,
+        "h": 32,
+        "ax": 16,
+        "ay": 31,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "woven_carpet": {
+        "x": 386,
+        "y": 12433,
+        "w": 32,
+        "h": 32,
+        "ax": 16,
+        "ay": 31,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "wall_cap_horizontal": {
+        "x": 386,
+        "y": 12467,
+        "w": 64,
+        "h": 16,
+        "ax": 32,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "wall_cap_vertical": {
+        "x": 386,
+        "y": 12485,
+        "w": 12,
+        "h": 48,
+        "ax": 6,
+        "ay": 46,
+        "layer": "under-cat"
+      },
+      "wall_cap_corner": {
+        "x": 386,
+        "y": 12535,
+        "w": 16,
+        "h": 16,
+        "ax": 8,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "hot_desk_night": {
+        "x": 210,
+        "y": 12365,
+        "w": 52,
+        "h": 44,
+        "ax": 26,
+        "ay": 41,
+        "layer": "under-cat"
+      },
+      "boss_desk_night": {
+        "x": 210,
+        "y": 12411,
+        "w": 72,
+        "h": 58,
+        "ax": 36,
+        "ay": 56,
+        "layer": "under-cat"
+      },
+      "task_chair": {
+        "x": 210,
+        "y": 12471,
+        "w": 28,
+        "h": 34,
+        "ax": 14,
+        "ay": 32,
+        "layer": "under-cat"
+      },
+      "task_lamp_night": {
+        "x": 210,
+        "y": 12507,
+        "w": 24,
+        "h": 28,
+        "ax": 12,
+        "ay": 26,
+        "layer": "under-cat"
+      },
+      "hot_desk_day": {
+        "x": 210,
+        "y": 12537,
+        "w": 52,
+        "h": 44,
+        "ax": 26,
+        "ay": 41,
+        "layer": "under-cat"
+      },
+      "boss_desk_day": {
+        "x": 210,
+        "y": 12583,
+        "w": 72,
+        "h": 58,
+        "ax": 36,
+        "ay": 56,
+        "layer": "under-cat"
+      },
+      "desk_light_amber": {
+        "x": 210,
+        "y": 12643,
+        "w": 72,
+        "h": 40,
+        "ax": 36,
+        "ay": 20,
+        "layer": "emissive"
+      },
+      "desk_light_cyan": {
+        "x": 210,
+        "y": 12685,
+        "w": 72,
+        "h": 40,
+        "ax": 36,
+        "ay": 20,
+        "layer": "emissive"
+      },
+      "hot_desk_off": {
+        "x": 210,
+        "y": 12727,
+        "w": 52,
+        "h": 44,
+        "ax": 26,
+        "ay": 41,
+        "layer": "under-cat"
+      },
+      "reading_table_unlit": {
+        "x": 293,
+        "y": 12871,
+        "w": 64,
+        "h": 38,
+        "ax": 32,
+        "ay": 36,
+        "layer": "under-cat"
+      },
+      "qa_bench_unlit": {
+        "x": 293,
+        "y": 12911,
+        "w": 80,
+        "h": 42,
+        "ax": 40,
+        "ay": 40,
+        "layer": "under-cat"
+      },
+      "monitor_pool": {
+        "x": 293,
+        "y": 12955,
+        "w": 47,
+        "h": 31,
+        "ax": 23,
+        "ay": 15,
+        "layer": "emissive"
+      },
+      "atrium_planter": {
+        "x": 351,
+        "y": 10945,
+        "w": 92,
+        "h": 110,
+        "ax": 46,
+        "ay": 108,
+        "layer": "under-cat"
+      },
+      "atrium_bench": {
+        "x": 351,
+        "y": 11057,
+        "w": 56,
+        "h": 30,
+        "ax": 28,
+        "ay": 28,
+        "layer": "under-cat"
+      },
+      "atrium_plant_teal": {
+        "x": 351,
+        "y": 11089,
+        "w": 38,
+        "h": 52,
+        "ax": 19,
+        "ay": 50,
+        "layer": "under-cat"
+      },
+      "atrium_plant_bronze": {
+        "x": 351,
+        "y": 11143,
+        "w": 36,
+        "h": 58,
+        "ax": 18,
+        "ay": 56,
+        "layer": "under-cat"
+      },
+      "ceiling_downlight": {
+        "x": 351,
+        "y": 11203,
+        "w": 22,
+        "h": 16,
+        "ax": 11,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "downlight_halo": {
+        "x": 351,
+        "y": 11221,
+        "w": 76,
+        "h": 48,
+        "ax": 38,
+        "ay": 24,
+        "layer": "emissive"
+      },
+      "atrium_planter_empty": {
+        "x": 351,
+        "y": 11271,
+        "w": 128,
+        "h": 128,
+        "ax": 64,
+        "ay": 126,
+        "layer": "under-cat"
+      },
+      "angpao_statue_day": {
+        "x": 351,
+        "y": 11401,
+        "w": 128,
+        "h": 128,
+        "ax": 64,
+        "ay": 126,
+        "layer": "under-cat"
+      },
+      "angpao_statue_night": {
+        "x": 351,
+        "y": 11531,
+        "w": 128,
+        "h": 128,
+        "ax": 64,
+        "ay": 126,
+        "layer": "under-cat"
+      },
+      "statue_uplight_pool": {
+        "x": 351,
+        "y": 11661,
+        "w": 45,
+        "h": 29,
+        "ax": 22,
+        "ay": 14,
+        "layer": "emissive"
+      },
+      "pendant_off": {
+        "x": 77,
+        "y": 10945,
+        "w": 26,
+        "h": 25,
+        "ax": 13,
+        "ay": 23,
+        "layer": "under-cat"
+      },
+      "pendant_on": {
+        "x": 77,
+        "y": 10972,
+        "w": 26,
+        "h": 25,
+        "ax": 13,
+        "ay": 23,
+        "layer": "under-cat"
+      },
+      "pendant_pool": {
+        "x": 77,
+        "y": 10999,
+        "w": 105,
+        "h": 61,
+        "ax": 52,
+        "ay": 30,
+        "layer": "emissive"
+      },
+      "ceiling_downlight_off": {
+        "x": 77,
+        "y": 11062,
+        "w": 22,
+        "h": 16,
+        "ax": 11,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "ceiling_downlight_on": {
+        "x": 77,
+        "y": 11080,
+        "w": 22,
+        "h": 16,
+        "ax": 11,
+        "ay": 14,
+        "layer": "under-cat"
+      },
+      "ceiling_downlight_pool": {
+        "x": 77,
+        "y": 11098,
+        "w": 115,
+        "h": 69,
+        "ax": 57,
+        "ay": 34,
+        "layer": "emissive"
+      },
+      "desk_lamp_off": {
+        "x": 77,
+        "y": 11169,
+        "w": 17,
+        "h": 22,
+        "ax": 8,
+        "ay": 20,
+        "layer": "under-cat"
+      },
+      "desk_lamp_on": {
+        "x": 77,
+        "y": 11193,
+        "w": 17,
+        "h": 22,
+        "ax": 8,
+        "ay": 20,
+        "layer": "under-cat"
+      },
+      "desk_lamp_pool": {
+        "x": 77,
+        "y": 11217,
+        "w": 59,
+        "h": 39,
+        "ax": 29,
+        "ay": 19,
+        "layer": "emissive"
+      },
+      "boss_lamp_off": {
+        "x": 77,
+        "y": 11258,
+        "w": 22,
+        "h": 28,
+        "ax": 11,
+        "ay": 26,
+        "layer": "under-cat"
+      },
+      "boss_lamp_on": {
+        "x": 77,
+        "y": 11288,
+        "w": 22,
+        "h": 28,
+        "ax": 11,
+        "ay": 26,
+        "layer": "under-cat"
+      },
+      "boss_lamp_pool": {
+        "x": 77,
+        "y": 11318,
+        "w": 71,
+        "h": 45,
+        "ax": 35,
+        "ay": 22,
+        "layer": "emissive"
+      },
+      "floor_lamp_off": {
+        "x": 77,
+        "y": 11365,
+        "w": 23,
+        "h": 39,
+        "ax": 11,
+        "ay": 37,
+        "layer": "under-cat"
+      },
+      "floor_lamp_on": {
+        "x": 77,
+        "y": 11406,
+        "w": 23,
+        "h": 39,
+        "ax": 11,
+        "ay": 37,
+        "layer": "under-cat"
+      },
+      "floor_lamp_pool": {
+        "x": 77,
+        "y": 11447,
+        "w": 93,
+        "h": 59,
+        "ax": 46,
+        "ay": 29,
+        "layer": "emissive"
+      },
+      "bankers_lamp_off": {
+        "x": 77,
+        "y": 11508,
+        "w": 24,
+        "h": 18,
+        "ax": 12,
+        "ay": 16,
+        "layer": "under-cat"
+      },
+      "bankers_lamp_on": {
+        "x": 77,
+        "y": 11528,
+        "w": 24,
+        "h": 18,
+        "ax": 12,
+        "ay": 16,
+        "layer": "under-cat"
+      },
+      "bankers_lamp_pool": {
+        "x": 77,
+        "y": 11548,
+        "w": 69,
+        "h": 45,
+        "ax": 34,
+        "ay": 22,
+        "layer": "emissive"
+      },
+      "lab_bench_light_off": {
+        "x": 77,
+        "y": 11595,
+        "w": 31,
+        "h": 19,
+        "ax": 15,
+        "ay": 17,
+        "layer": "under-cat"
+      },
+      "lab_bench_light_on": {
+        "x": 77,
+        "y": 11616,
+        "w": 31,
+        "h": 19,
+        "ax": 15,
+        "ay": 17,
+        "layer": "under-cat"
+      },
+      "lab_bench_light_pool": {
+        "x": 77,
+        "y": 11637,
+        "w": 93,
+        "h": 47,
+        "ax": 46,
+        "ay": 23,
+        "layer": "emissive"
+      },
+      "easel_spotlight_off": {
+        "x": 77,
+        "y": 11686,
+        "w": 23,
+        "h": 24,
+        "ax": 11,
+        "ay": 22,
+        "layer": "under-cat"
+      },
+      "easel_spotlight_on": {
+        "x": 77,
+        "y": 11712,
+        "w": 23,
+        "h": 24,
+        "ax": 11,
+        "ay": 22,
+        "layer": "under-cat"
+      },
+      "easel_spotlight_pool": {
+        "x": 77,
+        "y": 11738,
+        "w": 75,
+        "h": 53,
+        "ax": 37,
+        "ay": 26,
+        "layer": "emissive"
+      },
+      "mezz_walnut_day": {
+        "x": 142,
+        "y": 12365,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "mezz_walnut_night": {
+        "x": 142,
+        "y": 12399,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "mezz_carpet_day": {
+        "x": 142,
+        "y": 12433,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "mezz_carpet_night": {
+        "x": 142,
+        "y": 12467,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "mezz_marble_day": {
+        "x": 142,
+        "y": 12501,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "mezz_marble_night": {
+        "x": 142,
+        "y": 12535,
+        "w": 64,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "xy"
+      },
+      "marble_inlay_straight_day": {
+        "x": 142,
+        "y": 12569,
+        "w": 64,
+        "h": 7,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "marble_inlay_straight_night": {
+        "x": 142,
+        "y": 12578,
+        "w": 64,
+        "h": 7,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "marble_inlay_vertical_day": {
+        "x": 142,
+        "y": 12587,
+        "w": 7,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "y"
+      },
+      "marble_inlay_vertical_night": {
+        "x": 142,
+        "y": 12621,
+        "w": 7,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor",
+        "tileable": true,
+        "tileAxis": "y"
+      },
+      "marble_inlay_corner_day": {
+        "x": 142,
+        "y": 12655,
+        "w": 23,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "marble_inlay_corner_night": {
+        "x": 142,
+        "y": 12680,
+        "w": 23,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "marble_inlay_curve_day": {
+        "x": 142,
+        "y": 12705,
+        "w": 41,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "marble_inlay_curve_night": {
+        "x": 142,
+        "y": 12734,
+        "w": 41,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "mezz_landing_return_day": {
+        "x": 142,
+        "y": 12763,
+        "w": 53,
+        "h": 21,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "mezz_landing_return_night": {
+        "x": 142,
+        "y": 12786,
+        "w": 53,
+        "h": 21,
+        "ax": 0,
+        "ay": 0,
+        "layer": "floor"
+      },
+      "slab_edge_day": {
+        "x": 1,
+        "y": 2037,
+        "w": 64,
+        "h": 13,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "slab_corner_day": {
+        "x": 1,
+        "y": 2052,
+        "w": 27,
+        "h": 29,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_turn_day": {
+        "x": 1,
+        "y": 2083,
+        "w": 53,
+        "h": 33,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "balustrade_run_day": {
+        "x": 1,
+        "y": 2118,
+        "w": 32,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "balustrade_corner_day": {
+        "x": 1,
+        "y": 2143,
+        "w": 27,
+        "h": 39,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_turn_day": {
+        "x": 1,
+        "y": 2184,
+        "w": 53,
+        "h": 44,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_foreground_day": {
+        "x": 1,
+        "y": 2230,
+        "w": 32,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "balustrade_post_day": {
+        "x": 1,
+        "y": 2269,
+        "w": 7,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_end_day": {
+        "x": 1,
+        "y": 2294,
+        "w": 7,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "structural_column_day": {
+        "x": 1,
+        "y": 2319,
+        "w": 17,
+        "h": 178,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "room_post_day": {
+        "x": 1,
+        "y": 2499,
+        "w": 17,
+        "h": 75,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "window_pane_day": {
+        "x": 1,
+        "y": 2576,
+        "w": 78,
+        "h": 73,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "window_mullion_day": {
+        "x": 1,
+        "y": 2651,
+        "w": 9,
+        "h": 75,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "y"
+      },
+      "window_transom_day": {
+        "x": 1,
+        "y": 2728,
+        "w": 64,
+        "h": 9,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "side_glass_left_day": {
+        "x": 1,
+        "y": 2739,
+        "w": 76,
+        "h": 420,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "side_glass_right_day": {
+        "x": 1,
+        "y": 3161,
+        "w": 76,
+        "h": 420,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "wall_walnut_day": {
+        "x": 1,
+        "y": 3583,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "wall_stone_day": {
+        "x": 1,
+        "y": 3645,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "wall_slate_day": {
+        "x": 1,
+        "y": 3707,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "slab_edge_night": {
+        "x": 1,
+        "y": 3769,
+        "w": 64,
+        "h": 13,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "slab_corner_night": {
+        "x": 1,
+        "y": 3784,
+        "w": 27,
+        "h": 29,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_turn_night": {
+        "x": 1,
+        "y": 3815,
+        "w": 53,
+        "h": 33,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "balustrade_run_night": {
+        "x": 1,
+        "y": 3850,
+        "w": 32,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "balustrade_corner_night": {
+        "x": 1,
+        "y": 3875,
+        "w": 27,
+        "h": 39,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_turn_night": {
+        "x": 1,
+        "y": 3916,
+        "w": 53,
+        "h": 44,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_foreground_night": {
+        "x": 1,
+        "y": 3962,
+        "w": 32,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "balustrade_post_night": {
+        "x": 1,
+        "y": 4001,
+        "w": 7,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "balustrade_end_night": {
+        "x": 1,
+        "y": 4026,
+        "w": 7,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "structural_column_night": {
+        "x": 99,
+        "y": 2037,
+        "w": 17,
+        "h": 178,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "room_post_night": {
+        "x": 99,
+        "y": 2217,
+        "w": 17,
+        "h": 75,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "window_pane_night": {
+        "x": 99,
+        "y": 2294,
+        "w": 78,
+        "h": 73,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "window_mullion_night": {
+        "x": 99,
+        "y": 2369,
+        "w": 9,
+        "h": 75,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "y"
+      },
+      "window_transom_night": {
+        "x": 99,
+        "y": 2446,
+        "w": 64,
+        "h": 9,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "side_glass_left_night": {
+        "x": 99,
+        "y": 2457,
+        "w": 76,
+        "h": 420,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "side_glass_right_night": {
+        "x": 99,
+        "y": 2879,
+        "w": 76,
+        "h": 420,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "wall_walnut_night": {
+        "x": 99,
+        "y": 3301,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "wall_stone_night": {
+        "x": 99,
+        "y": 3363,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "wall_slate_night": {
+        "x": 99,
+        "y": 3425,
+        "w": 96,
+        "h": 60,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "slab_soffit": {
+        "x": 99,
+        "y": 3487,
+        "w": 64,
+        "h": 23,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "stair_base_day": {
+        "x": 199,
+        "y": 2037,
+        "w": 128,
+        "h": 139,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "stair_rail_front_day": {
+        "x": 199,
+        "y": 2178,
+        "w": 128,
+        "h": 139,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "stair_base_night": {
+        "x": 199,
+        "y": 2319,
+        "w": 128,
+        "h": 139,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "stair_rail_front_night": {
+        "x": 199,
+        "y": 2460,
+        "w": 128,
+        "h": 139,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "elevator_core_back_day": {
+        "x": 199,
+        "y": 2601,
+        "w": 78,
+        "h": 246,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_core_front_day": {
+        "x": 199,
+        "y": 2849,
+        "w": 78,
+        "h": 246,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "elevator_door_lower_day": {
+        "x": 199,
+        "y": 3097,
+        "w": 56,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "elevator_door_upper_day": {
+        "x": 199,
+        "y": 3164,
+        "w": 56,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "elevator_core_back_night": {
+        "x": 199,
+        "y": 3231,
+        "w": 78,
+        "h": 246,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_core_front_night": {
+        "x": 199,
+        "y": 3479,
+        "w": 78,
+        "h": 246,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "elevator_door_lower_night": {
+        "x": 199,
+        "y": 3727,
+        "w": 56,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "elevator_door_upper_night": {
+        "x": 199,
+        "y": 3794,
+        "w": 56,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat",
+        "frames": 4,
+        "fps": 8,
+        "loop": false
+      },
+      "elevator_cab_day": {
+        "x": 199,
+        "y": 3861,
+        "w": 49,
+        "h": 65,
+        "ax": 25,
+        "ay": 61,
+        "layer": "under-cat"
+      },
+      "elevator_cab_glass_day": {
+        "x": 199,
+        "y": 3928,
+        "w": 49,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "elevator_indicator_floor1_day": {
+        "x": 199,
+        "y": 3995,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_indicator_floor2_day": {
+        "x": 199,
+        "y": 4007,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_cab_night": {
+        "x": 425,
+        "y": 2037,
+        "w": 49,
+        "h": 65,
+        "ax": 25,
+        "ay": 61,
+        "layer": "under-cat"
+      },
+      "elevator_cab_glass_night": {
+        "x": 425,
+        "y": 2104,
+        "w": 49,
+        "h": 65,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "elevator_indicator_floor1_night": {
+        "x": 425,
+        "y": 2171,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_indicator_floor2_night": {
+        "x": 425,
+        "y": 2183,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_cab_off": {
+        "x": 425,
+        "y": 2195,
+        "w": 49,
+        "h": 65,
+        "ax": 25,
+        "ay": 61,
+        "layer": "under-cat"
+      },
+      "elevator_indicator_floor1_off": {
+        "x": 425,
+        "y": 2262,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "elevator_indicator_floor2_off": {
+        "x": 425,
+        "y": 2274,
+        "w": 20,
+        "h": 10,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_cove_on": {
+        "x": 196,
+        "y": 10945,
+        "w": 64,
+        "h": 7,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_cove_off": {
+        "x": 196,
+        "y": 10954,
+        "w": 64,
+        "h": 7,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "slab_cove_turn_on": {
+        "x": 196,
+        "y": 10963,
+        "w": 53,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_cove_turn_off": {
+        "x": 196,
+        "y": 10992,
+        "w": 53,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "slab_cove_pool": {
+        "x": 196,
+        "y": 11021,
+        "w": 63,
+        "h": 19,
+        "ax": 31,
+        "ay": 9,
+        "layer": "emissive"
+      },
+      "chandelier_large_pool": {
+        "x": 196,
+        "y": 11042,
+        "w": 151,
+        "h": 89,
+        "ax": 75,
+        "ay": 44,
+        "layer": "emissive"
+      },
+      "chandelier_small_pool": {
+        "x": 196,
+        "y": 11133,
+        "w": 91,
+        "h": 69,
+        "ax": 45,
+        "ay": 34,
+        "layer": "emissive"
+      },
+      "atrium_sconce_pool": {
+        "x": 196,
+        "y": 11204,
+        "w": 49,
+        "h": 61,
+        "ax": 24,
+        "ay": 30,
+        "layer": "emissive"
+      },
+      "window_bounce_pool": {
+        "x": 196,
+        "y": 11267,
+        "w": 151,
+        "h": 43,
+        "ax": 75,
+        "ay": 21,
+        "layer": "emissive"
+      },
+      "atrium_reflection_pool": {
+        "x": 196,
+        "y": 11312,
+        "w": 25,
+        "h": 87,
+        "ax": 12,
+        "ay": 43,
+        "layer": "emissive"
+      },
+      "chandelier_large_day": {
+        "x": 196,
+        "y": 11401,
+        "w": 65,
+        "h": 53,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "chandelier_small_day": {
+        "x": 196,
+        "y": 11456,
+        "w": 41,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "atrium_sconce_day": {
+        "x": 196,
+        "y": 11495,
+        "w": 13,
+        "h": 26,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "chandelier_large_night": {
+        "x": 196,
+        "y": 11523,
+        "w": 65,
+        "h": 53,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "chandelier_small_night": {
+        "x": 196,
+        "y": 11578,
+        "w": 41,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "atrium_sconce_night": {
+        "x": 196,
+        "y": 11617,
+        "w": 13,
+        "h": 26,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "chandelier_large_off": {
+        "x": 196,
+        "y": 11645,
+        "w": 65,
+        "h": 53,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "chandelier_small_off": {
+        "x": 196,
+        "y": 11700,
+        "w": 41,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "atrium_sconce_off": {
+        "x": 196,
+        "y": 11739,
+        "w": 13,
+        "h": 26,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "furniture_shadow": {
+        "x": 1,
+        "y": 12365,
+        "w": 59,
+        "h": 21,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "statue_shadow": {
+        "x": 1,
+        "y": 12388,
+        "w": 137,
+        "h": 37,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "flower_planter_day": {
+        "x": 1,
+        "y": 12427,
+        "w": 58,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "flower_planter_night": {
+        "x": 1,
+        "y": 12461,
+        "w": 58,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "green_wall_panel_day": {
+        "x": 1,
+        "y": 12495,
+        "w": 48,
+        "h": 56,
+        "ax": 24,
+        "ay": 55,
+        "layer": "under-cat"
+      },
+      "green_wall_panel_night": {
+        "x": 1,
+        "y": 12553,
+        "w": 48,
+        "h": 56,
+        "ax": 24,
+        "ay": 55,
+        "layer": "under-cat"
+      },
+      "flower_border_box_day": {
+        "x": 1,
+        "y": 12611,
+        "w": 59,
+        "h": 19,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "flower_border_box_night": {
+        "x": 1,
+        "y": 12632,
+        "w": 59,
+        "h": 19,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "entrance_portal_day": {
+        "x": 1,
+        "y": 12653,
+        "w": 85,
+        "h": 70,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "entrance_portal_night": {
+        "x": 1,
+        "y": 12725,
+        "w": 85,
+        "h": 70,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "entrance_portal_off": {
+        "x": 1,
+        "y": 12797,
+        "w": 85,
+        "h": 70,
+        "ax": 0,
+        "ay": 0,
+        "layer": "over-cat"
+      },
+      "boss_bookshelf": {
+        "x": 1,
+        "y": 10945,
+        "w": 34,
+        "h": 48,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "boss_chair": {
+        "x": 1,
+        "y": 10995,
+        "w": 26,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "boss_cat_picture": {
+        "x": 1,
+        "y": 11029,
+        "w": 24,
+        "h": 22,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "boss_plant": {
+        "x": 1,
+        "y": 11053,
+        "w": 24,
+        "h": 30,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "bed_blue": {
+        "x": 1,
+        "y": 11085,
+        "w": 32,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "bed_red": {
+        "x": 1,
+        "y": 11119,
+        "w": 32,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "bed_green": {
+        "x": 1,
+        "y": 11153,
+        "w": 32,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "bed_purple": {
+        "x": 1,
+        "y": 11187,
+        "w": 32,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "basket_padded": {
+        "x": 1,
+        "y": 11221,
+        "w": 32,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "library_bookshelf": {
+        "x": 1,
+        "y": 11255,
+        "w": 54,
+        "h": 50,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "library_ladder": {
+        "x": 1,
+        "y": 11307,
+        "w": 19,
+        "h": 45,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "library_globe": {
+        "x": 1,
+        "y": 11354,
+        "w": 26,
+        "h": 31,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "whiteboard_diagram": {
+        "x": 1,
+        "y": 11387,
+        "w": 50,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "server_rack": {
+        "x": 1,
+        "y": 11416,
+        "w": 24,
+        "h": 42,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "microscope": {
+        "x": 1,
+        "y": 11460,
+        "w": 23,
+        "h": 27,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "test_tubes": {
+        "x": 1,
+        "y": 11489,
+        "w": 24,
+        "h": 22,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "studio_stool": {
+        "x": 1,
+        "y": 11513,
+        "w": 24,
+        "h": 24,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "easel_painting": {
+        "x": 1,
+        "y": 11539,
+        "w": 36,
+        "h": 48,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "drafting_table": {
+        "x": 1,
+        "y": 11589,
+        "w": 46,
+        "h": 40,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "leaning_canvases": {
+        "x": 1,
+        "y": 11631,
+        "w": 35,
+        "h": 36,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "wall_swatch_chart": {
+        "x": 1,
+        "y": 11669,
+        "w": 42,
+        "h": 32,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "indigo_rug": {
+        "x": 1,
+        "y": 11703,
+        "w": 72,
+        "h": 54,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "indigo_sofa": {
+        "x": 1,
+        "y": 11759,
+        "w": 72,
+        "h": 40,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "lounge_wall_art": {
+        "x": 1,
+        "y": 11801,
+        "w": 25,
+        "h": 22,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "side_city_left_day": {
+        "x": 1,
+        "y": 7861,
+        "w": 76,
+        "h": 432,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "side_city_right_day": {
+        "x": 1,
+        "y": 8295,
+        "w": 76,
+        "h": 432,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "side_city_left_night": {
+        "x": 1,
+        "y": 8729,
+        "w": 76,
+        "h": 432,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "side_city_right_night": {
+        "x": 1,
+        "y": 9163,
+        "w": 76,
+        "h": 432,
+        "ax": 0,
+        "ay": 0,
+        "layer": "under-cat"
+      },
+      "city_sky_day": {
+        "x": 1,
+        "y": 11827,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_clouds_day": {
+        "x": 1,
+        "y": 11917,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_birds_day": {
+        "x": 1,
+        "y": 12007,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 8,
+        "fps": 1,
+        "loop": true
+      },
+      "city_foreground_day": {
+        "x": 1,
+        "y": 12273,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_cars_day": {
+        "x": 1,
+        "y": 4053,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 24,
+        "fps": 6,
+        "loop": true
+      },
+      "city_ferry_day": {
+        "x": 1,
+        "y": 4759,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 24,
+        "fps": 3,
+        "loop": true
+      },
+      "city_train_day": {
+        "x": 1,
+        "y": 5465,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 2,
+        "loop": true
+      },
+      "city_glints_day": {
+        "x": 1,
+        "y": 5731,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 2,
+        "loop": true
+      },
+      "city_sky_night": {
+        "x": 1,
+        "y": 5999,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_clouds_night": {
+        "x": 1,
+        "y": 6089,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_moon_night": {
+        "x": 1,
+        "y": 6179,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky"
+      },
+      "city_stars_night": {
+        "x": 1,
+        "y": 6269,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 16,
+        "fps": 2,
+        "loop": true
+      },
+      "city_aircraft_night": {
+        "x": 1,
+        "y": 6799,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 32,
+        "fps": 4,
+        "loop": true
+      },
+      "city_foreground_night": {
+        "x": 1,
+        "y": 7769,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_windows_night": {
+        "x": 1,
+        "y": 1,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 1,
+        "loop": true
+      },
+      "city_neon_night": {
+        "x": 1,
+        "y": 267,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 2,
+        "loop": true
+      },
+      "city_beacons_night": {
+        "x": 1,
+        "y": 533,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 4,
+        "loop": true
+      },
+      "city_trails_night": {
+        "x": 1,
+        "y": 799,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 24,
+        "fps": 6,
+        "loop": true
+      },
+      "city_reflections_night": {
+        "x": 1,
+        "y": 1505,
+        "w": 576,
+        "h": 88,
+        "ax": 288,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 16,
+        "fps": 4,
+        "loop": true
+      },
+      "city_sky_day_side": {
+        "x": 1,
+        "y": 9599,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_clouds_day_side": {
+        "x": 1,
+        "y": 9689,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_birds_day_side": {
+        "x": 1,
+        "y": 9779,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 8,
+        "fps": 1,
+        "loop": true
+      },
+      "city_foreground_day_side": {
+        "x": 1,
+        "y": 9869,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "city_overlay",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_glints_day_side": {
+        "x": 1,
+        "y": 9959,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 2,
+        "loop": true
+      },
+      "city_sky_night_side": {
+        "x": 1,
+        "y": 10049,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_clouds_night_side": {
+        "x": 1,
+        "y": 10139,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_stars_night_side": {
+        "x": 1,
+        "y": 10229,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 16,
+        "fps": 2,
+        "loop": true
+      },
+      "city_aircraft_night_side": {
+        "x": 1,
+        "y": 10407,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "sky",
+        "frames": 32,
+        "fps": 4,
+        "loop": true
+      },
+      "city_foreground_night_side": {
+        "x": 1,
+        "y": 10673,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "city_overlay",
+        "tileable": true,
+        "tileAxis": "x"
+      },
+      "city_windows_night_side": {
+        "x": 1,
+        "y": 10763,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 1,
+        "loop": true
+      },
+      "city_neon_night_side": {
+        "x": 1,
+        "y": 10853,
+        "w": 144,
+        "h": 88,
+        "ax": 72,
+        "ay": 87,
+        "layer": "city_overlay",
+        "frames": 8,
+        "fps": 2,
+        "loop": true
       }
     }
   }

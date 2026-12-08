@@ -11,10 +11,8 @@
   let state = null;
   const cards = new Map(); // agentId → {li, refs, sig}
   let lastTimelineSig = '';
-  let lastChatSig = '';
   let lastHandoffAt = '';
   let lastOrder = '';
-  let chatUnread = 0;
   const handedOff = new Map(); // role → ms of the latest Claude → Codex handoff
 
   /* ---------------- toasts ---------------- */
@@ -38,15 +36,10 @@
         $(t.getAttribute('aria-controls')).hidden = !on;
       });
       if (focus) tab.focus();
-      if (tab.id === 'tab-chat') {
-        chatUnread = 0;
-        renderCounts();
-      }
     };
-    tabs.forEach((t, i) => {
+    tabs.forEach((t) => {
       t.addEventListener('click', () => select(t));
       t.addEventListener('keydown', (e) => {
-        // r19: tabs hidden by the mode (viewer hides Team / Office chat) are skipped
         const vis = tabs.filter((x) => x.offsetParent !== null || x === t);
         const k = vis.indexOf(t);
         let j = -1;
@@ -61,10 +54,6 @@
       });
     });
     O.Panel.selectTab = (id) => select($(id));
-  }
-  function activeTab() {
-    const t = document.querySelector('[role="tab"][aria-selected="true"]');
-    return t ? t.id : '';
   }
 
   /* ---------------- gauges + CTA ---------------- */
@@ -118,90 +107,6 @@
         el('div', { class: 'gauge-meta', text: meta.join(' · ') })));
     }
   }
-  /**
-   * Handoff CTA, aware of both engines:
-   *  claude ok            → quiet (urgency none); if Codex is hit, say handoff is unavailable
-   *  claude warn / hit    → prominent; Codex warn adds a caution line
-   *  claude warn/hit + Codex hit → "blocked": not prominent, warning with Codex reset time
-   * At narrow widths warn / hit / blocked pin the block to the bottom of the viewport (CSS, body[data-cta]).
-   */
-  function renderCTA(limits) {
-    const cl = (limits && limits.claude) || {};
-    const cx = (limits && limits.codex) || {};
-    const c = cl.level || 'ok';
-    const x = cx.level || 'ok';
-    const btn = $('handoffBtn');
-    let urgency = c === 'hit' ? 'hit' : c === 'warn' ? 'warn' : 'none';
-    let label = O.t('cta.label');
-    let sub = O.t('cta.sub.' + urgency);
-    let caution = '';
-    const codexReset = cx.resetAt ? O.fmtTime(cx.resetAt) : '';
-    if (x === 'hit') {
-      if (urgency !== 'none') {
-        urgency = 'blocked';
-        label = O.t('cta.blockedLabel');
-        sub = codexReset ? O.t('cta.codexHit', { time: codexReset }) : O.t('cta.codexHitNoTime');
-      } else sub = O.t('cta.codexHitOnly', { time: codexReset ? O.t('cta.codexResetAt', { time: codexReset }) : '' });
-      btn.setAttribute('aria-disabled', 'true');
-    } else {
-      btn.removeAttribute('aria-disabled');
-      if (x === 'warn' && urgency !== 'none') caution = O.t('cta.codexWarn', { pct: typeof cx.usedPercent === 'number' ? ` (${cx.usedPercent}%)` : '' });
-    }
-    btn.dataset.urgency = urgency;
-    btn.dataset.codex = x;
-    $('handoffLabel').textContent = label;
-    $('handoffSub').textContent = sub;
-    const ca = $('handoffCaution');
-    ca.textContent = caution;
-    ca.hidden = !caution;
-    document.body.dataset.cta = urgency;
-    $('tokenHint').hidden = mode === 'mock' || !!O.getToken();
-  }
-  // the pinned bar's height → --cta-bar-h so page content / toasts are never hidden under it
-  function watchCtaBar() {
-    const block = document.querySelector('.cta-block');
-    if (!block || typeof ResizeObserver === 'undefined') return;
-    const update = () => {
-      const pinned = getComputedStyle(block).position === 'fixed';
-      document.documentElement.style.setProperty('--cta-bar-h', pinned ? block.offsetHeight + 'px' : '0px');
-    };
-    new ResizeObserver(update).observe(block);
-    window.addEventListener('resize', update);
-    new MutationObserver(update).observe(document.body, { attributes: true, attributeFilter: ['data-cta', 'class'] });
-    update();
-  }
-
-  /* ---------------- Office Bus: workers + budget ---------------- */
-  function renderBus(s) {
-    const b = (s && s.bridge) || {};
-    const w = b.workers || { running: 0, max: 1 };
-    const max = Math.max(1, w.max || 1);
-    const running = Math.max(0, w.running || 0);
-    const slots = O.clear($('busSlots'));
-    for (let i = 0; i < max; i++) slots.append(el('span', { class: 'slot', dataset: { on: String(i < running) } }));
-    slots.setAttribute('aria-label', O.t('bus.slotsAria', { running, max }));
-    $('busWorkers').textContent = `${running}/${max}`;
-    const c = (s && s.chats) || null;
-    $('busChats').textContent = c ? `${c.running}/${c.max}` : '—';
-    $('busChatsRow').hidden = O.isViewer(); // r20 (r19 QA): the viewer has no console chats — no "0/3" stat
-    const budget = b.budget || {};
-    const lim = budget.limits || {};
-    const tasks = (budget.tasks || []).slice(0, 3);
-    const ul = O.clear($('busTasks'));
-    for (const t of tasks) {
-      const low = t.remaining <= 1;
-      ul.append(el('li', { class: 'bus-task', dataset: { low: String(low) } },
-        el('code', { class: 'bus-task-id', text: O.truncate(t.taskId, 22) }),
-        el('span', { class: 'bus-task-left', text: O.t('bus.left', { left: t.remaining, max: t.max }) }),
-        el('span', { class: 'bus-task-prem', text: O.t('bus.premium', { left: t.premiumRemaining, max: t.premiumMax }) })));
-    }
-    if (!tasks.length) ul.append(el('li', { class: 'muted bus-empty', text: O.t('bus.empty') }));
-    const meta = [];
-    if (lim.maxExecutionsPerTask) meta.push(O.t('bus.cap', { n: lim.maxExecutionsPerTask }));
-    if (lim.maxPremiumExecutionsPerTask != null) meta.push(O.t('bus.premiumCap', { n: lim.maxPremiumExecutionsPerTask }));
-    if (budget.malformedLedger) meta.push(O.t('bus.ledgerBad'));
-    $('busMeta').textContent = meta.join(' · ');
-  }
 
   /* ---------------- agent cards (keyed, focus-safe) ---------------- */
   function sortAgents(list) {
@@ -223,21 +128,11 @@
       since: el('span', { class: 'since' }),
       activity: el('code', { class: 'activity' }),
       task: el('p', { class: 'task' }),
-      btn: el('button', { type: 'button', class: 'btn btn-sm btn-primary' }),
-      bus: el('button', { type: 'button', class: 'btn btn-sm' }),
+      btn: el('button', { type: 'button', class: 'btn btn-sm' }),
     };
-    // round 9: a teammate card has only Details (direct chat / assign moved to the Advanced menu);
-    // อั่งเปา's card keeps Talk (the primary entry point) + Details (its session card)
     refs.btn.addEventListener('click', () => {
       const a = refs.agent;
-      // r19 viewer: อั่งเปา's card opens its own session (read-only), never the console
-      if (refs.role === 'angpao' && !O.isViewer()) O.Sessions.talk(refs.btn);
-      else if (a) O.Drawer.open(a, null, refs.btn);
-    });
-    refs.bus.addEventListener('click', () => {
-      const a = refs.agent;
-      const sid = (a && a.sessionId) || O.Sessions.selected();
-      if (sid) O.Drawer.openSession(sid, refs.bus, a && !a.resident ? a : null);
+      if (a) O.Drawer.open(a, null, refs.btn);
     });
     const li = el('li', { class: 'agent-card' },
       el('div', { class: 'avatar-wrap' }, av),
@@ -247,7 +142,7 @@
         el('div', { class: 'agent-status' }, el('span', { class: 'dot', 'aria-hidden': 'true' }), refs.status, refs.since),
         el('div', { class: 'activity-row' }, refs.activity),
         refs.task),
-      el('div', { class: 'card-actions' }, refs.btn, refs.bus));
+      el('div', { class: 'card-actions' }, refs.btn));
     return { li, refs, sig: '' };
   }
   function updateCard(c, a, nowMs) {
@@ -270,18 +165,15 @@
     r.engine.hidden = !a.engine;
     r.job.textContent = (O.ROLES[a.role] || {}).job || a.role;
     const boss = a.role === 'angpao';
-    r.btn.textContent = boss && !O.isViewer() ? O.t('ses.talk') : O.t('card.details');
-    r.btn.className = 'btn btn-sm ' + (boss ? 'btn-primary' : '');
-    r.bus.textContent = O.t('card.details');
-    r.bus.hidden = O.isViewer() || !boss || !((a && a.sessionId) || O.Sessions.selected());
+    r.btn.textContent = O.t('card.details');
+    r.btn.className = 'btn btn-sm';
     r.status.textContent = passed ? O.t('card.handedOff') : a.busyElsewhere ? O.t('card.otherSession') : a.resident ? O.t(boss ? 'card.free' : 'card.freeIdle') : O.STATUS[a.status] || a.status;
     r.since.textContent = a.since && !a.resident ? O.t('card.since', { time: O.fmtTime(a.since), ago: O.fmtAgo(a.since, nowMs) }) : '';
     r.activity.textContent = O.srvText(a.activity, a) || '—';
     r.activity.parentElement.hidden = !a.activity;
     r.task.textContent = a.task ? O.t('card.task', { task: a.task }) : '';
     r.task.hidden = !a.task;
-    r.btn.setAttribute('aria-label', boss && !O.isViewer() ? O.t('ses.talk') : O.t('card.detailsAria', { name: O.roleName(a.role) }));
-    r.bus.setAttribute('aria-label', O.t('card.detailsAria', { name: O.roleName(a.role) }));
+    r.btn.setAttribute('aria-label', O.t('card.detailsAria', { name: O.roleName(a.role) }));
   }
   function isHandedOff(a) {
     if (a.engine !== 'claude' || a.resident) return false;
@@ -337,47 +229,6 @@
     $('countTeam').textContent = String(real.length);
   }
 
-  /* ---------------- office chat (Office Bus) ---------------- */
-  function who(role, engine) {
-    return el('span', { class: 'who' }, el('strong', { text: O.roleName(role) }),
-      role !== 'user' && engine ? el('span', { class: 'engine-chip sm', dataset: { engine }, text: O.engineLabel(engine) }) : null);
-  }
-  function renderChat(reqs) {
-    const sig = (reqs || []).map((r) => r.reqId + r.status + (r.replySummary || '') + (r.media ? r.media.length : 0)).join('|');
-    if (sig === lastChatSig) return;
-    lastChatSig = sig;
-    const box = O.clear($('chatList'));
-    for (const r of reqs || []) {
-      const thread = el('li', { class: 'thread', dataset: { status: r.status } },
-        el('div', { class: 'msg msg-req' },
-          el('div', { class: 'msg-head' },
-            who(r.fromRole, r.fromEngine),
-            el('span', { class: 'arrow', 'aria-hidden': 'true' }, O.icon('send', 10)),
-            el('span', { class: 'sr-only', text: O.t('chat.asks') }),
-            who(r.toRole, r.toEngine || null),
-            el('time', { class: 'time', datetime: r.createdAt, text: O.fmtTime(r.createdAt) })),
-          el('p', { class: 'msg-body', text: r.summary || '—' }),
-          el('div', { class: 'msg-meta' },
-            r.need ? el('span', { class: 'tag', text: r.need }) : null,
-            el('span', { class: 'req-status', dataset: { status: r.status }, text: O.REQ_STATUS[r.status] || r.status }))),
-        r.replySummary
-          ? el('div', { class: 'msg msg-reply' },
-            el('div', { class: 'msg-head' }, O.icon('reply', 12), who(r.toRole, r.toEngine), el('time', { class: 'time', datetime: r.updatedAt, text: O.fmtTime(r.updatedAt) })),
-            el('p', { class: 'msg-body', text: r.replySummary }),
-            requestMedia(r))
-          : null);
-      box.append(thread);
-    }
-    $('chatEmpty').hidden = (reqs || []).length > 0;
-  }
-
-  /** images a bridge worker named in its reply (paths only — thumbnails sign their own URL) */
-  function requestMedia(r) {
-    const list = Array.isArray(r.media) ? r.media.filter((m) => m && m.path).slice(0, 4) : [];
-    if (!list.length || !O.Media) return null;
-    return el('div', { class: 'msg-media', role: 'group', 'aria-label': O.t('chat.mediaAria') },
-      ...list.map((m) => O.Media.thumb({ url: null, path: m.path, bytes: m.bytes, kind: 'produced', name: O.Media.baseName(m.path) })));
-  }
   /** media events carry no file name: describe them from detail, in the current language */
   function eventSummary(e) {
     const d = e.detail || {};
@@ -460,14 +311,6 @@
     O.renderMarkdown($('handoffDoc'), h.markdown || O.t('handoff.none'));
   }
 
-  function renderCounts() {
-    const n = state && state.requests ? state.requests.filter((r) => r.status === 'queued' || r.status === 'running').length : 0;
-    const c = $('countChat');
-    c.textContent = String(chatUnread || n);
-    c.dataset.unread = chatUnread ? 'true' : 'false';
-    c.setAttribute('aria-label', chatUnread ? O.t('chat.unread', { n: chatUnread }) : O.t('chat.active', { n }));
-  }
-
   function describeScene(agents) {
     const parts = (agents || []).filter((a) => a.role !== 'user').map((a) =>
       `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''} (${O.engineLabel(a.engine)}) ${O.STATUS[a.status] || a.status}${a.activity ? ': ' + O.srvText(a.activity, a) : ''}`);
@@ -505,80 +348,6 @@
     node.hidden = !msg;
   }
 
-  function limitText(l) {
-    const lim = l || { level: 'ok' };
-    return `${O.LEVEL_LABEL[lim.level] || lim.level || '—'}${typeof lim.usedPercent === 'number' ? ' · ' + lim.usedPercent + '%' : ''}${lim.resetAt ? ' · ' + O.t('common.reset', { time: O.fmtTime(lim.resetAt) }) : ''}`;
-  }
-  function openHandoff() {
-    const d = $('handoffDialog');
-    const btn = $('handoffBtn');
-    if (btn.getAttribute('aria-disabled') === 'true') {
-      // Codex is at its limit too: say why instead of opening a handoff nobody can pick up
-      toast(btn.dataset.urgency === 'blocked' ? O.t('cta.blockedToast') : $('handoffSub').textContent, 'warn');
-      return;
-    }
-    const lim = (state && state.limits && state.limits.claude) || { level: 'ok' };
-    const codexLim = (state && state.limits && state.limits.codex) || { level: 'ok' };
-    const claudeAgents = ((state && state.agents) || []).filter((a) => a.engine === 'claude' && a.role !== 'user');
-    const sum = O.clear($('hdSummary'));
-    sum.append(el('dl', { class: 'kv' },
-      el('dt', { text: O.t('hd.claudeState') }),
-      el('dd', { text: limitText(lim) }),
-      el('dt', { text: O.t('hd.codexState') }),
-      el('dd', { text: limitText(codexLim) }),
-      el('dt', { text: O.t('hd.claudeAgents') }),
-      el('dd', { text: claudeAgents.length ? claudeAgents.map((a) => `${O.roleName(a.role)}${a.index > 1 ? ' #' + a.index : ''} (${O.STATUS[a.status] || a.status})`).join(', ') : O.t('hd.none') }),
-      el('dt', { text: O.t('hd.what') }),
-      el('dd', { text: O.t('hd.whatText') })));
-    const sel = O.clear($('hdRole'));
-    sel.append(el('option', { value: '', text: O.t('hd.auto') }));
-    const roles = [...new Set(claudeAgents.map((a) => a.role))];
-    for (const r of O.ROLE_ORDER) {
-      if (!roles.includes(r) || !O.ROLES[r]) continue;
-      sel.append(el('option', { value: r, text: `${O.roleName(r)} — ${O.ROLES[r].job}` }));
-    }
-    const limitedRole = claudeAgents.find((a) => a.status === 'limited');
-    sel.value = roles.length === 1 ? roles[0] : '';
-    if (limitedRole && roles.length === 1) sel.value = limitedRole.role;
-    O.renderMarkdown($('hdPreview'), (state && state.handoff && state.handoff.markdown) || O.t('handoff.none'), { maxLines: 40 });
-    showErr($('hdError'), '');
-    setBusy($('hdConfirm'), false, O.t('hd.confirm'));
-    openDialog(d, $('handoffBtn'));
-  }
-  async function submitHandoff(e) {
-    e.preventDefault();
-    const btn = $('hdConfirm');
-    const role = $('hdRole').value || null;
-    setBusy(btn, true, O.t('hd.sending'));
-    showErr($('hdError'), '');
-    try {
-      const r = await post('/api/handoff', { to: 'codex', role });
-      closeDialog($('handoffDialog'));
-      O.Panel.markHandedOff((r && r.role) || role);
-      if (O.Console && r && r.chatId) O.Console.adopt((r && r.role) || role, r);
-      const done = (r && r.role) || role;
-      toast(done ? O.t('hd.doneRole', { name: O.roleName(done) }) : O.t('hd.done'), 'ok');
-    } catch (err) {
-      showErr($('hdError'), O.t('hd.fail', { msg: O.errMsg(err) }));
-      setBusy(btn, false, O.t('common.retry'));
-    }
-  }
-
-  function fillRoleOptions() {
-    const s = $('rqRole');
-    const v = s.value;
-    O.clear(s);
-    for (const r of O.ROLE_ORDER) if (O.ROLES[r]) s.append(el('option', { value: r, text: `${O.roleName(r)} — ${O.ROLES[r].job}` }));
-    s.value = v;
-  }
-  function engineHelp() {
-    const lim = (state && state.limits) || {};
-    const v = (document.querySelector('#rqEngine input:checked') || {}).value || '';
-    const help = $('rqEngineHelp');
-    if (v === 'claude' && lim.claude && lim.claude.level === 'hit') help.textContent = O.t('rq.claudeHit');
-    else if (v === 'codex' && lim.codex && lim.codex.level === 'hit') help.textContent = O.t('rq.codexHit');
-    else help.textContent = O.t('rq.engineHelp');
-  }
   O.Panel = {
     toast,
     /** drawer "Follow": only this agent's events in the timeline (null clears) */
@@ -591,75 +360,12 @@
         if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
       }
     },
-    openRequest(role, agent, from) {
-      const d = $('requestDialog');
-      const r = O.ROLES[role] ? role : 'phayu';
-      $('rqRole').value = r;
-      $('rqTitle').textContent = O.t('rq.titleRole', { name: O.roleName(r) });
-      fillRoleOptions();
-      $('rqRole').value = r;
-      O.Sprites.drawAvatar($('rqAvatar'), r);
-      document.querySelectorAll('#rqEngine input').forEach((i) => (i.checked = i.value === ''));
-      $('rqNeed').value = '';
-      showErr($('rqError'), '');
-      showErr($('rqTaskErr'), '');
-      $('rqTask').removeAttribute('aria-invalid');
-      setBusy($('rqSubmit'), false, O.t('rq.submit'));
-      engineHelp();
-      openDialog(d, from || $('office'));
-      setTimeout(() => $('rqTask').focus(), 30);
-    },
   };
-
-  async function submitRequest(e) {
-    e.preventDefault();
-    const task = $('rqTask').value.trim();
-    if (task.length < 3) {
-      showErr($('rqTaskErr'), O.t('rq.tooShort'));
-      $('rqTask').setAttribute('aria-invalid', 'true');
-      $('rqTask').focus();
-      return;
-    }
-    $('rqTask').removeAttribute('aria-invalid');
-    showErr($('rqTaskErr'), '');
-    const toEngine = (document.querySelector('#rqEngine input:checked') || {}).value || null;
-    const need = $('rqNeed').value.trim() || null;
-    const toRole = $('rqRole').value;
-    const btn = $('rqSubmit');
-    setBusy(btn, true, O.t('rq.sending'));
-    try {
-      const r = await post('/api/request', { toRole, toEngine, need, task });
-      closeDialog($('requestDialog'));
-      $('rqTask').value = '';
-      $('rqCount').textContent = '0';
-      toast(O.t('rq.sent', { name: O.roleName(toRole) }) + (r && r.reqId ? ' · ' + r.reqId : ''), 'ok');
-    } catch (err) {
-      showErr($('rqError'), O.t('rq.fail', { msg: O.errMsg(err) }));
-      setBusy(btn, false, O.t('common.retry'));
-    }
-  }
 
   Object.assign(O.Panel, {
     init(opts) {
       post = opts.post;
       initTabs();
-      $('handoffBtn').addEventListener('click', openHandoff);
-      $('handoffForm').addEventListener('submit', submitHandoff);
-      $('hdCancel').addEventListener('click', () => closeDialog($('handoffDialog')));
-      $('requestForm').addEventListener('submit', submitRequest);
-      $('rqCancel').addEventListener('click', () => closeDialog($('requestDialog')));
-      $('rqRole').addEventListener('change', () => {
-        const r = $('rqRole').value;
-        $('rqTitle').textContent = O.t('rq.titleRole', { name: O.roleName(r) });
-        O.Sprites.drawAvatar($('rqAvatar'), r);
-      });
-      $('rqEngine').addEventListener('change', engineHelp);
-      $('rqTask').addEventListener('input', () => {
-        $('rqCount').textContent = String($('rqTask').value.length);
-      });
-      wireDialog($('handoffDialog'));
-      wireDialog($('requestDialog'));
-      watchCtaBar();
       // brand mark: tiny cat face
       $('brandMark').append(O.icon('cat', 20));
     },
@@ -674,23 +380,16 @@
       $('mockBanner').hidden = m !== 'mock';
       if (reason) modeReason = reason;
       $('mockReason').textContent = O.t(modeReason || 'mock.reason.default');
-      if (state) renderCTA(state.limits);
     },
     /** language switched: drop render caches and redraw everything from the last state */
     relocalize() {
       lastTimelineSig = '';
-      lastChatSig = '';
       lastHandoffAt = '';
       O.Panel.setMode(mode);
       if (!state) return;
       const s = state;
       state = null; // no limit-transition toasts on a re-render
       O.Panel.setState(s);
-      if ($('requestDialog').open) {
-        fillRoleOptions();
-        $('rqTitle').textContent = O.t('rq.titleRole', { name: O.roleName($('rqRole').value) });
-        engineHelp();
-      }
     },
     refreshTeam() {
       if (state) renderAgents(state.agents, Date.now());
@@ -704,16 +403,12 @@
       const prev = state;
       state = s;
       O.applyRoster(s.roles);
-      renderBus(s);
       const nowMs = s.now ? new Date(s.now).getTime() : Date.now();
       $('workspace').textContent = s.workspace || '';
       renderGauges(s.limits, s.gauge || null);
-      renderCTA(s.limits);
       renderAgents(s.agents, nowMs);
-      renderChat(s.requests);
       renderTimeline(s.timeline);
       renderHandoff(s.handoff);
-      renderCounts();
       describeScene(s.agents);
       // limit transitions → toast
       const pl = prev && prev.limits && prev.limits.claude && prev.limits.claude.level;
@@ -726,12 +421,6 @@
       }
     },
     onEvent(e) {
-      if (e.kind === 'request' || e.kind === 'reply') {
-        if (activeTab() !== 'tab-chat') {
-          chatUnread++;
-          renderCounts();
-        }
-      }
       if (e.kind === 'handoff') {
         const d = e.detail || {};
         if ((d.from || 'claude') === 'claude') handedOff.set(d.role || e.role, Date.parse(e.ts) || Date.now());

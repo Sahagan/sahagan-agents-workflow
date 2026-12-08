@@ -6,8 +6,8 @@ user-invocable: true
 
 # Session End
 
-1. อัปเดต projects/task-log.jsonl แบบ append-only: งานที่ผ่าน gate แล้วเป็น completed พร้อม completedAt งานค้างใส่ lastAction และ blockers ตามจริง validate ทั้งไฟล์หลังเขียน
-2. อัปเดต context/session-state.json ให้ตรงกับงานปัจจุบัน ระบุ independentQa ตามจริง ไม่ปล่อยผลอนุมัติของงานเก่าค้างไว้ให้อ่านเป็นของงานใหม่
+1. ยืนยันบทบาทอั่งเปาและ root ทั้งสองจาก entrypoint หากกลับจาก compaction, resume หรือบริบทไม่ชัด ให้ทำขั้นกู้บริบทใน WORKFLOW.md ก่อนบันทึก รัน `python3 scripts/task_log.py latest` แล้วเทียบกับ `context/session-state.json` และหลักฐาน
+2. ใช้ `python3 scripts/task_log.py append` ใส่ `event: session_end` สำหรับงานที่ทำใน session นี้ตาม [วิธีบันทึกใน WORKFLOW.md](../../../WORKFLOW.md#task-log) ใช้ taskId เดิม งานค้างใส่ lastAction และ blockers ตามจริง งานที่ผ่าน gate จึงใช้ completed ตัวช่วยเติมเวลาให้ จากนั้นรัน `python3 scripts/task_log.py check` แล้วอัปเดต `context/session-state.json` พร้อม independentQa ของงานปัจจุบัน ใช้ absolute path ของ script เมื่อ cwd อยู่ที่อื่น
 3. บันทึกการตัดสินใจและบทเรียนที่มีหลักฐานลง memories/ เป็นไฟล์แยก แล้วเพิ่มบรรทัดชี้ใน memories/MEMORY.md ไม่บันทึกสิ่งที่ repo หรือ git บอกอยู่แล้ว
 4. ปรับ persona, coordination, skill หรือ shared rules เฉพาะ lesson ที่มีหลักฐานจาก session นี้ กฎกลางแก้ที่ WORKFLOW.md หรือ interconnect/ ไม่ทำสำเนากฎคนละชุด
 5. ถ้างานจะไปต่อในอีก runtime หรืออีกวัน ให้เขียน handoff จาก context/handoff.template.md ให้ครบ goal, ownership, source version, สิ่งที่ทำและยังไม่ทำ, ผล QA และคำสั่งถัดไป

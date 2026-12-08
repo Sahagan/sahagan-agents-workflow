@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-08
+
+### Added
+- **Desktop connector (MCP) for Claude Desktop and the Codex desktop app.** `office/mcp/server.mjs` is a local stdio MCP server with no dependencies, so people who don't use a terminal can work in the same workspace as Claude Code and Codex CLI.
+  - Tools: `start_session`, `log_task`, `list_tasks`, `read_workflow` (allowlisted files only), `save_memory` (writes immediately and rejects emails, Thai phone numbers, 13-digit IDs and card-like numbers), `end_session` and `open_office`.
+  - It also offers an `angpao` prompt and negotiates the MCP protocol version.
+  - Desktop sessions appear in the Virtual Office (sources `claude-desktop`, `chatgpt-desktop`, `desktop`).
+  - `aw desktop pack` builds `agents-workflow.mcpb` for Claude Desktop. `aw desktop codex` prints the `[mcp_servers]` block for `~/.codex/config.toml`, and `--write` appends it after backing up to `config.toml.bak`.
+- **One identity and one task log for Claude and Codex.**
+  - `AGENTS.md` and `CLAUDE.md` share one core: Angpao's identity, the workflow root, session start, when to write the task log, and re-anchoring after compaction.
+  - `.codex/config.toml` adds `developer_instructions`, so Codex re-reads `AGENTS.md` after its context is compacted.
+  - New `scripts/task_log.py` (`append`, `latest [--open]`, `check`): it validates statuses, locks the file and refuses symlinks. The session-start and session-end skills use it in both runtimes.
+- **High-rise office (new default world, S/M/L by cat count).**
+  - Layout: a two-level mezzanine with a grand staircase, a glass elevator, an elevator entrance, a golden Angpao statue and a city skyline, with day and night themes.
+  - Art: the owner-approved art is baked into layers (`office/web/assets/world/highrise/`, about 2.2 MB). The `O.WorldHighrise` adapter (`web/world-highrise.js`) serves it through the same world API as before, so every office feature still works. If the high-rise assets fail to load, the office falls back to the v2 world.
+  - Seats: they come from the approved composer (20, 33 and 59 seats for S, M and L).
+  - Walk network: a 4-connected floor grid with a turn penalty (`web/layouts/highrise-nav.js`), so cats walk in straight lanes with right-angle turns.
+  - Walls block cats: room walls, dividers, the mezzanine edge, the glass façade, railings, planters, furniture and the statue plinth are all colliders. A cat moved on resize is first clamped out of any wall.
+  - Tests: `r26`, `r27-world` and `r27-lanes` sample every lane every 2 px and run a simulation of 24 agents for about 3 minutes, with negative controls.
+- **Pool cats for helpers.** `unassigned` helpers, from Claude and from Codex, get one of the six pool cats, hashed by agent ID, instead of the old matrix sprite.
+- **Single-path budget counting.** `office/bin/spawn.mjs` writes the bridge ledger (`context/agent-bridge-ledger.jsonl`). It takes `--task-id`, refuses a spawn once the task reaches `limits.maxExecutionsPerTask` (exit code 5), and `--over-budget "<reason>"` overrides the cap and records why.
+- **`aw upgrade` removes obsolete files.** It removes the files listed in `REMOVED_TEMPLATE_FILES` and drops the old `mode` key from `office/config.json`.
+
+### Changed
+- **The office is a viewer only.** Console mode (chat, proposals, full access, uploads, the advanced menu) and the Office Bus panel are removed. Every non-GET `/api/*` request returns `403 viewer_mode`, except `POST /api/media/sign` and `POST /api/transcript/watch`.
+- The usage-limit block spans the full width under the office.
+
+### Fixed
+- **Old cat sprites appearing in the office.**
+  - A sheet that fails to load is retried on its own, every 10 s, instead of disabling all sheets.
+  - Nothing is drawn before the sheets are ready.
+  - Helpers no longer fall back to the matrix sprite.
+  - A failed agent shows its error for up to 8 s and then leaves through the elevator.
+  - An agent whose process has died is marked `lost` instead of staying "running".
+- Seat caps were 0 for some room keys (`highriseSeatCaps`).
+- The page no longer crashes at boot when a removed control is missing (`initAdvanced`).
+
+### Known limitations (planned for 1.9.1)
+- The elevator doors and the glass-elevator cab are drawn but not yet animated. Room lights at night are on in every room, not only in occupied rooms, and the city overlays are not yet animated.
+- The walk lanes follow the owner's route topology, but not yet every lane: the lane between the lounge bed rows, the lane to the glass elevator and the hot-desk exit are still to come.
+
 ## [1.8.2] - 2026-12-02
 
 ### Added
