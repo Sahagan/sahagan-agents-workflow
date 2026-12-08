@@ -4,7 +4,7 @@
 
 **A multi-agent team for Claude Code and Codex, in one command, with a pixel-art office where you can watch every agent work live.**
 
-![The Virtual Office at night: four lead offices, cats coding, painting, reading, testing and napping around the courtyard tree](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-hero.png)
+![The high-rise Virtual Office at night: lead offices on the mezzanine, hot desks, QA lab, studio, library and lounge around the golden Angpao statue, with the city lit up behind the glass](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.9.2/.github/assets/office-hero.png)
 
 - **One rule set for Claude Code and Codex.** Both CLIs read the same `WORKFLOW.md`. A Claude session can hand a bounded task to Codex and back, in the same repository, with a budget ledger.
 - **A real team of roles with a QA gate.** An orchestrator, a dev lead, a designer, a researcher and a read-only QA lead. Each worker is a leaf that cannot spawn more agents, and a self-review never counts as QA.
@@ -43,8 +43,6 @@ Open `workspace-my-app/my-app.code-workspace` in VS Code and talk to the orchest
 
 **Command in VS Code or a terminal, watch in the office.**
 
-![Left: a terminal session asks Timsum for a design review and edits two files. Right: the same session in the office, with its transcript open](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-vscode-usage.png)
-
 1. **Viewer mode (the default).** The office only watches. It never starts, stops, steers or approves a session. You keep commanding in your own editor or terminal.
 2. **"All cats" monitor.** One live row per agent, Claude and Codex, grouped by session, showing its role, source (VS Code / CLI / Codex), state and current action.
 3. **Transcript reader.** Click a cat to read its session: prompts, replies, tool calls with ✓/✕, subagent spawns and images. Absolute paths are removed and personal data is redacted.
@@ -52,15 +50,11 @@ Open `workspace-my-app/my-app.code-workspace` in VS Code and talk to the orchest
 5. **Child topics.** Every spawned child shows what it works on, taken from the Agent tool `description`, the `--task` of `aw spawn` / `aw ask`, or the `Task: …` first line of a Codex `spawn_agent` message. The redactor removes emails, phone numbers, LINE IDs and card numbers, but it cannot detect people's names, so keep names out of those briefs and use internal IDs instead (PDPA).
 6. **Office sizes.** The office grows with the team, from S to M to L, and the cats walk to their new seats when it does.
 
-![The office in action: the camera follows Timsum as she carries her report to Angpao](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-live.webp)
-
 | The "All cats" monitor | The transcript reader |
 |---|---|
-| ![The office with the All cats monitor: Claude and Codex agents grouped by session, with live actions](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-monitor.png) | ![A session's transcript: the prompt, an attached screenshot, a tool call, a subagent spawn, edits and the reply](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-transcript.png) |
+| ![The high-rise office by day with the All cats monitor: Claude and Codex agents grouped by session, with live actions](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.9.2/.github/assets/office-monitor.png) | ![A session's transcript: the prompt, an attached screenshot, a tool call, a subagent spawn, edits and the reply](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.9.2/.github/assets/office-transcript.png) |
 
-![Close-ups: Angpao dozing at the desk, a report being delivered, painting at the easel, reading in the library, testing at the QA bench, napping in a cat bed](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-interactions.png)
-
-![The same office at three sizes: S with 2 lead desks, M with 4, L with 6](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/main/.github/assets/office-sizes.png)
+![The high-rise office at three sizes: S, M and L, growing with the number of cats](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.9.2/.github/assets/office-sizes.png)
 
 <sub>Screenshots come from a fresh demo workspace (`aw init demo-app --office --lang en --tool both`). The sessions include real `claude -p` and `codex exec` runs, plus scripted hook events that fill the office. All prompts and data are synthetic.</sub>
 

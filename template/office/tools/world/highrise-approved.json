@@ -16,7 +16,7 @@
    {
     "id": "of01",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 148,
@@ -26,7 +26,7 @@
    {
     "id": "of02",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 287,
@@ -736,7 +736,7 @@
    {
     "id": "of01",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 148,
@@ -746,7 +746,7 @@
    {
     "id": "of02",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 287,
@@ -756,7 +756,7 @@
    {
     "id": "of03",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 426,
@@ -766,7 +766,7 @@
    {
     "id": "of04",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 565,
@@ -1706,7 +1706,7 @@
    {
     "id": "of01",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 148,
@@ -1716,7 +1716,7 @@
    {
     "id": "of02",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 287,
@@ -1726,7 +1726,7 @@
    {
     "id": "of03",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 426,
@@ -1736,7 +1736,7 @@
    {
     "id": "of04",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 565,
@@ -1746,7 +1746,7 @@
    {
     "id": "of05",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 704,
@@ -1756,7 +1756,7 @@
    {
     "id": "of06",
     "group": "office",
-    "activity": "read",
+    "activity": "type",
     "facing": "front",
     "level": 1,
     "x": 843,

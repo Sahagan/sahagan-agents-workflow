@@ -188,6 +188,15 @@
           "fps": 8,
           "loop": true
         }
+      },
+      "extras": {
+        "boss_type": {
+          "row": 0,
+          "frames": 4,
+          "fps": 9,
+          "loop": true,
+          "sheet": "sprites/angpao-boss-type.png"
+        }
       }
     },
     "taifoon": {

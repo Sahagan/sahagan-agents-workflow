@@ -416,6 +416,15 @@
           return loadImage(url).then((im) => { SH.img[id] = im; SH.dim[id] = makeDim(im); })
             .catch(() => { if (window.console) console.warn('[office] character sheet unavailable, retrying:', id); retrySheet(id, url); });
         });
+        // v1.9.2: extra animations on their own small strips (characters.<id>.extras.<name>.sheet) — e.g. อั่งเปา's
+        // front-facing boss-desk typing loop (the approved v1.8 row), added without touching the approved sheet rows
+        for (const id of Object.keys(chars)) {
+          for (const [name, a] of Object.entries(chars[id].extras || {})) {
+            if (!a || !a.sheet) continue;
+            const key = id + '/' + name;
+            jobs.push(loadImage('assets/' + a.sheet).then((im) => { SH.animImg[key] = im; SH.animDim[key] = makeDim(im); }).catch(() => null));
+          }
+        }
         if (m.fx) {
           const fxUrl = 'assets/' + m.fx.sheet;
           jobs.push(loadImage(fxUrl).then((im) => (SH.fx = im))
@@ -444,9 +453,17 @@
     return SH._p;
   };
   SH.has = (role) => SH.ready && !!SH.img[role];
+  SH.animImg = SH.animImg || {};
+  SH.animDim = SH.animDim || {};
+  /** v1.9.2: does this cat's sheet carry `name` itself (no idle fallback), with its own strip loaded when it has one? */
+  SH.hasAnim = function (role, name) {
+    const c = SH.manifest && (SH.manifest.characters[role] || SH.chars[role]);
+    const a = c && ((c.anims && c.anims[name]) || (c.extras && c.extras[name]));
+    return !!a && (!a.sheet || !!SH.animImg[role + '/' + name]);
+  };
   SH.anim = function (role, name) {
     const c = SH.manifest && (SH.manifest.characters[role] || SH.chars[role]);
-    return (c && (c.anims[name] || c.anims.idle)) || null;
+    return (c && (c.anims[name] || (c.extras && c.extras[name]) || c.anims.idle)) || null;
   };
   SH.fxAnim = (name) => (SH.manifest && SH.manifest.fx && SH.manifest.fx.anims[name]) || null;
   /** frame index for an animation started at t0 (ms). Non-looping anims hold their last frame. */
@@ -463,10 +480,13 @@
     if (!a) return false;
     const fw = SH.manifest.frame.w;
     const fh = SH.manifest.frame.h;
-    let src = SH.img[role];
+    const own = a.sheet ? role + '/' + name : null; // v1.9.2: an animation on its own strip
+    let src = own ? SH.animImg[own] : SH.img[role];
+    if (!src) return false;
     let alpha = 1;
     if (dim) {
-      if (SH.dim[role]) src = SH.dim[role];
+      const d = own ? SH.animDim[own] : SH.dim[role];
+      if (d) src = d;
       else alpha = 0.55;
     }
     const sx = (frame % a.frames) * fw;

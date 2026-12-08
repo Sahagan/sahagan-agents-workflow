@@ -15,10 +15,14 @@ browser composites at runtime:
                                                         open entrance portal and the side glass.
   web/assets/world/highrise/{size}.json                scene size + the door / cab / stair / city
                                                         overlay anchors the animated browser layer needs.
+  web/assets/world/highrise/{size}-{theme}-sky.png    (v1.9.2) the static skyline strip (W × 88) — the still
+                                                        frame behind the see-through window glass of BASE.
+  web/assets/world/highrise/door-{day,night}.png      (v1.9.2) the entrance elevator door, 4 frames (closed → open).
+  web/assets/world/highrise/city/*.png + city.json    (v1.9.2) the approved city animation sheets + their layers.
 
-The browser then draws: animated sky/city → BASE → real cat sprite sheets (seated + walking the
+The browser then draws: animated sky/city (v1.9.2) → BASE → entrance door frame → real cat sprite sheets (seated + walking the
 validated nav routes, y-sorted per level) → OVER. Because the split preserves compose's exact draw
-order for every non-cat piece, BASE∘OVER is pixel-identical to compose's cat-free scene (verified in
+order for every non-cat piece, SKY∘BASE∘DOOR(open)∘OVER is pixel-identical to compose's cat-free scene (verified in
 --check), so the baked office matches review5 to the pixel, with live cats instead of frozen ones.
 
 Run (needs Pillow):  /usr/local/bin/python3 office/tools/world/bake-highrise.py [--check]
@@ -47,13 +51,38 @@ SCALE = 2   # the browser renders the 1x native scene at 2 px/unit (same as revi
 
 
 class BakePlate(C.ReviewPlate):
-    """A compose plate that routes each draw into a named layer and never bakes a cat."""
+    """A compose plate that routes each draw into a named layer and never bakes a cat.
+
+    v1.9.2: two pieces leave the static layers so the browser can animate them —
+      * the full-width skyline strip goes to the SKY layer (the BASE keeps a transparent / translucent glass area,
+        so the animated city drawn under it shows THROUGH the window panes, mullions and transoms);
+      * the entrance elevator door (compose: the open frame 3) is not baked at all — the browser draws its 4 frames
+        between BASE and the cats (see door_sheet()).
+    """
 
     def __init__(self, size, art, night):
         super().__init__(size, art, night)
         self.occupants = {}                      # seats record anchors but place no cat
         self.base_img = self.image               # the Plate's own image becomes the BASE layer
         self.over_img = Image.new('RGBA', self.image.size)
+        self.sky_img = Image.new('RGBA', self.image.size)
+        self.door_at = None                      # (x, y, size, grade) of the skipped entrance door
+
+    def tile(self, name, box, **kwargs):
+        if name.startswith('skyline_') and not name.endswith('_side'):
+            saved, self.image = self.image, self.sky_img
+            try:
+                super().tile(name, box, **kwargs)
+            finally:
+                self.image = saved
+            return
+        super().tile(name, box, **kwargs)
+
+    def sprite(self, name, x, y, **kwargs):
+        if name == 'elevator_door':              # the entrance portal: animated in the browser
+            self.door_at = (x, y, kwargs.get('size'), kwargs.get('grade'))
+            return
+        super().sprite(name, x, y, **kwargs)
 
     def use(self, layer):
         self.image = self.base_img if layer == 'base' else self.over_img
@@ -122,6 +151,56 @@ def reference_no_cat(size, art, night):
     return plate.image
 
 
+SKY_H = 88   # the skyline / city strip height (compose.city tiles it over (0, 0, W, 88))
+DOOR_SIZE = (85, 70)   # compose.open_entrance: the portal's approved size
+DOOR_NIGHT_GRADE = (.93, .91, .97)
+# CITY-ANIM.md (review6) layer order per theme: sky → clouds → sky details → skyline foreground → city overlays
+CITY_ORDER = {
+    'day': ['city_sky_day', 'city_clouds_day', 'city_birds_day', 'city_foreground_day',
+            'city_cars_day', 'city_ferry_day', 'city_train_day', 'city_glints_day'],
+    'night': ['city_sky_night', 'city_clouds_night', 'city_moon_night', 'city_stars_night', 'city_aircraft_night',
+              'city_foreground_night', 'city_windows_night', 'city_neon_night', 'city_beacons_night',
+              'city_trails_night', 'city_reflections_night'],
+}
+
+
+def door_sheet(art, night):
+    """The entrance elevator door's 4 frames (0 closed → 3 open), at the portal size + the night grade, in a row."""
+    frames = art['elevator_door']
+    w, h = DOOR_SIZE
+    sheet = Image.new('RGBA', (w * len(frames), h))
+    for i, f in enumerate(frames):
+        f = f.resize(DOOR_SIZE, approved.NEAREST)
+        if night:
+            f = tint(f, DOOR_NIGHT_GRADE)
+        sheet.alpha_composite(f, (i * w, 0))
+    return sheet
+
+
+def city_assets():
+    """Copy the owner-approved city animation sheets (v19/city_{day,night}_{sky,overlays}.png — not redrawn) next to
+    the baked layers and describe their layers (CITY-ANIM.md: frames, fps, frame grid, scroll, reduced-motion frame)."""
+    meta = {e['name']: e for e in json.loads((V19 / 'highrise.json').read_text())}
+    (OUT / 'city').mkdir(parents=True, exist_ok=True)
+    out = {'w': 576, 'h': SKY_H, 'themes': {}}
+    sheets = set()
+    for theme, names in CITY_ORDER.items():
+        layers = []
+        for n in names:
+            e = meta[n]
+            sheets.add(e['sheet'])
+            layers.append({
+                'name': n, 'sheet': 'city/' + e['sheet'], 'x': e['x'], 'y': e['y'], 'w': e['w'], 'h': e['h'],
+                'frames': e.get('frames', 1), 'fps': e.get('fps', 0), 'cols': e.get('frameColumns') or e.get('frames', 1),
+                'scroll': e.get('scroll', 0) or 0, 'still': e.get('reducedMotionFrame', 0) or 0,
+            })
+        out['themes'][theme] = layers
+    for sh in sorted(sheets):
+        Image.open(V19 / sh).save(OUT / 'city' / sh, optimize=True)
+    (OUT / 'city.json').write_text(json.dumps(out, indent=1) + '\n')
+    return out
+
+
 def manifest(size):
     """Door / cab / stair / city anchors the animated browser layer draws on top of the baked art."""
     layout = C.LAYOUTS[size]
@@ -139,8 +218,11 @@ def manifest(size):
             'doorUpper': [sx + DOOR_ORIGINS['upper'][0], sy + DOOR_ORIGINS['upper'][1]],
             'travel': CAB_STOPS['lower'] - CAB_STOPS['upper'],
         },
-        'entrance': {'portal': [layout.center - 42, layout.height - 73], 'size': [85, 70],
-                     'feet': [layout.center, layout.height - 3]},
+        'entrance': {'portal': [layout.center - 42, layout.height - 73], 'size': list(DOOR_SIZE),
+                     'feet': [layout.center, layout.height - 3],
+                     # v1.9.2: the animated entrance elevator door (door-{day,night}.png: frames 0 closed → 3 open)
+                     'door': {'frames': 4, 'fps': 8, 'w': DOOR_SIZE[0], 'h': DOOR_SIZE[1]}},
+        'sky': {'h': SKY_H},
         'stair': {'origin': [layout.stair, STAIR_ORIGIN[1]],
                   'waypoints': [[layout.stair + x, STAIR_ORIGIN[1] + y] for x, y in STAIR_PATH]},
     }
@@ -169,7 +251,10 @@ def main():
                 # transparent overlay cannot reproduce over-over alpha stacking to the last bit. Those
                 # deltas are a handful of edge pixels at < ~60/255, so the gate is a tight tolerance.
                 ref = reference_no_cat(size, art, night)
-                got = p.base_img.copy()
+                got = p.sky_img.copy()
+                got.alpha_composite(p.base_img)
+                dx, dy, _, _ = p.door_at
+                got.alpha_composite(door_sheet(art, night).crop((3 * DOOR_SIZE[0], 0, 4 * DOOR_SIZE[0], DOOR_SIZE[1])), (dx, dy))
                 got.alpha_composite(p.over_img)
                 diff = ImageChops.difference(ref.convert('RGB'), got.convert('RGB'))
                 bbox = diff.getbbox()
@@ -183,15 +268,19 @@ def main():
                           f'(translucent over-edge stacking)')
                     if frac > 0.6 or peak > 70:
                         raise SystemExit(f'{size}-{theme} layer split drifted too far: {frac:.3f}% peakΔ{peak}')
-            base = p.base_img.convert('RGB')
+            base = p.base_img                   # RGBA: the window glass is see-through to the animated city
             over = p.over_img
             b = save_png(base, OUT / f'{size}-{theme}-base.png')
             o = save_png(over, OUT / f'{size}-{theme}-over.png')
-            total += b + o
+            k = save_png(p.sky_img.crop((0, 0, base.width, SKY_H)), OUT / f'{size}-{theme}-sky.png')
+            total += b + o + k
             report.append((f'{size}-{theme}', base.size, b, o))
+    for night in (False, True):
+        total += save_png(door_sheet(art, night), OUT / f"door-{'night' if night else 'day'}.png")
+    city_assets()
     for name, sz, b, o in report:
         print(f'{name:10s} {sz[0]}x{sz[1]}  base {b//1024:4d}KB  over {o//1024:4d}KB')
-    print(f'baked {len(report)*2} PNGs + 3 JSON → {OUT}')
+    print(f'baked {len(report)*3} layer PNGs + 2 door sheets + city sheets + 4 JSON → {OUT}')
     print(f'total baked size: {total//1024} KB ({total} bytes)')
 
 

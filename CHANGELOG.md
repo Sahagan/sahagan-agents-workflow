@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2026-12-08
+
+### Fixed
+- **Angpao types at his boss desk again.** In 1.9.0/1.9.1 the boss desk showed the sheet's `type` row, which is the hot-desk back view, so from behind the desk it was unclear what he was doing. A working Angpao at a boss desk now plays the front-facing typing loop with the keyboard, the same frames the 1.8 office used. They are kept as a separate strip (`sprites/angpao-boss-type.png`, `characters.angpao.extras.boss_type`), so the approved cat sheets are unchanged. Dozing and sleeping at the desk work as before. The high-rise boss-desk slots are now `type` stations instead of `read`.
+- **Each station plays its own work loop.** A working cat at its own station now uses the activity of that furniture: hot desk = type, QA bench = lab, easel = paint, drafting table and library = read. Before, the room decided, so a designer at the drafting table painted.
+- **The entrance elevator doors open and close.** Every arrival now goes: the doors open (4 frames at 8 fps), the cat steps out of the cab, and the doors close behind it. Every departure goes: the doors open as the cat reaches them, it walks in and disappears, and the doors close. Cats no longer pop in or out at the entrance. The door is no longer baked into the art: `door-{day,night}.png` are drawn between the floor and the cats, driven by a request-based door state machine (`Wd.entranceDoor`). With reduced motion the doors stay still and cats are placed directly, as before.
+
+### Added
+- **Animated city behind the windows.** The approved city animation (clouds, birds, cars, ferry, train and glints by day; stars, aircraft lights, window blinks, neon, beacons, light trails and reflections by night; timings from `CITY-ANIM.md`) is drawn under the office art and shows through the window glass, behind the mullions and frames. The baked base layers keep a see-through glass area, and a new `{size}-{theme}-sky.png` still is shown until the city sheets load. Reduced motion shows the still frames from the spec. A hidden tab draws nothing.
+- Doors only open for a cat whose current walk ends at the entrance (a cat passing through the lobby no longer opens them), and a missing city sheet is retried once a minute instead of every frame.
+- Dev tools: `tools/world/shoot-seq.mjs` (frame-sequence proofs of the real page through headless Chrome over CDP, with no puppeteer) and `tools/world/cdp-page.mjs`. There is also an `O.Scene.debugDoor()` QA hook.
+
+### Notes
+- The glass elevator cab beside the stairs still does not move when a cat changes floors by elevator.
+- The npm package grows by about 0.74 MB (0.81 MB unpacked): the sky strips, the door sheets and the city sheets.
+- README screenshots now show the high-rise office (hero, monitor, S/M/L sizes). The old courtyard-office close-ups, VS Code split and live clip were removed.
+
 ## [1.9.1] - 2026-12-08
 
 ### Changed

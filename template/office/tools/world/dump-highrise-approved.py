@@ -33,7 +33,7 @@ KIND = {
     'paint':      dict(group='art',     activity='paint',     facing='left',  level=0),
     'draft':      dict(group='art',     activity='read',      facing='front', level=0),
     'library':    dict(group='library', activity='read',      facing='front', level=1),
-    'office':     dict(group='office',  activity='read',      facing='front', level=1),
+    'office':     dict(group='office',  activity='type',      facing='front', level=1),  # v1.9.2: the boss types (v1.8)
     'office_bed': dict(group='bed',     activity='sleep_bed', facing='front', level=1),
     'bed':        dict(group='lounge',  activity='sleep_bed', facing='front', level=0),
     'sofa':       dict(group='lounge',  activity='sit_sofa',  facing='front', level=0),

@@ -119,6 +119,10 @@ def main():
     for cid, c in cats['characters'].items():
         shutil.copyfile(a.cats / c['file'], SPRITES / f'{cid}.png')
         chars[cid] = {'sheet': f'sprites/{cid}.png', 'anims': c['anims']}
+        # v1.9.2: keep hand-added extra strips (e.g. angpao.extras.boss_type → sprites/angpao-boss-type.png)
+        extras = man.get('characters', {}).get(cid, {}).get('extras')
+        if extras:
+            chars[cid]['extras'] = extras
     pool = {}
     for pid, c in cats['pool'].items():
         shutil.copyfile(a.cats / c['file'], SPRITES / 'pool' / f'{pid}.png')

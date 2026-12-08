@@ -12,6 +12,10 @@
  *             `over` layer (near rail, balustrades, flower boxes, the open portal, side glass) is a single z-sorted
  *             item drawn ABOVE every cat. Day / night pick the matching baked pair — no runtime lightmap (the night
  *             darkness is baked in), so applyLightmap() is a no-op.
+ *   v1.9.2    the BASE window glass is see-through: drawBackdrop() paints the approved animated city (city.json +
+ *             city/*.png; the baked {size}-{theme}-sky.png still until they load) UNDER scene.bg; the entrance
+ *             elevator door is its own 4-frame item (door-{day,night}.png) driven by `entranceDoor`, a request-based
+ *             FSM office.js gates arrivals / exits on.
  *   routes    pathBetween() routes on the validated walk-graph (web/layouts/highrise-nav.js): level 0 ↔ 1 only through
  *             the stair (expanded to its curved waypoints) or the glass elevator; the entrance portal is the DOOR.
  *
@@ -31,6 +35,90 @@
   const ROOM_MAP = { office: 'head', hotdesk: 'dev', qa: 'qa', art: 'design', library: 'research', lounge: 'living', atrium: 'meeting', bed: 'bed' };
   // a slot's activity → the WorldKit spot `kind` (same mapping as world2)
   const KIND = { sleep_bed: 'bed', perch: 'perch', bench_sit: 'bench', drink: 'stand', sit_sofa: 'sofa', boss_desk: 'desk', type: 'desk', paint: 'easel', read: 'desk', lab: 'desk', deliver: 'stand' };
+
+  /* ---- v1.9.2: the entrance elevator door — a tiny time-driven FSM (pure; the tests drive it with a fake clock).
+   * Cats REQUEST the door every tick they need it (an arriving cat waiting in the cab, a cat stepping out, a leaving
+   * cat on its last steps); a request lapses after `ttl` ms, so a cat that vanished never holds the door. Wanted →
+   * the 4 frames play open (0 → 3 at 8 fps, LAYERS.md); nobody wants it for `holdMs` → they play closed (3 → 0). */
+  function makeDoor(opts) {
+    const o = opts || {};
+    const frames = o.frames || 4;
+    const frameMs = o.frameMs || 125;
+    const holdMs = o.holdMs == null ? 300 : o.holdMs;
+    const ttl = o.ttl == null ? 250 : o.ttl;
+    const req = new Map();
+    let pos = 0; // 0 = closed … frames-1 = open (fractional while it moves)
+    let dir = 0; // +1 opening · -1 closing · 0 still
+    let lastT = null;
+    let lastWant = -Infinity;
+    const top = frames - 1;
+    const door = {
+      frames, frameMs,
+      request(id, t) {
+        req.set(id, t);
+      },
+      wanted(t) {
+        for (const [id, at] of req) if (t - at > ttl) req.delete(id);
+        return req.size > 0;
+      },
+      update(t) {
+        // at most one frame per update: an idle-paced tick (250 ms) must not skip the half-open frames
+        const dt = lastT == null ? 0 : Math.max(0, Math.min(frameMs, t - lastT));
+        lastT = t;
+        if (door.wanted(t)) {
+          lastWant = t;
+          dir = pos < top ? 1 : 0;
+          pos = Math.min(top, pos + dt / frameMs);
+        } else if (t - lastWant > holdMs && pos > 0) {
+          dir = -1;
+          pos = Math.max(0, pos - dt / frameMs);
+        } else dir = 0;
+        if (pos <= 0 || pos >= top) dir = 0;
+        return door.frame();
+      },
+      /** the frame to draw: opening shows the frame it has reached, closing the one it is leaving */
+      frame() {
+        const f = dir < 0 ? Math.ceil(pos - 1e-9) : Math.floor(pos + 1e-9);
+        return Math.max(0, Math.min(top, f));
+      },
+      isOpen: () => pos >= top,
+      isClosed: () => pos <= 0,
+      animating: () => dir !== 0 || req.size > 0,
+      state: () => (pos >= top ? 'open' : pos <= 0 ? 'closed' : dir < 0 ? 'closing' : 'opening'),
+    };
+    return door;
+  }
+
+  /* ---- v1.9.2: the animated city seen THROUGH the window glass. The owner-approved city sheets
+   * (assets/world/highrise/city/*.png, described by city.json — CITY-ANIM.md: frames / fps / frame grid / cloud
+   * scroll / reduced-motion frame) are composited in table order across the W × 88 strip, tiled every 576 px;
+   * the baked BASE draws over it with its glass panes translucent, so mullions / transoms / frames stay in front. */
+  /** frame index + scroll offset of one city layer at time t (ms) — reduced motion: the still frame, no scroll */
+  function cityLayerAt(layer, t, reduced) {
+    const n = Math.max(1, layer.frames || 1);
+    const frame = reduced ? Math.min(n - 1, layer.still || 0) : n > 1 && layer.fps ? Math.floor((t / 1000) * layer.fps) % n : 0;
+    const w = layer.w || 576;
+    const off = reduced || !layer.scroll ? 0 : ((((t / 1000) * layer.scroll) % w) + w) % w;
+    const cols = Math.max(1, layer.cols || n);
+    return { frame, sx: layer.x + (frame % cols) * w, sy: layer.y + Math.floor(frame / cols) * (layer.h || 88), off };
+  }
+  /** draw one theme's city stack into g (world units) over x ∈ [0, W), y ∈ [0, h); returns the number of blits */
+  function drawCityStack(g, layers, imgs, W, t, reduced) {
+    let n = 0;
+    for (const L of layers) {
+      const img = imgs[L.sheet];
+      if (!img) continue;
+      const w = L.w || 576, h = L.h || 88;
+      const { sx, sy, off } = cityLayerAt(L, t, reduced);
+      // a positive scroll moves the tile right: start one tile left of the strip and wrap at the tile width
+      for (let x = Math.round(off) - w; x < W; x += w) {
+        if (x + w <= 0) continue;
+        g.drawImage(img, sx, sy, w, h, x, 0, w, h);
+        n++;
+      }
+    }
+    return n;
+  }
 
   const loadImage = (src) => new Promise((res) => {
     if (typeof Image === 'undefined') return res(null);
@@ -146,6 +234,8 @@
     function paintBase(g, night) {
       const img = baseFor(night);
       if (img) {
+        // v1.9.2: the BASE is RGBA (see-through window glass) — clear first so a theme switch never shows through
+        g.clearRect(0, 0, W, H);
         g.drawImage(img, 0, 0, W, H);
       } else {
         g.fillStyle = night ? '#0b1022' : '#cfe3f2'; // sky / stand-in until the baked PNG arrives
@@ -188,7 +278,84 @@
         g.restore();
       },
     };
-    const FURNITURE = [overItem];
+    /* ---- v1.9.2: the entrance elevator door (between BASE and the cats; the OVER layer still draws above) ---- */
+    const doorSpec = (L0.entrance && L0.entrance.door) || { frames: 4, fps: 8, w: 85, h: 70 }; // bake: the approved portal size
+    const entranceDoor = makeDoor({ frames: doorSpec.frames || 4, frameMs: 1000 / (doorSpec.fps || 8) });
+    let doorDay = null, doorNight = null;
+    if (typeof Image !== 'undefined') {
+      loadImage(ASSETS + 'door-day.png').then((im) => (doorDay = im));
+      loadImage(ASSETS + 'door-night.png').then((im) => (doorNight = im));
+    }
+    const doorItem = {
+      y: -1e9, id: 'highrise:door', piece: null,
+      draw(g, env) {
+        const img = (env ? !!env.night : shownNight) ? doorNight : doorDay;
+        if (!img) return;
+        const fw = doorSpec.w || 85, fh = doorSpec.h || 70;
+        g.drawImage(img, entranceDoor.frame() * fw, 0, fw, fh, portal[0], portal[1], fw, fh);
+      },
+    };
+    const FURNITURE = [doorItem, overItem];
+
+    /* ---- v1.9.2: the animated city behind the window glass ---- */
+    const SKY_H = (L0.sky && L0.sky.h) || 88;
+    let skyDay = null, skyNight = null, cityMeta = null;
+    const cityImgs = { day: null, night: null }; // per theme: { 'city/<sheet>.png': Image } once all have loaded
+    const cityLoading = { day: false, night: false };
+    const cityRetryAt = { day: 0, night: 0 }; // a failed load (404 / broken sheet) backs off instead of refetching every frame
+    if (typeof Image !== 'undefined') {
+      const f = SIZE_FILE[size];
+      loadImage(ASSETS + f + '-day-sky.png').then((im) => (skyDay = im));
+      loadImage(ASSETS + f + '-night-sky.png').then((im) => (skyNight = im));
+    }
+    function ensureCity(theme) {
+      if (cityImgs[theme] || cityLoading[theme] || typeof fetch === 'undefined' || typeof Image === 'undefined') return;
+      if (Date.now() < cityRetryAt[theme]) return;
+      cityLoading[theme] = true;
+      const meta = cityMeta ? Promise.resolve(cityMeta) : fetch(ASSETS + 'city.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      meta.then((m) => {
+        cityMeta = m;
+        const layers = (m && m.themes && m.themes[theme]) || [];
+        const sheets = [...new Set(layers.map((l) => l.sheet))];
+        return Promise.all(sheets.map((s) => loadImage(ASSETS + s))).then((ims) => {
+          if (!sheets.length || ims.some((im) => !im)) return; // a missing sheet: the static skyline stays
+          cityImgs[theme] = Object.fromEntries(sheets.map((s, i) => [s, ims[i]]));
+        });
+      }).finally(() => {
+        cityLoading[theme] = false;
+        if (!cityImgs[theme]) cityRetryAt[theme] = Date.now() + 60000;
+      });
+    }
+    /** paint the sky strip (world units) under the BASE: the animated city once its sheets are in, the baked still
+     *  skyline before that. Reduced motion draws the CITY-ANIM still frames. Returns what it drew (tests / QA). */
+    function drawBackdrop(g, env, t) {
+      const night = env ? !!env.night : themeNight();
+      const theme = night ? 'night' : 'day';
+      const reduced = !!(env && env.reduced);
+      ensureCity(theme);
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, SKY_H);
+      g.clip();
+      let mode = 'none';
+      const imgs = cityImgs[theme];
+      if (imgs && cityMeta) {
+        drawCityStack(g, cityMeta.themes[theme], imgs, W, t || 0, reduced);
+        mode = reduced ? 'still' : 'animated';
+      } else {
+        const still = night ? skyNight : skyDay;
+        if (still) {
+          g.drawImage(still, 0, 0, W, SKY_H);
+          mode = 'baked';
+        } else {
+          g.fillStyle = night ? '#0b1022' : '#cfe3f2';
+          g.fillRect(0, 0, W, SKY_H);
+          mode = 'flat';
+        }
+      }
+      g.restore();
+      return mode;
+    }
 
     /* ---- routing on the highrise walk-graph ---- */
     const gridNear = (x, y, level) => {
@@ -294,6 +461,8 @@
       },
       inCollider: (x, y, level) => Nav.inCollider(L0, x, y, level),
       FRONT_DOOR, atFrontDoor, paintBackground,
+      // v1.9.2: the animated entrance elevator door (office.js gates arrivals / exits on it) + the city backdrop
+      entranceDoor, drawBackdrop,
       // night darkness is baked into the *-night-*.png → no lightmap; drawEmissive keeps scene.bg in step with the theme
       applyLightmap() {},
       drawEmissive(g, env) { syncTheme(env); },
@@ -304,6 +473,8 @@
     };
   }
 
+  O.HighriseDoor = { create: makeDoor };
+  O.HighriseCity = { layerAt: cityLayerAt, drawStack: drawCityStack };
   O.WorldHighrise = {
     /** the highrise world for a size id ('s' | 'm' | 'l'), built once; null when the layout / nav / kit is missing */
     get(size) {
