@@ -4,6 +4,8 @@
 
 **A multi-agent team for Claude Code and Codex, in one command, with a pixel-art office where you can watch every agent work live.**
 
+Created and maintained by **[Sahagan Nuytoom](https://github.com/Sahagan)** · [Website](https://sahagan.github.io/sahagan-agents-workflow/) · [npm](https://www.npmjs.com/package/sahagan-agents-workflow)
+
 ![The high-rise Virtual Office at night: lead offices on the mezzanine, hot desks, QA lab, studio, library and lounge around the golden Angpao statue, with the city lit up behind the glass](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.9.2/.github/assets/office-hero.png)
 
 - **One rule set for Claude Code and Codex.** Both CLIs read the same `WORKFLOW.md`. A Claude session can hand a bounded task to Codex and back, in the same repository, with a budget ledger.
@@ -297,6 +299,6 @@ Bundled with the template: `session-start`, `session-end` and `initproject`. Pha
 
 ## License
 
-MIT © Sahagan. See [LICENSE](LICENSE).
+MIT © Sahagan Nuytoom. See [LICENSE](LICENSE).
 
 Issues and pull requests: [github.com/Sahagan/sahagan-agents-workflow](https://github.com/Sahagan/sahagan-agents-workflow)

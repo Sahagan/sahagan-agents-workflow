@@ -1,0 +1,27 @@
+# agents-workflow (sahagan-agents-workflow)
+
+> An open-source (MIT) multi-agent workflow for Claude Code and OpenAI Codex, created and maintained by Sahagan Nuytoom (GitHub: Sahagan). One command (`aw init`) sets up an orchestrator and four specialist agents that share one rule set, with a read-only QA gate, a per-task dispatch budget, a cross-CLI bridge, a desktop MCP connector and a local pixel-art Virtual Office where you can watch every agent work live.
+
+- npm package: `sahagan-agents-workflow` (commands `aw` and `agents-workflow`)
+- Author: Sahagan Nuytoom
+- License: MIT
+- Install: `npm install -g sahagan-agents-workflow`, then `aw init my-app --office` and `aw office`
+
+## Docs
+
+- [README](https://github.com/Sahagan/sahagan-agents-workflow/blob/develop/README.md): overview, quick start, team, bridge, Virtual Office, desktop connector
+- [CHANGELOG](https://github.com/Sahagan/sahagan-agents-workflow/blob/develop/CHANGELOG.md): release history
+- [WORKFLOW.md template](https://github.com/Sahagan/sahagan-agents-workflow/blob/develop/template/WORKFLOW.md): the single rule file both Claude Code and Codex read
+- [Desktop connector design](https://github.com/Sahagan/sahagan-agents-workflow/blob/develop/docs/design/v1.9-desktop-connector.md): MCP connector for Claude Desktop and the Codex desktop app
+
+## Key facts
+
+- Roles: Angpao (orchestrator), Phayu (dev lead), Taifoon (read-only QA lead), Timsum (UX/UI designer), Bonus (researcher). Workers are leaves: they cannot spawn more agents.
+- Budget: four dispatches per task by default (do, review, fix, re-check), enforced by a ledger.
+- Bridge: `scripts/agent_bridge.py` hands a bounded task from Claude Code to Codex or back, using the user's own logged-in CLIs; it is not an API proxy.
+- Virtual Office: local, read-only viewer (day/night high-rise office, S/M/L sizes, "All cats" monitor, transcript reader with redaction).
+
+## Optional
+
+- [npm page](https://www.npmjs.com/package/sahagan-agents-workflow)
+- [GitHub repository](https://github.com/Sahagan/sahagan-agents-workflow)

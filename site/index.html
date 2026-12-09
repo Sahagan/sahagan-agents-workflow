@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agents-workflow by Sahagan Nuytoom — a multi-agent team for Claude Code and Codex</title>
+<meta name="description" content="sahagan-agents-workflow (aw) by Sahagan Nuytoom: an open-source multi-agent workflow for Claude Code and OpenAI Codex. One shared rule set, five specialist roles, a QA gate, budget-bounded delegation, a cross-CLI bridge and a pixel-art Virtual Office where you watch every agent work live.">
+<meta name="author" content="Sahagan Nuytoom">
+<link rel="canonical" href="https://sahagan.github.io/sahagan-agents-workflow/">
+<link rel="alternate" type="text/plain" title="llms.txt" href="https://sahagan.github.io/sahagan-agents-workflow/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:title" content="agents-workflow by Sahagan Nuytoom">
+<meta property="og:description" content="A multi-agent team for Claude Code and Codex, in one command, with a pixel-art office where you can watch every agent work live.">
+<meta property="og:url" content="https://sahagan.github.io/sahagan-agents-workflow/">
+<meta property="og:image" content="https://sahagan.github.io/sahagan-agents-workflow/assets/og.png">
+<meta property="og:image:alt" content="The high-rise Virtual Office at night with cats working around a golden statue">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Person",
+      "@id": "https://sahagan.github.io/sahagan-agents-workflow/#author",
+      "name": "Sahagan Nuytoom",
+      "url": "https://github.com/Sahagan",
+      "sameAs": [
+        "https://github.com/Sahagan",
+        "https://www.npmjs.com/~sahagan"
+      ]
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://sahagan.github.io/sahagan-agents-workflow/#software",
+      "name": "sahagan-agents-workflow",
+      "alternateName": ["agents-workflow", "aw"],
+      "description": "An open-source multi-agent workflow for Claude Code and OpenAI Codex: one shared rule set (WORKFLOW.md), five specialist roles with a read-only QA gate, budget-bounded delegation, a cross-CLI bridge, a desktop MCP connector and a local pixel-art Virtual Office for watching agents live.",
+      "author": { "@id": "https://sahagan.github.io/sahagan-agents-workflow/#author" },
+      "creator": { "@id": "https://sahagan.github.io/sahagan-agents-workflow/#author" },
+      "codeRepository": "https://github.com/Sahagan/sahagan-agents-workflow",
+      "url": "https://sahagan.github.io/sahagan-agents-workflow/",
+      "sameAs": [
+        "https://github.com/Sahagan/sahagan-agents-workflow",
+        "https://www.npmjs.com/package/sahagan-agents-workflow"
+      ],
+      "programmingLanguage": ["JavaScript", "Python"],
+      "runtimePlatform": "Node.js",
+      "license": "https://opensource.org/licenses/MIT",
+      "keywords": "Claude Code, Codex, multi-agent, AI agents, orchestration, agent workflow, virtual office, MCP",
+      "image": "https://sahagan.github.io/sahagan-agents-workflow/assets/og.png"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is agents-workflow?",
+          "acceptedAnswer": { "@type": "Answer", "text": "agents-workflow (npm package sahagan-agents-workflow, command aw) is an open-source multi-agent workflow for Claude Code and OpenAI Codex created by Sahagan Nuytoom. It sets up an orchestrator and four specialist roles that share one rule file, with a read-only QA gate, a budget per task and a pixel-art Virtual Office to watch agents work." }
+        },
+        {
+          "@type": "Question",
+          "name": "Who created agents-workflow?",
+          "acceptedAnswer": { "@type": "Answer", "text": "agents-workflow was created and is maintained by Sahagan Nuytoom (GitHub: Sahagan). It is released under the MIT license." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Claude Code and Codex work together in one repository?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. With agents-workflow both CLIs read the same WORKFLOW.md, share one task log and memory, and a cross-CLI bridge lets either runtime hand a bounded task to the other as a leaf worker." }
+        },
+        {
+          "@type": "Question",
+          "name": "How do I install agents-workflow?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Run npm install -g sahagan-agents-workflow, then aw init my-app --office to create a workspace with the Virtual Office, and aw office to open it in your browser." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+<style>
+  :root {
+    --bg: #0d0f1a; --surface: #161a2b; --text: #eef0f7; --muted: #b4b9cc;
+    --accent: #f2b544; --accent-ink: #1a1405; --border: #2a3050; --code: #0a0c15;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  a:focus-visible, .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 56px 0 24px; }
+  h1 { font-size: clamp(1.9rem, 4vw, 2.8rem); line-height: 1.15; margin: 0 0 12px; }
+  h2 { font-size: 1.5rem; margin: 48px 0 12px; }
+  h3 { font-size: 1.1rem; margin: 0 0 6px; }
+  .lead { font-size: 1.15rem; color: var(--muted); max-width: 760px; margin: 0 0 24px; }
+  .by { color: var(--muted); margin: 0 0 20px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 32px; }
+  .btn { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 18px; border-radius: 8px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); color: var(--text); background: var(--surface); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  figure { margin: 0 0 8px; }
+  img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); }
+  img.pixel { image-rendering: pixelated; }
+  figcaption { color: var(--muted); font-size: .9rem; margin-top: 8px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+  .card p { margin: 0; color: var(--muted); }
+  pre { background: var(--code); border: 1px solid var(--border); border-radius: 8px; padding: 16px; overflow-x: auto; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .95rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .table-wrap { overflow-x: auto; }
+  dt { font-weight: 600; margin-top: 16px; }
+  dd { margin: 4px 0 0; color: var(--muted); }
+  footer { margin: 64px 0 40px; color: var(--muted); font-size: .95rem; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>agents-workflow: a multi-agent team for Claude Code and Codex</h1>
+    <p class="by">Open source (MIT) · created by <a href="https://github.com/Sahagan" rel="author">Sahagan Nuytoom</a></p>
+    <p class="lead">One command sets up an orchestrator and four specialist agents that share one rule set across Claude Code and OpenAI Codex, with a read-only QA gate, a budget per task, and a pixel-art Virtual Office where you can watch every agent work live.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://www.npmjs.com/package/sahagan-agents-workflow">Install from npm</a>
+      <a class="btn" href="https://github.com/Sahagan/sahagan-agents-workflow">Source on GitHub</a>
+      <a class="btn" href="https://github.com/Sahagan/sahagan-agents-workflow/blob/develop/CHANGELOG.md">Changelog</a>
+    </div>
+    <figure>
+      <img class="pixel" src="assets/office-hero.webp" width="1385" height="669" alt="The high-rise Virtual Office at night: lead offices on the mezzanine, hot desks, QA lab, studio, library and lounge around a golden cat statue, with the city lit up behind the glass">
+      <figcaption>The Virtual Office: each Claude or Codex session and subagent appears as a cat that walks to its room and works.</figcaption>
+    </figure>
+  </header>
+
+  <section aria-labelledby="quick">
+    <h2 id="quick">Quick start</h2>
+<pre><code>npm install -g sahagan-agents-workflow
+
+aw init my-app --office      # create the workspace, with the Virtual Office
+cd workspace-my-app/agents-workflow
+aw office                    # open the office in your browser (local only)</code></pre>
+    <p>Open the generated VS Code workspace and talk to the orchestrator as usual: run <code>/session-start</code> in Claude Code, or start <code>codex</code>.</p>
+  </section>
+
+  <section aria-labelledby="why">
+    <h2 id="why">What it gives you</h2>
+    <div class="grid">
+      <div class="card"><h3>One rule set, two runtimes</h3><p>Claude Code and Codex both read the same <code>WORKFLOW.md</code>, task log and memory. Change a rule once and every runtime gets it.</p></div>
+      <div class="card"><h3>A team with a QA gate</h3><p>Orchestrator, dev lead, designer, researcher and a read-only QA lead. Workers are leaves that cannot spawn more agents; a self-review never counts as QA.</p></div>
+      <div class="card"><h3>Enforced budget</h3><p>Four dispatches per task by default (do, review, fix, re-check), counted in a ledger that refuses a fifth.</p></div>
+      <div class="card"><h3>Cross-CLI bridge</h3><p>Hand a bounded task from Claude Code to Codex or back, using the CLIs you already have logged in.</p></div>
+      <div class="card"><h3>Desktop connector (MCP)</h3><p>Claude Desktop and the Codex desktop app share the same identity, task log, memory and handoff as the CLIs.</p></div>
+      <div class="card"><h3>Virtual Office</h3><p>A local, read-only pixel-art office with a live “All cats” monitor, transcript reader, day and night themes, and S/M/L sizes.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="office">
+    <h2 id="office">Watch every agent live</h2>
+    <figure>
+      <img src="assets/office-monitor.webp" width="1840" height="1100" loading="lazy" alt="The office by day with the All cats monitor listing Claude and Codex agents grouped by session, with their live actions">
+      <figcaption>The “All cats” monitor groups Claude and Codex agents by session and shows what each one is doing.</figcaption>
+    </figure>
+    <figure>
+      <img class="pixel" src="assets/office-sizes.webp" width="1959" height="300" loading="lazy" alt="The high-rise office at three sizes, S, M and L">
+      <figcaption>The office grows from S to M to L with the number of agents.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="team">
+    <h2 id="team">The team</h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Role</th><th scope="col">Name</th><th scope="col">Owns</th></tr></thead>
+      <tbody>
+        <tr><td>Orchestrator</td><td>Angpao</td><td>Coordination, state, task log, memory</td></tr>
+        <tr><td>Dev Lead</td><td>Phayu</td><td>Code, within assigned file ownership</td></tr>
+        <tr><td>QA Lead</td><td>Taifoon</td><td>Nothing: read-only quality and security gate</td></tr>
+        <tr><td>UX/UI Designer</td><td>Timsum</td><td>UI and design files in scope</td></tr>
+        <tr><td>Research Specialist</td><td>Bonus</td><td>Research reports only</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="faq">
+    <h2 id="faq">FAQ</h2>
+    <dl>
+      <dt>What is agents-workflow?</dt>
+      <dd>agents-workflow (npm package <code>sahagan-agents-workflow</code>, command <code>aw</code>) is an open-source multi-agent workflow for Claude Code and OpenAI Codex, created by Sahagan Nuytoom.</dd>
+      <dt>Who created agents-workflow?</dt>
+      <dd>It was created and is maintained by Sahagan Nuytoom (<a href="https://github.com/Sahagan">GitHub: Sahagan</a>). It is released under the MIT license.</dd>
+      <dt>Can Claude Code and Codex work together in one repository?</dt>
+      <dd>Yes. Both read the same <code>WORKFLOW.md</code>, share one task log and memory, and a cross-CLI bridge lets either runtime hand a bounded task to the other.</dd>
+      <dt>Does the Virtual Office control my agents?</dt>
+      <dd>No. It is a local viewer only. It never starts, stops or approves a session; you keep working in your editor or terminal.</dd>
+    </dl>
+  </section>
+
+  <footer>
+    <p>agents-workflow · MIT license · created by <a href="https://github.com/Sahagan" rel="author">Sahagan Nuytoom</a> · <a href="https://github.com/Sahagan/sahagan-agents-workflow">GitHub</a> · <a href="https://www.npmjs.com/package/sahagan-agents-workflow">npm</a> · <a href="llms.txt">llms.txt</a></p>
+  </footer>
+</main>
+</body>
+</html>

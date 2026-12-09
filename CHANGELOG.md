@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.3] - 2026-12-09
+
+### Added
+- **Project website** at https://sahagan.github.io/sahagan-agents-workflow/ (`site/`, deployed by `.github/workflows/pages.yml`): overview, quick start, team, screenshots and FAQ, with schema.org JSON-LD (`SoftwareSourceCode`, author `Person`, `FAQPage`), Open Graph image, `sitemap.xml` and an `llms.txt` summary for AI search engines.
+
+### Changed
+- `package.json` now names the author (Sahagan Nuytoom) and points `homepage` to the website. The README and LICENSE carry the author's full name.
+
 ## [1.9.2] - 2026-12-08
 
 ### Fixed

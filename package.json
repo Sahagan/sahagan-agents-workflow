@@ -1,8 +1,12 @@
 {
   "name": "sahagan-agents-workflow",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "license": "MIT",
   "description": "Multi-agent workflow for Claude Code and Codex — one shared rule set, five specialist roles, budget-bounded delegation, a cross-CLI bridge, and an optional local Virtual Office",
+  "author": {
+    "name": "Sahagan Nuytoom",
+    "url": "https://github.com/Sahagan"
+  },
   "keywords": [
     "claude",
     "agents",
@@ -47,7 +51,7 @@
     "type": "git",
     "url": "git+https://github.com/Sahagan/sahagan-agents-workflow.git"
   },
-  "homepage": "https://github.com/Sahagan/sahagan-agents-workflow#readme",
+  "homepage": "https://sahagan.github.io/sahagan-agents-workflow/",
   "bugs": {
     "url": "https://github.com/Sahagan/sahagan-agents-workflow/issues"
   }
