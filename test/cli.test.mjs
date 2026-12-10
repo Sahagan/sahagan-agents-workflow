@@ -239,7 +239,7 @@ test('npm pack ships no font binaries (and package.json excludes them)', () => {
   // door-{day,night}.png, the approved city animation sheets city/city_{day,night}_{sky,overlays}.png and the
   // sprites/angpao-boss-type.png strip) — never uploads, produced media, per-workspace custom sprites
   // (aw office --draw) or test images
-  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/angpao-boss-type|sprites\/pool\/pool-[a-z]+|world\/highrise\/[SML]-(day|night)-(base|over|sky)|world\/highrise\/door-(day|night)|world\/highrise\/city\/city_(day|night)_(sky|overlays))\.png$/.test(f)), []);
+  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/angpao-boss-type|sprites\/pool\/pool-[a-z]+|sprites\/extras\/(angpao|phayu|taifoon|timsum|bonus|pool-[a-z]+)|world\/highrise\/[SML]-(day|night)-(base|over|sky)|world\/highrise\/door-(day|night)|world\/highrise\/city\/city_(day|night)_(sky|overlays))\.png$/.test(f)), []);
   assert.ok(!files.some((f) => f.includes('/sprites/custom/')), 'custom sprites are per workspace');
   assert.ok(!files.some((f) => /(^|\/)(\.office|uploads)\//.test(f)));
 });

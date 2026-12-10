@@ -152,7 +152,7 @@
     const el = O.el;
     const av = el('canvas', { class: 'mon-av', width: '32', height: '32', 'aria-hidden': 'true' });
     try {
-      O.Sprites.drawAvatar(av, r.role, { anim: r.paused || (r.orchestrator && r.bucket === 'idle') ? 'sleep' : r.bucket === 'working' ? 'type' : 'idle' });
+      O.Sprites.drawAvatar(av, r.role, { anim: r.paused || (r.orchestrator && r.bucket === 'idle') ? 'sleep' : 'portrait' });
     } catch (e) { /* sheets not ready yet: next render */ }
     const job = (O.ROLES[r.role] || {}).job || '';
     const engine = r.engine ? el('span', { class: 'engine-chip sm', dataset: { engine: r.engine }, text: O.engineLabel(r.engine) }) : null;

@@ -433,6 +433,19 @@
         // r20: the office-world furniture atlas (web/worldart.js draws from it; optional — the v2 world falls back
         // to its flat blockout when it is missing)
         if (m.world) jobs.push(loadImage('assets/' + m.world.sheet).then((im) => (SH.world = im)).catch(() => null));
+        // v1.10.2: "cool pose" portraits for the roster lists (assets/sprites/extras/extras.json; optional)
+        jobs.push(fetch('assets/sprites/extras/extras.json', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((x) => {
+            if (!x) return null;
+            const all = Object.assign({}, x.characters || {}, x.pool || {});
+            return Promise.all(Object.entries(all).map(([id, e]) => {
+              const a = e && e.portrait;
+              if (!a || !a.sheet) return null;
+              return loadImage('assets/' + a.sheet).then((im) => { SH.portrait[id] = { img: im, a }; }).catch(() => null);
+            }));
+          })
+          .catch(() => null));
         // pool cats for user-made personas (contract I): optional — a missing sheet only narrows the pool
         for (const id of Object.keys(m.pool || {})) {
           jobs.push(loadImage('assets/' + m.pool[id].sheet).then((im) => (SH.base[id] = im)).catch(() => null));
@@ -453,6 +466,32 @@
     return SH._p;
   };
   SH.has = (role) => SH.ready && !!SH.img[role];
+  SH.portrait = SH.portrait || {};
+  const portraitRole = {}; // role → recoloured portrait canvas (generated / palette helpers), cached per spec
+  /** v1.10.2: the cat's cool-pose portrait { img, a } — built-ins and plain pool cats use their own strip; recoloured
+   *  helpers recolour the orange pool cat's portrait the same way their sheet is recoloured; custom sheets: none */
+  SH.portraitFor = function (role) {
+    if (SH.portrait[role] && SH.manifest && SH.manifest.characters[role]) return SH.portrait[role];
+    const spec = SH.specs[role];
+    if (!spec) return null;
+    const sprite = spec.sprite || {};
+    if (sprite.kind === 'custom') return null;
+    const pal = sprite.palette && hexOk(sprite.palette.fur) ? sprite.palette : null;
+    if (sprite.kind !== 'generated' && !pal && sprite.id && SH.portrait[sprite.id]) return SH.portrait[sprite.id];
+    const base = SH.portrait['pool-orange'];
+    if (!base) return null;
+    const fur = (pal && pal.fur) || SH.paletteFor(role).fur;
+    const hit = portraitRole[role];
+    if (hit && hit.fur === fur) return hit.p;
+    const cv = document.createElement('canvas');
+    cv.width = base.img.width;
+    cv.height = base.img.height;
+    cv.getContext('2d').drawImage(base.img, 0, 0);
+    try { recolor(cv, fur); } catch (e) { /* tainted canvas (file://): plain portrait */ }
+    const p = { img: cv, a: base.a };
+    portraitRole[role] = { fur, p };
+    return p;
+  };
   SH.animImg = SH.animImg || {};
   SH.animDim = SH.animDim || {};
   /** v1.9.2: does this cat's sheet carry `name` itself (no idle fallback), with its own strip loaded when it has one? */
@@ -750,7 +789,23 @@
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.imageSmoothingEnabled = false;
     if (!SH.ready && !SH.failed) return;
-    const anim = (opts && opts.anim) || (opts && opts.dim ? 'exhausted' : 'idle');
+    let anim = (opts && opts.anim) || (opts && opts.dim ? 'exhausted' : 'idle');
+    if (anim === 'portrait') {
+      const p = SH.ready && SH.portraitFor(role);
+      if (p) {
+        const { a } = p;
+        const w = a.w || 32;
+        const h = a.h || 32;
+        const k = Math.max(1, Math.floor(Math.min(canvas.width / w, canvas.height / h)));
+        const f = (opts && opts.frame) != null ? opts.frame % a.frames : 0;
+        g.save();
+        if (opts && opts.dim) g.globalAlpha = 0.55;
+        g.drawImage(p.img, f * w, a.row * h, w, h, Math.floor((canvas.width - w * k) / 2), canvas.height - h * k, w * k, h * k);
+        g.restore();
+        return;
+      }
+      anim = 'idle';
+    }
     if (SH.has(role)) {
       const a = SH.anim(role, anim);
       const k = Math.max(1, Math.floor(Math.min(canvas.width, canvas.height) / 32));

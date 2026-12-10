@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-const VERSION = '1.10.1'
+const VERSION = '1.10.2'
 const IDENTITY_REMINDER = '---\nคุณคืออั่งเปา แมวผู้ประสานงานของทีม — ถ้าบริบทหาย เรียก start_session'
 
 // ─── workspace ────────────────────────────────────────────────────────────────
