@@ -227,7 +227,7 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 | Command | What it does |
 |---|---|
 | `aw init <name> [parent-dir] [--office\|--no-office] [--yes] [--lang th\|en] [--tool claude\|codex\|both] [--no-skills]` | Creates `workspace-<name>/` with `agents-workflow/` and a VS Code `.code-workspace`, from the bundled template (no network needed). Optionally installs the office, initialises a local git repository, and installs the agent skills from GitHub. |
-| `aw upgrade [path]` | Applies the template bundled with the installed package. Changed files are backed up to `.upgrade-backup-*`. `.claude/settings.json` is merged, not overwritten. If a newer package exists, it installs that and asks you to rerun. **Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state, `model-budget-policy.local.json`, `.office/` and `office/config.json`. |
+| `aw upgrade [path] [--dry-run] [--strict] [--rollback [<backup>]]` | Applies the template bundled with the installed package with a 3-way merge that keeps your edits and the team section of every file (see [Upgrading & customising](#upgrading--customising)). Changed files are backed up to `.upgrade-backup-*` (gitignored); a failure rolls back. `.claude/settings.json` is merged, not overwritten. If a newer package exists, it installs that and asks you to rerun. **Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state, `model-budget-policy.local.json`, `.office/` and `office/config.json`. |
 | `aw office [--workspace <p>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>\|none] [--rotate-token]` | Starts the office for the workspace you are in. `--clean-uploads [--older-than 7d]` removes Console uploads without starting the office. |
 | `aw spawn --role <r> --engine claude\|codex [--category <c>] --task "…" -- <cmd>` | Runs a persona CLI so it shows up in the office as a teammate of the calling session, with the model and effort of its [model table](#model-table) row. |
 | `aw ask --to <role>[@claude\|@codex] --task "…"` | Delegates through the bridge (`--category`, `--own`, `--source`, `--accept`, `--mode`, `--attach`, `--no-wait`, `--dry-run`, `--check <id>`, `--list`). |
@@ -237,6 +237,57 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 | `aw doctor` · `aw help` | Checks Node, Python, subscription logins, API-key variables and office wiring. `aw help` prints the full help. |
 
 ---
+
+## Upgrading & customising
+
+`aw upgrade` updates a workspace to the template bundled with the installed package without losing what your team changed. You do not need to learn a format: tell Angpao "add this rule" and it writes the rule in the right place (the workspace rules in `WORKFLOW.md`, `CLAUDE.md` and `AGENTS.md` tell it how).
+
+**What is merged.** Every package text file outside `office/` (`CLAUDE.md`, `AGENTS.md`, `WORKFLOW.md`, `persona/*.md`, `interconnect/*.md`, `.claude/agents/*.md`, the session skills, `.codex/**/*.toml`, `templates/project-runtime/*`) is merged three ways:
+
+- **base:** what aw wrote last time, stored in `.aw/baseline/<file>.base` with hashes in `.aw/manifest.json`;
+- **yours:** the file in the workspace;
+- **theirs:** the new package file, after the same transforms aw applies (English workspaces get English agent files and the Response-Language line).
+
+If only you changed a file, it is kept. If only the package changed it, it is updated. If both changed different lines, both changes are kept (`git merge-file`). An untouched workspace upgrade changes nothing and creates no backup. Line endings (CRLF), a UTF-8 BOM and the `model:` / `effort:` lines that `aw models --sync` owns never cause a difference or a conflict.
+
+Commit `.aw/` with the workspace (aw init and aw upgrade do), so a fresh clone still upgrades correctly. It holds text files only.
+
+**The team section.** Every package `.md` / `.toml` file ends with a team section:
+
+```markdown
+---
+
+<!-- local additions: write your team's rules, lessons and tweaks below this line — aw upgrade always keeps this part -->
+## Our team rules
+- ...
+```
+
+Everything from that marker (TOML: `# local additions: …`) to the end of the file belongs to you and is never changed. The first marker line outside a code fence or a TOML multi-line string counts; a `---` line right before it belongs to the section. Older hand-written markers such as `<!-- my-team local additions -->` are recognised too.
+
+**Conflicts.** When you and the package changed the same lines, `aw upgrade` keeps your file as it is, writes the new package version next to it as `<file>.aw-new` and a merge with conflict markers as `<file>.aw-merge` (both gitignored), records the package version as pending in `.aw/`, and prints a **NEEDS ATTENTION** summary. Ask Angpao to "resolve aw-new files": it merges each `.aw-new` into the file and runs `aw upgrade --resolve <file>`, which makes that package version the file's new base and removes the copies (it refuses a file that still has conflict markers). Deleting the copies by hand is not enough: without `--resolve` the next upgrade offers the same change again. The exit code stays 0; `--strict` exits with 2 while any conflict or `.aw-new` remains (for CI).
+
+**Files the package removed** are deleted if you never changed them, and kept (and reported) if you did. `.claude/settings.json` is merged as JSON. Other package files (scripts, `office/`, `model-budget-policy.json`) are replaced; your copy is in the backup.
+
+**Skills** (UI/UX Pro Max and the five agent-skills) are downloaded into a temporary folder first; if a download fails, nothing in the workspace changes. `.aw/skills.json` records what aw installed, so a refresh follows the same rules as package files: your edits are kept (both changed → `.aw-new`, resolved with `--resolve`), files you added and custom skills are never replaced or removed, and a custom skill in `.claude/skills/` is copied to `.agents/skills/` only where Codex has no copy yet. Every replaced or removed skill file is in the backup.
+
+**Language and tool stay as they are.** `aw upgrade --yes` keeps the workspace language (from `.aw/manifest.json`, else the office config or `WORKFLOW.md`) and its entrypoints (`CLAUDE.md` / `AGENTS.md`). Only an explicit `--lang` / `--tool` (or a prompt answer) changes them, and only an explicit tool choice removes the other runtime's entrypoint (with a backup).
+
+**The commit** holds only the paths aw changed: anything you had staged, other modified files and untracked files stay exactly as they were. aw's git calls run without hooks, fsmonitor, signing, pagers, and with repository clean/smudge filters switched off.
+
+**Model changes** go in `interconnect/model-budget-policy.local.json`, then `aw models --sync`. Never edit the model lines of the agent files.
+
+**Safety.**
+
+| Command | What it does |
+|---|---|
+| `aw upgrade --dry-run` | Prints the plan per file (new · updated · merged · conflict · kept yours · rescued · removed) and writes nothing. |
+| `aw upgrade` | Saves every file it changes in `.upgrade-backup-<time>/` (gitignored, with a journal) and writes atomically. Every path is checked first: never inside `.git/`, never through a symlink or junction, never outside the workspace (a package file replaced by a link is skipped and reported). If any step fails (including the model-table sync), it restores every file and exits non-zero. |
+| `aw upgrade --rollback [<backup>]` | Restores the latest (or the named) backup: the changed files, the previous `.aw/` baseline, and removes the files that upgrade added. Every target is validated before anything is written (a folder where a file belongs stops it), and the rollback is journaled itself: the state before it is kept in a new `<backup>-pre-rollback[-n]/` folder (never overwritten) and a failure puts every file back. |
+| `aw upgrade --resolve [<file>[,<file>…]]` | After merging an `.aw-new` by hand: records the package version as the file's base and removes `.aw-new` / `.aw-merge`. Without a file it resolves every pending conflict. Journaled and backed up like an upgrade. |
+
+**Workspaces from 1.10.0 or older** have no `.aw/` yet. The first upgrade looks at the last commit aw made (`init: fresh template …` / `upgrade: agents-workflow updated to bundled template …`), but trusts a file from it only when it is byte for byte (line endings and model lines aside) a version some released package wrote: `template/.aw-known-bases.json` lists short hashes of every package text file of every release (Thai and English), and the current version counts too. Old upgrades ran `git add .`, so such a commit may contain your edits; those files are reported as "not a released package version". Trusted files merge three ways. Every other file goes the conservative way: the team section is found by its marker (including the `---` + blank line + prefixed-marker form) and any other line that would be lost is moved into the team section under `moved here by aw upgrade <version> — please review` (TOML lines as comments), so nothing is dropped silently. The first upgrade then writes `.aw/`, and later upgrades are real 3-way merges.
+
+Maintainers: run `node scripts/gen-known-bases.mjs` before each release (it runs every tagged version's own `aw init` in Thai and English and hashes what it wrote) and commit `template/.aw-known-bases.json`.
 
 ## Workspace layout
 
@@ -257,6 +308,7 @@ workspace-my-app/
     ├── projects/task-log.jsonl      append-only task history
     ├── .claude/ · .agents/skills/ · .codex/config.toml
     ├── office/                      Virtual Office (only when installed)
+    ├── .aw/                         upgrade baseline + manifest (written by aw, commit it)
     └── .office/                     office runtime data, local only and gitignored
 ```
 
@@ -277,7 +329,7 @@ Every task has a category, and every agent Angpao starts gets the model and effo
 | `architecture` | cross-system decisions, high-risk changes | (ask for it) | `opus` / medium | `gpt-6.2-astra` / medium | premium |
 | `prose` | Thai or English drafting and editing | (ask for it) | `sonnet` / medium | `gpt-6.1-terra` / medium | economy |
 
-- **Change it any time.** Put the values you want in `interconnect/model-budget-policy.local.json` (deep-merged over the shared file, never overwritten by `aw upgrade`), for example `{"taskModels": {"research": {"claude": {"model": "haiku"}}}}`, then run `aw models --sync`. `aw models` prints the table this workspace really uses. Make model changes **only** there: `aw upgrade` resets hand edits to `.claude/agents/*` and `.codex/*` to the package files (a backup is kept) and then re-syncs them from the table. Merge rules: objects merge key by key, arrays replace, `null` overwrites (so `{"taskModels": null}` removes the table and `spawn.mjs` then refuses every spawn). Pointing an economy row at a pricier model in the local file keeps it economy, because that is your recorded choice.
+- **Change it any time.** Put the values you want in `interconnect/model-budget-policy.local.json` (deep-merged over the shared file, never overwritten by `aw upgrade`), for example `{"taskModels": {"research": {"claude": {"model": "haiku"}}}}`, then run `aw models --sync`. `aw models` prints the table this workspace really uses. Make model changes **only** there: `aw upgrade` resets hand edits to the model lines of `.claude/agents/*` and `.codex/*` and then re-syncs them from the table. Merge rules: objects merge key by key, arrays replace, `null` overwrites (so `{"taskModels": null}` removes the table and `spawn.mjs` then refuses every spawn). Pointing an economy row at a pricier model in the local file keeps it economy, because that is your recorded choice.
 - **Enforced on every dispatch path.** `aw spawn` / `office/bin/spawn.mjs`, `aw ask` and `scripts/agent_bridge.py` take `--category` (default: the role's category), inject `--model`/`--effort` (Claude) or `-m`/`model_reasoning_effort` (Codex) when the command has none, and refuse a command that sets a different model in any flag form, sets it twice, uses `--fallback-model` or a Codex profile, unless you give a reason (`--model-override "…"`, or `--model`/`--effort` with `--model-reason "…"`). `env claude …`, `npx codex …` and `.cmd`/`.exe` shims are checked too. A missing or broken table makes `spawn.mjs` refuse (fail closed). Overrides are recorded in the ledger; an unlisted model or an effort above the row counts as premium. `CLAUDE_CODE_SUBAGENT_MODEL` is removed from every worker env. Premium categories need a reason and count against `maxPremiumExecutionsPerTask`. There is no automatic fallback or escalation.
 - **Native agents follow the same table.** `.claude/agents/*.md` carry `model:` and `effort:`, `.codex/agents/<role>.toml` lock each Codex teammate's model (used with `spawn_agent` `agent_type`), and `.codex/config.toml` sets Angpao's Codex session (the `orchestration` row) and the default subagent model. Angpao also passes the Agent tool `model` explicitly.
 - One resolver in two languages reads the same files (`scripts/model_table.py`, `office/lib/models.mjs`); `python3 scripts/model_table.py --role phayu --engine codex [--category review]` prints one resolution as JSON.

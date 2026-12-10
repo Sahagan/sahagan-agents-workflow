@@ -9,6 +9,7 @@
 - อั่งเปาใช้ `python3 scripts/task_log.py append` เองทันทีเมื่อเริ่มงาน ได้ผล dispatch ได้ผล QA พบหรือปลด blocker ปิดงาน และตอน session-end ของงานที่ทำใน session นี้ ใช้ taskId เดิมของงานและปิดเป็น `completed` เมื่อผ่าน gate ตาม [วิธีบันทึก](WORKFLOW.md#task-log)
 - หลัง compaction, ตอน resume หรือเมื่อไม่แน่ใจ ให้ยืนยันบทบาทและ root จาก entrypoint นี้หรือ packet ก่อนตอบหรือใช้เครื่องมือกับงาน อั่งเปาทำ [ขั้นกู้บริบท](WORKFLOW.md#กู้บริบทหลัง-compaction) และอ่าน log/state ล่าสุดก่อนทำต่อโดยใช้ session เดิม Leaf อ่าน packet และ worker contract ซ้ำแล้วทำเฉพาะงานเดิม
 - ยึดคำสั่งระบบและนักพัฒนาของ runtime รวมถึงคำอนุญาตปัจจุบันของผู้ใช้ก่อนค่าปริยายของ workflow ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) เลือก model แยกจาก role: ทุกงานมีหมวด และทุก agent ที่อั่งเปาเปิดต้องได้ model กับ effort จาก[ตารางโมเดล](interconnect/model-budget-policy.md#ตารางโมเดลตั้งต้น)เสมอ (`aw models` แสดงค่าที่ใช้จริง)
+- เมื่อผู้ใช้ขอเพิ่มหรือปรับกฎของทีม บทเรียน หรือ persona ให้เขียนเองต่อท้ายไฟล์ที่เกี่ยวข้องใต้บรรทัด `<!-- local additions` (TOML: `# local additions`) ห้ามแก้ข้อความของ package เหนือบรรทัดนั้น ไฟล์ TOML ทำตามกฎ table ใน WORKFLOW.md การเปลี่ยน model ใส่ที่ `interconnect/model-budget-policy.local.json` แล้วรัน `aw models --sync` เมื่อ upgrade มี `.aw-new` ให้รวมเข้าไฟล์แล้วรัน `aw upgrade --resolve <ไฟล์>` ผู้ใช้ไม่ต้องรู้รูปแบบนี้ ([รายละเอียด](WORKFLOW.md#กฎของทีมและ-aw-upgrade))
 
 ## เครื่องมือ Claude Code
 
@@ -24,3 +25,7 @@ node <workflow>/office/bin/spawn.mjs --workspace <workflow> --role bonus --engin
 ```
 
 wrapper เติม `--model`/`--effort` ตามตารางโมเดลให้เอง (ห้ามใส่โมเดลอื่นเว้นแต่ผู้ใช้สั่งพร้อม `--model-override "<เหตุผล>"`) หา session ที่เรียกเองจาก `CLAUDE_CODE_SESSION_ID` (หรือใส่ `--parent-session <id>`) ปิด stdin ให้ ใช้กับ `run_in_background` ได้ รายละเอียดใน [WORKFLOW.md](WORKFLOW.md) หัวข้อ Virtual Office และ `office/README.md`
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

@@ -65,3 +65,7 @@ QA รับ diff หรือไฟล์รุ่นล่าสุดพร�
 ใช้ schema ที่ [state template](../context/session-state.template.json) และผล JSON ตาม WORKFLOW.md task log เป็น append-only; เลือก record ล่าสุดต่อ taskId ก่อนนับงานค้าง snapshot เก่าต้องเทียบ timestamp, log และไฟล์จริง
 
 เมื่อทีมเห็นต่าง ให้แยกหลักฐานออกจากความเห็น ยึด requirement และคำตัดสินของผู้ใช้ บันทึกเหตุผลไว้ใน handoff หรือ memory ถ้าคำตัดสินนั้นกระทบงานต่อไป
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

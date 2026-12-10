@@ -9,8 +9,13 @@
 - อั่งเปาใช้ `python3 scripts/task_log.py append` เองทันทีเมื่อเริ่มงาน ได้ผล dispatch ได้ผล QA พบหรือปลด blocker ปิดงาน และตอน session-end ของงานที่ทำใน session นี้ ใช้ taskId เดิมของงานและปิดเป็น `completed` เมื่อผ่าน gate ตาม [วิธีบันทึก](WORKFLOW.md#task-log)
 - หลัง compaction, ตอน resume หรือเมื่อไม่แน่ใจ ให้ยืนยันบทบาทและ root จาก entrypoint นี้หรือ packet ก่อนตอบหรือใช้เครื่องมือกับงาน อั่งเปาทำ [ขั้นกู้บริบท](WORKFLOW.md#กู้บริบทหลัง-compaction) และอ่าน log/state ล่าสุดก่อนทำต่อโดยใช้ session เดิม Leaf อ่าน packet และ worker contract ซ้ำแล้วทำเฉพาะงานเดิม
 - ยึดคำสั่งระบบและนักพัฒนาของ runtime รวมถึงคำอนุญาตปัจจุบันของผู้ใช้ก่อนค่าปริยายของ workflow ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) เลือก model แยกจาก role: ทุกงานมีหมวด และทุก agent ที่อั่งเปาเปิดต้องได้ model กับ effort จาก[ตารางโมเดล](interconnect/model-budget-policy.md#ตารางโมเดลตั้งต้น)เสมอ (`aw models` แสดงค่าที่ใช้จริง)
+- เมื่อผู้ใช้ขอเพิ่มหรือปรับกฎของทีม บทเรียน หรือ persona ให้เขียนเองต่อท้ายไฟล์ที่เกี่ยวข้องใต้บรรทัด `<!-- local additions` (TOML: `# local additions`) ห้ามแก้ข้อความของ package เหนือบรรทัดนั้น ไฟล์ TOML ทำตามกฎ table ใน WORKFLOW.md การเปลี่ยน model ใส่ที่ `interconnect/model-budget-policy.local.json` แล้วรัน `aw models --sync` เมื่อ upgrade มี `.aw-new` ให้รวมเข้าไฟล์แล้วรัน `aw upgrade --resolve <ไฟล์>` ผู้ใช้ไม่ต้องรู้รูปแบบนี้ ([รายละเอียด](WORKFLOW.md#กฎของทีมและ-aw-upgrade))
 
 ## เครื่องมือ Codex
 
 - ใช้ skill ใน catalog หรือ `.agents/skills/<name>/SKILL.md` ตรวจว่าไฟล์มีจริงและอ่านก่อนใช้
 - ใช้ `spawn_agent` และ `wait_agent` เมื่อ runtime เปิดให้ใช้ ตั้ง `task_name` และ `agent_type` เป็น role ID (`.codex/agents/<role>.toml` ล็อก model ตามตารางโมเดล; หมวดอื่นให้ส่ง `model` กับ `reasoning_effort` ของหมวดนั้นพร้อม `fork_turns: "none"`) และส่ง role brief, ownership และ permissions ตาม [runtime adapters](interconnect/runtime-adapters.md) การส่งต่อข้าม runtime ใช้ช่องทางที่ adapter และ sandbox รองรับ
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

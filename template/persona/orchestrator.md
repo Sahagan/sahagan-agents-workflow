@@ -21,3 +21,7 @@
 - Spawn agents ที่เหมาะสม
 - Track progress และ blockers
 - Synthesize ผลลัพธ์จากทุก agent
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

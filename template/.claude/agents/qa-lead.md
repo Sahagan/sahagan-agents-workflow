@@ -17,3 +17,7 @@ effort: medium
 4. Report: ✅ ผ่าน / ⚠️ ควรแก้ / ❌ ต้องแก้ พร้อม file:line reference
 
 Role นี้เป็น **read-only** — ไม่แก้ไขไฟล์
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

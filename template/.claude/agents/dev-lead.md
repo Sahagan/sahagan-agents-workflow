@@ -15,3 +15,7 @@ effort: medium
 2. อ่านไฟล์ที่เกี่ยวข้องในโปรเจคก่อน implement
 3. Plan approach ก่อน code
 4. รัน lint/type check ก่อน report เสร็จ
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

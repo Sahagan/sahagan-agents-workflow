@@ -65,7 +65,7 @@ export const LOCAL_ONLY_PATTERNS = [
   'context/agent-bridge-ledger.jsonl*',
   'context/agent-bridge.lock*',
 ];
-const GITIGNORE_HEADER = '# agents-workflow runtime data (local only: raw prompts, worker output, ledger, locks)';
+export const GITIGNORE_HEADER = '# agents-workflow runtime data (local only: raw prompts, worker output, ledger, locks)';
 const norm = (l) => l.trim().replace(/^\//, '').replace(/\/$/, '');
 
 // Missing patterns for this .gitignore text (a pattern counts as present with or without leading/trailing "/").

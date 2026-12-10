@@ -57,3 +57,7 @@ Co-authored-by: Phayu Dev Lead
 - ห้าม expose secrets ใน code
 - ห้าม implement UI โดยไม่บอกติ่มซำก่อน
 - ห้าม merge โดยไม่มี test coverage
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

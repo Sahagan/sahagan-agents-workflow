@@ -310,13 +310,15 @@ export const setTomlKey = (text, key, value, section = null) => {
   return lines.join(eol);
 };
 
-export const syncNative = (root, { dryRun = false } = {}) => {
+// writeFile(file, text): how a change is written (default fs.writeFileSync); `aw upgrade` passes its journal so the
+// sync is backed up and rolled back with the rest of the upgrade.
+export const syncNative = (root, { dryRun = false, writeFile = null } = {}) => {
   const { policy } = loadPolicy(root);
   if (!hasTable(policy)) return { changed: [], skipped: 'no taskModels table in the policy' };
   const changed = [];
   const write = (file, before, after) => {
     if (before === after) return;
-    if (!dryRun) fs.writeFileSync(file, after);
+    if (!dryRun) (writeFile || fs.writeFileSync)(file, after);
     changed.push(path.relative(root, file).split(path.sep).join('/'));
   };
   const rowFor = (role, engine) => {

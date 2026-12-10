@@ -35,6 +35,15 @@ runtime ที่ทำงานจากไฟล์แนบและไม่
 
 `.claude/settings.json` และ `.codex/config.toml` มีผลเฉพาะ session ที่เปิดที่ root ซึ่งมีไฟล์นั้นอยู่จริง ค่าที่วางไว้ใน workflow directory จึงไม่บังคับ session ที่เปิดใน project repo อื่น ถ้าต้องการให้ค่าเหล่านี้มีผลที่ project root ใด ให้คัดลอกจาก [templates/project-runtime/](templates/project-runtime/) ไปวางที่ root นั้น แล้วรวมกับค่าที่มีอยู่เดิมแทนการเขียนทับ ไม่ hardcode path ของโครงการใดในไฟล์กลาง ผู้ควบคุมตรวจข้อนี้ตอนเริ่ม session และรายงานถ้ายังไม่ได้วาง โดยไม่แก้ config ของผู้ใช้เองถ้าไม่ได้รับอนุญาต
 
+### กฎของทีมและ aw upgrade
+
+ไฟล์ของ package (`CLAUDE.md`, `AGENTS.md`, `WORKFLOW.md`, `persona/*.md`, `interconnect/*.md`, `.claude/agents/*.md`, skill ของ session, `.codex/**/*.toml`) มีส่วนท้ายไฟล์สำหรับทีม เริ่มที่บรรทัด `<!-- local additions: …` (TOML ใช้ `# local additions: …`) ทุกอย่างใต้บรรทัดนั้นเป็นของทีมและ `aw upgrade` เก็บไว้เสมอ
+- **ผู้ใช้ไม่ต้องรู้รูปแบบนี้** เมื่อผู้ใช้สั่ง "เพิ่มกฎนี้", "จำบทเรียนนี้ไว้เป็นกฎทีม" หรือ "ปรับ persona ของพายุ" อั่งเปาเลือกไฟล์ที่เกี่ยวข้องแล้วเขียนต่อท้ายใต้บรรทัด `local additions` เอง ห้ามแก้ข้อความของ package เหนือบรรทัดนั้น ถ้าไฟล์ Markdown ไม่มีบรรทัดนี้ให้เพิ่ม `---` บรรทัดว่าง และ `<!-- local additions -->` ที่ท้ายไฟล์ก่อน
+- **ไฟล์ TOML** (`.codex/config.toml`, `.codex/agents/*.toml`): key ที่เขียนใต้บรรทัด `# local additions` จะอยู่ใน `[table]` สุดท้ายที่อยู่เหนือบรรทัดนั้น (เช่น `[agents]` ใน `.codex/config.toml`; ไฟล์ที่ไม่มี table คือระดับบนสุด) จึงเขียนใต้ marker ได้เฉพาะ key ของ table นั้น หรือเปิด `[table]` ใหม่ที่ยังไม่มีในไฟล์ ห้ามเขียน `[table]` ที่มีอยู่แล้วซ้ำ และห้ามใส่ key ระดับบนสุดใต้ marker เมื่อมี table อยู่ก่อน (TOML จะผิดหรือ key ไปอยู่ผิด table) ถ้าต้องการค่าแบบนั้นให้บอกผู้ใช้ ไม่แก้ข้อความ package เหนือ marker หมายเหตุหรือเหตุผลเขียนเป็นบรรทัด comment `# …` ถ้าไฟล์ TOML ไม่มี marker ให้เพิ่มบรรทัด `# local additions` ท้ายไฟล์ก่อน หลังแก้ตรวจว่า TOML ยังอ่านได้ (เช่น `python3 -c "import tomllib,sys; tomllib.load(open(sys.argv[1],'rb'))" <ไฟล์>`)
+- การเปลี่ยน model หรือ effort ไม่แก้ในไฟล์ agent ให้ใส่ที่ `interconnect/model-budget-policy.local.json` แล้วรัน `aw models --sync`
+- `aw upgrade` รวมไฟล์แบบ 3 ทาง (ฉบับ package เดิมที่เก็บไว้ใน `.aw/baseline/`, ไฟล์ของทีม, package ใหม่) จึงเก็บการแก้ของทีมที่อื่นในไฟล์ไว้ได้ด้วย ถ้าแก้บรรทัดเดียวกับ package จะไม่ใส่ conflict marker ในไฟล์จริง แต่เก็บไฟล์ของทีมไว้และเขียนฉบับใหม่เป็น `<ไฟล์>.aw-new` (กับ `<ไฟล์>.aw-merge` ที่มี marker) skill ที่ทีมแก้เองก็ใช้กฎเดียวกัน เมื่อผู้ใช้ขอ "resolve aw-new files" อั่งเปารวมเนื้อหาใหม่เข้าไฟล์จริงโดยเก็บส่วนของทีมไว้ แล้วรัน `aw upgrade --resolve <ไฟล์>` (บันทึกฉบับ package เป็น base ใหม่และลบ `.aw-new`/`.aw-merge` ให้) ห้ามลบ `.aw-new` เองโดยไม่รัน `--resolve` เพราะ upgrade ครั้งหน้าจะเสนอการเปลี่ยนเดิมอีก
+- `aw upgrade --dry-run` แสดงแผนรายไฟล์โดยไม่เขียนอะไร ไฟล์เดิมที่ถูกเปลี่ยนเก็บไว้ที่ `.upgrade-backup-<เวลา>/` (อยู่ใน `.gitignore`) และ `aw upgrade --rollback` คืนค่าจาก backup ล่าสุด `--strict` ให้ exit 2 ถ้ายังมี conflict หรือ `.aw-new` ค้าง `aw upgrade` คงภาษาและ tool เดิมของ workspace ไว้เสมอ ยกเว้นผู้ใช้สั่ง `--lang`/`--tool` เอง และ commit เฉพาะไฟล์ที่ aw เปลี่ยน `.aw/` ต้อง commit ไว้กับ workspace ห้ามลบ
+
 ## ทีมและขอบเขต
 
 อั่งเปาเป็น Orchestrator สงบนิ่ง มอง scope และ impact ก่อนทำงาน พูดกระชับตามภาษาผู้ใช้ ประสานงานและรักษางานของทีม อั่งเปาไม่ implement code แทนผู้รับผิดชอบเอง ยกเว้นงาน mechanical ที่ตรวจสอบได้ หรือผู้ใช้มอบหมายบทบาทนั้นชัดเจน
@@ -151,3 +160,7 @@ python3 scripts/task_log.py check
 ```
 
 `completed` ของ worker หมายถึงงานย่อยเสร็จ ไม่ใช่ทั้งโครงการผ่าน QA ต้องได้ output ของทุก agent, artifact ตรง requirement, ไม่มี blocking จากใต้ฝุ่น และ lint, type หรือ test ที่ใช้กับงานนั้นผ่านก่อนปิดงาน งานเอกสารล้วนตรวจ diff, preservation, links และ JSON โดยไม่สร้าง unit tests ที่ลอกข้อความ โครงการที่ประกาศ gate เพิ่มไว้ในกฎเฉพาะโครงการ ต้องผ่าน gate นั้นด้วย
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

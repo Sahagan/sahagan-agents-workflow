@@ -83,3 +83,7 @@ office:
 - `pool-khaomanee`
 - `pool-siamese`
 - `pool-mainecoon`
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

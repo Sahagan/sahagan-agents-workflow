@@ -77,3 +77,7 @@
 - ห้าม skip ไฟล์ที่เกี่ยวข้อง
 - ห้าม review แบบ superficial — ต้องอ่าน code จริง
 - ห้าม modify code (read-only role)
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

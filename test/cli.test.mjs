@@ -97,6 +97,11 @@ test('aw upgrade installs the shared session protocol and preserves existing wor
       fs.writeFileSync(path.join(wf, file), content);
     }
     fs.unlinkSync(path.join(wf, 'scripts/task_log.py'));
+    // 1.10.1: a workspace from before the baseline — the previous package files are what aw committed last
+    fs.rmSync(path.join(wf, '.aw'), { recursive: true, force: true });
+    const git = (...a) => spawnSync('git', a, { cwd: wf, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } });
+    git('add', '-A');
+    assert.equal(git('commit', '-q', '-m', 'upgrade: agents-workflow updated to bundled template v1.4.0').status, 0);
     const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
     assert.equal(up.status, 0, up.stderr);
     assert.ok(fs.existsSync(path.join(wf, 'scripts/task_log.py')));

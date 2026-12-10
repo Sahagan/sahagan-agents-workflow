@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-10
+
+### Added
+- **3-way merge on `aw upgrade`.** Package text files (every `.md` / `.toml` of the template outside `office/`) are merged with base = what aw wrote last time, yours = the workspace file, theirs = the new package (`git merge-file --diff3`, no shell). Your edits anywhere in a file survive a package change elsewhere; an untouched workspace upgrade is a true no-op (no rewrite, no backup folder).
+- **Baseline.** `aw init` and every successful `aw upgrade` write `.aw/baseline/<file>.base` (exactly what aw wrote, after the language and agent-name transforms) and `.aw/manifest.json` (`packageVersion`, `lang`, `createdAt`, `updatedAt`, per-file `sha256` + `transform`). `.aw/` is committed with the workspace so a fresh clone upgrades correctly. Bases carry a `.base` suffix so no runtime loads them as a nested `CLAUDE.md` / `SKILL.md`. A base whose hash does not match the manifest is not trusted.
+- **Team section in every package file.** Each package `.md` / `.toml` ends with `---` + `<!-- local additions: … -->` (TOML `# local additions: …`), Thai or English by workspace language. Everything from the first marker outside a code fence / TOML multi-line string to the end of the file is the team's and is always kept.
+- **The workflow knows the format.** `WORKFLOW.md` (new section "กฎของทีมและ aw upgrade"), the core of `CLAUDE.md` / `AGENTS.md`, the worker contract and the session-end skill tell Angpao and the workers to write team rules, lessons and persona tweaks in the team section, never above it, and model changes in `model-budget-policy.local.json` + `aw models --sync`. The user just says "add this rule".
+- **Conflicts never land in the live file.** The user's file is kept; the package version is written as `<file>.aw-new` and the merge with markers as `<file>.aw-merge` (both gitignored); a NEEDS ATTENTION summary names them with the hint "resolve aw-new files". A conflicted file keeps its previous base until resolved. Exit code 0; `--strict` exits 2 while a conflict remains.
+- **`aw upgrade --dry-run`** prints the per-file plan (new · updated · merged · conflict · kept yours · rescued · removed · kept although removed from the package) and writes nothing (no self-update, no commit).
+- **`aw upgrade --rollback [<backup>]`** restores the latest (or the named) upgrade backup from its journal: changed files, the previous `.aw/` baseline, and removes the files the upgrade added. The state before the rollback is kept in `<backup>-pre-rollback/`.
+- **Automatic rollback.** Every file the upgrade touches (incl. model sync, office hooks, `.gitignore`, the baseline) is snapshotted first; any error restores all of them, removes the backup folder and exits 1. Writes are atomic (temp file + rename).
+- Files removed from the package: deleted when untouched, kept and reported when the team changed them.
+- `.upgrade-backup-*/`, `*.aw-new`, `*.aw-merge` and `*.aw-tmp-*` are added to the workspace `.gitignore`; already committed backups get a `git rm -r --cached .upgrade-backup-*` hint (never run).
+- README "Upgrading & customising".
+
+### Changed
+- Backups hold only the files that really changed, plus `aw-backup.json` (changed / added lists), and are created only when something changes.
+- The language pass is part of rendering: init and upgrade write each package file once, already in the workspace language.
+
+### Fixed
+- `--lang en` workspaces: every upgrade listed ~17 files as changed and made a new backup, because the template was compared before the Response-Language directive was added.
+- The `model:` / `effort:` / Codex model lines owned by `aw models --sync` are masked on all three sides, so a local override or a new package default never conflicts and the override survives.
+- Line endings and BOM: the merged file keeps the workspace file's style (CRLF / LF, BOM) as a whole; a pristine CRLF checkout counts as unchanged.
+- Marker detection ignores code fences and TOML multi-line strings.
+
+### Security & safety (review round 2)
+- **Skills refresh never loses your files.** Both skill repositories are cloned into a temp dir first; a failed clone leaves every skill as it was. `.aw/skills.json` records what aw installed; refresh rules match package files (yours kept; both changed → `.aw-new`; dropped upstream → removed only if untouched). Untracked files in a vendor skill and custom skills are never replaced or removed; the Codex mirror only adds missing files. The clone's `.git` is never copied. All skill writes are journaled (backup + rollback).
+- **Rollback is validated and atomic.** Every target (path, type, containment) and every backup source is checked before anything is written; a folder where a file belongs stops it with "Nothing was changed". The rollback runs through the journal: a unique `<backup>-pre-rollback[-n]/` per invocation (an earlier copy is never overwritten) and automatic restore on failure.
+- **Path containment.** One check (`safeRel`) for manifest keys, journal, backup, rollback and resolve paths: plain relative paths only, never `.git/` at any depth, `.aw/` and backups only where aw writes them, no symlink or junction on the way. Invalid manifest keys are ignored and reported; a package file replaced by a symlink is skipped and reported.
+- **Legacy git base is verified.** A file from the last "upgrade:" / "init:" commit is trusted only if its hash is in `template/.aw-known-bases.json` (every released version, th + en, generated by `scripts/gen-known-bases.mjs` from each tag's own `aw init`) or equals the current render; otherwise the marker + rescue path is used and the file is reported.
+- **Exact marker detection.** A real TOML string lexer (basic / literal / multi-line, `\` escapes such as `\"""`, up to two extra closing quotes, comments); Markdown fences close only with the same character, at least as long, and nothing after it.
+- **`aw upgrade --resolve [<file>…]`.** Records the package version a conflict was about (kept as pending in `.aw/baseline/<file>.new`) as the new base and removes the copies; refuses files with conflict markers. `--strict` now fails on any `.aw-new` / `.aw-merge` in the workspace, not only on new conflicts. Copies of a recorded conflict that merges cleanly later are removed automatically.
+- **No partial upgrade.** `.gitignore`, office hooks and config, the settings merge, office install, skills and the model-table sync all write through the journal; the backup exists from the first write; a model-sync failure now fails and rolls back the upgrade (it was swallowed). `office/lib/models.mjs` `syncNative` takes a `writeFile` option for this.
+- **Scoped commit.** The upgrade commit contains only the paths aw changed (`git commit --only` with NUL pathspecs, ignored paths skipped); staged work, other modified files and untracked files are left as they were. aw's git calls also disable commit/tag signing and repository clean/smudge filters.
+- **Workspace settings kept.** `--yes` (and Enter at the prompts) keeps the workspace language and tool set; only an explicit `--tool` removes the other runtime's entrypoint (with a backup).
+- `WORKFLOW.md`: TOML rule for the team section (keys belong to the last `[table]` above the marker; new tables only; no repeated headers; notes as comments; how to add a missing TOML marker), and the `--resolve` step for Angpao.
+
+### Migration
+- Workspaces from 1.10.0 or older have no `.aw/`. The first upgrade recovers the base from the newest commit aw made (`init: fresh template …` / `upgrade: agents-workflow updated to bundled template …`) and merges three ways. Without such a commit, team blocks are found by marker (atlas-style `---` + blank line + `<!-- <prefix> local additions … -->` is recognised) and every other line that would be lost is moved into the team section under `moved here by aw upgrade <version> — please review` (TOML lines as comments). Either way the first upgrade writes `.aw/`; commit it.
+
 ## [1.10.0] - 2026-12-10
 
 ### Added

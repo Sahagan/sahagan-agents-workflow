@@ -16,3 +16,7 @@ effort: medium
 3. ดู existing components ใน project ก่อน create ใหม่
 4. ตรวจสอบ design tokens ที่ project ใช้
 5. Implement ตาม accessibility checklist ใน persona
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

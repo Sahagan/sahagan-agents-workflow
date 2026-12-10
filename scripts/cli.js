@@ -3,7 +3,8 @@
  * agents-workflow CLI
  * Usage:
  *   aw init <project-name> [workspace-parent-dir] [--office|--no-office] [--yes] [--lang th|en] [--tool claude|codex|both] [--no-skills]
- *   aw upgrade [agents-workflow-path] [--office|--no-office] [--yes] [--lang th|en] [--tool …] [--no-skills] [--no-self-update]
+ *   aw upgrade [agents-workflow-path] [--office|--no-office] [--yes] [--lang th|en] [--tool …] [--no-skills] [--no-self-update] [--dry-run] [--strict]
+ *   aw upgrade [agents-workflow-path] --rollback [<backup>]  |  aw upgrade --resolve [<file>[,<file>…]]
  *   aw office [--workspace <path>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>|none] [--rotate-token]
  *   aw office --clean-uploads [--older-than 7d]
  *   aw office --folders | --allow <folder> [--read|--write] | --disallow <folder>
@@ -14,8 +15,9 @@
  */
 
 const { execSync, spawn, spawnSync } = require('child_process')
-const { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, readdirSync, statSync, lstatSync, realpathSync } = require('fs')
-const { join, resolve, dirname, sep } = require('path')
+const { existsSync, mkdirSync, writeFileSync, readFileSync, rmSync, cpSync, readdirSync, statSync, lstatSync, realpathSync, renameSync, chmodSync, mkdtempSync, rmdirSync } = require('fs')
+const { join, resolve, dirname, basename, relative, isAbsolute, sep } = require('path')
+const { createHash } = require('crypto')
 const { pathToFileURL } = require('url')
 const readline = require('readline')
 const os = require('os')
@@ -26,8 +28,8 @@ const UXUI_SKILL_REPO       = 'https://github.com/nextlevelbuilder/ui-ux-pro-max
 const ADDYOSMANI_SKILL_REPO = 'https://github.com/addyosmani/agent-skills.git'
 
 // Flags may appear anywhere; positional arguments keep their old meaning.
-const BOOL_FLAGS  = ['office', 'no-office', 'yes', 'no-skills', 'no-self-update', 'no-open', 'install', 'uninstall-hooks', 'clean-uploads', 'dry-run', 'help', 'version', 'folders', 'read', 'write', 'rotate-token']
-const VALUE_FLAGS = ['lang', 'tool', 'workspace', 'port', 'font', 'older-than', 'draw', 'allow', 'disallow']
+const BOOL_FLAGS  = ['strict', 'office', 'no-office', 'yes', 'no-skills', 'no-self-update', 'no-open', 'install', 'uninstall-hooks', 'clean-uploads', 'dry-run', 'help', 'version', 'folders', 'read', 'write', 'rotate-token']
+const VALUE_FLAGS = ['lang', 'tool', 'workspace', 'port', 'font', 'older-than', 'draw', 'allow', 'disallow', 'rollback', 'resolve']
 
 function parseCli(argv) {
   const out = { positional: [], flags: {}, passthrough: argv.slice(1) }
@@ -40,7 +42,7 @@ function parseCli(argv) {
     // Keep missing --font and --draw values so the office command can report the usage error.
     else if (VALUE_FLAGS.includes(key)) {
       const missing = inline === undefined && (argv[i + 1] === undefined || argv[i + 1].startsWith('--'))
-      out.flags[key] = inline !== undefined ? inline : missing ? (['font', 'draw', 'allow', 'disallow'].includes(key) ? true : undefined) : argv[++i]
+      out.flags[key] = inline !== undefined ? inline : missing ? (['font', 'draw', 'allow', 'disallow', 'rollback', 'resolve'].includes(key) ? true : undefined) : argv[++i]
     }
     else out.flags[key] = inline !== undefined ? inline : true
   }
@@ -301,7 +303,8 @@ function isNewer(latest, current) {
 // r19 (QA r18 ❌ flaky ENOTEMPTY): automatic maintenance / gc are off too — git ≥ 2.4x may detach a background
 // maintenance run after a commit that keeps writing .git/objects after `aw` returned.
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.editor=false',
-  '-c', 'diff.external=', '-c', 'core.sshCommand=false', '-c', 'safe.bareRepository=explicit', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0']
+  '-c', 'diff.external=', '-c', 'core.sshCommand=false', '-c', 'safe.bareRepository=explicit', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
+  '-c', 'commit.gpgSign=false', '-c', 'tag.gpgSign=false']
 function gitEnv() {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (/^GIT_/.test(k) && !/^GIT_(CONFIG_GLOBAL|AUTHOR_|COMMITTER_)/.test(k)) delete env[k]
@@ -362,7 +365,7 @@ function isUserData(relPath) {
 const isOfficePath = relPath => relPath.replace(/\\/g, '/').startsWith('office/')
 const isRuntimeJunk = relPath => /(^|\/)(__pycache__|node_modules)(\/|$)|\.pyc$|\.DS_Store$/.test(relPath.replace(/\\/g, '/'))
 // Package-development tools (sprite generator + preview.png, r20 layout generator): never copied into a workspace or published
-const isDevOnly = relPath => /^(office\/)?tools(\/|$)/.test(relPath.replace(/\\/g, '/'))
+const isDevOnly = relPath => /^(office\/)?tools(\/|$)/.test(relPath.replace(/\\/g, '/')) || relPath.replace(/\\/g, '/') === KNOWN_BASES_FILE
 
 // ─── Virtual Office (template/office/) ────────────────────────────────────────
 
@@ -378,11 +381,625 @@ function readJsonSafe(file, fallback) {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return fallback }
 }
 
+// Every workspace write of init / upgrade goes through a writer: fsWriter (init, plain atomic writes) or the upgrade
+// journal (snapshot + durable backup + rollback). Both: write(rel, buf, mode) · remove(rel).
+function fsWriter(root) {
+  return {
+    write: (rel, buf, mode) => writeAtomic(join(root, safeRel(root, rel, { allowAw: true })), buf, mode),
+    remove: rel => rmSync(join(root, safeRel(root, rel, { allowAw: true })), { force: true }),
+  }
+}
+const writeJson = (w, rel, value) => w.write(rel, Buffer.from(JSON.stringify(value, null, 2) + '\n'))
+
 // Keep local-only runtime data out of git for EVERY workspace (office or not): .office/, raw task packets,
-// raw worker output, the bridge ledger and its locks. Single source of truth: office/lib/paths.mjs.
-async function ensureWorkspaceGitignore(dir) {
-  const { ensureGitignore } = await importEsm(join(OFFICE_SRC, 'lib', 'paths.mjs'))
-  return ensureGitignore(dir)
+// raw worker output, the bridge ledger and its locks (office/lib/paths.mjs), plus the upgrade backups and
+// conflict copies (1.10.1).
+async function ensureWorkspaceGitignore(dir, w = fsWriter(dir)) {
+  const { missingGitignore, GITIGNORE_HEADER } = await importEsm(join(OFFICE_SRC, 'lib', 'paths.mjs'))
+  const file = join(dir, '.gitignore')
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  let next = text
+  const append = (header, lines) => {
+    if (!lines.length) return
+    next = `${next}${next && !next.endsWith('\n') ? '\n' : ''}${next.includes(header) ? '' : `${header}\n`}${lines.join('\n')}\n`
+  }
+  const runtime = missingGitignore(text)
+  append(GITIGNORE_HEADER, runtime)
+  const have = new Set(next.split(/\r?\n/).map(l => l.trim().replace(/^\//, '').replace(/\/$/, '')))
+  const ours = AW_IGNORES.filter(p => !have.has(p.replace(/\/$/, '')))
+  append('# aw upgrade: backups and conflict copies (local only; .aw/ itself is committed)', ours)
+  if (next !== text) w.write('.gitignore', Buffer.from(next, 'utf8'))
+  return [...runtime, ...ours]
+}
+const BACKUP_IGNORE = '.upgrade-backup-*/'
+// conflict copies written next to a file by aw upgrade, and a write that was interrupted
+const AW_IGNORES = [BACKUP_IGNORE, '*.aw-new', '*.aw-merge', '*.aw-tmp-*']
+
+// .gitignore does not untrack backups that an older version already committed: print the command, never run it.
+function warnTrackedBackups(dir) {
+  const r = gitRun(['ls-files', '--', '.upgrade-backup-*'], dir)
+  const tracked = r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  if (!tracked.length) return
+  console.log(`\n⚠️  ${tracked.length} file(s) under .upgrade-backup-* are already committed. .gitignore does not untrack them. To stop tracking (files stay on disk), run:`)
+  console.log('   git rm -r --cached .upgrade-backup-*')
+}
+
+// ─── Upgrade engine (1.10.1): baseline, 3-way merge, team sections ────────────
+// Package-owned text files (MERGE_KINDS: every .md / .toml of the template outside office/ and user data) are merged
+// three ways on `aw upgrade`: base = what aw wrote last time (.aw/baseline/<rel>.base, committed with the workspace),
+// ours = the workspace file, theirs = the new package file. All three are compared after the same transforms aw
+// applies (language directive, English agent files, model/effort lines owned by `aw models --sync`), with BOM and
+// CRLF normalised, so an untouched workspace upgrade is a true no-op. Every other package file is package-owned and
+// replaced as before (with a backup); .claude/settings.json keeps its JSON merge.
+// The team section: everything from the first `<!-- local additions` (md) / `# local additions` (toml) line outside a
+// code fence / TOML multi-line string to the end of the file (with a `---` line right before it) is always the user's.
+
+const AW_DIR = '.aw'
+const AW_BASELINE = `${AW_DIR}/baseline`
+const AW_MANIFEST = `${AW_DIR}/manifest.json`
+const AW_BASE_SUFFIX = '.base' // `.aw/baseline/CLAUDE.md` would be loaded as a nested CLAUDE.md / SKILL.md by the runtimes
+const AW_JOURNAL = 'aw-backup.json'
+const KNOWN_BASES_FILE = '.aw-known-bases.json' // package metadata in template/, never copied into a workspace
+const AW_SKILLS = `${AW_DIR}/skills.json`
+const BACKUP_PREFIX = '.upgrade-backup-'
+const CONFLICT_SUFFIXES = ['.aw-new', '.aw-merge']
+const posix = p => String(p).replace(/\\/g, '/')
+
+// Every path aw reads, writes or removes in a workspace (template files, manifest keys, journal / backup entries,
+// rollback and resolve targets) must be a plain relative path: no absolute / drive / UNC, no '', '.' or '..'
+// segment, no NUL; never in .git (any depth); .aw/ and backup folders only where aw itself allows them; and no
+// symlink or junction on the way (lstat of every existing component), so it cannot leave the workflow root.
+class PathError extends Error {}
+function safeRel(root, rel, { allowAw = false, allowBackup = false } = {}) {
+  const n = typeof rel === 'string' ? rel.replace(/\\/g, '/') : ''
+  const segs = n.split('/')
+  if (!n || n.includes('\0') || n.startsWith('/') || /^[A-Za-z]:/.test(n) || segs.some(s => s === '' || s === '.' || s === '..')) throw new PathError(`unsafe path ${JSON.stringify(String(rel))}: not a plain workspace-relative path`)
+  if (segs.some(s => s.toLowerCase() === '.git')) throw new PathError(`unsafe path ${JSON.stringify(n)}: inside .git`)
+  const top = segs[0].toLowerCase()
+  if (top === AW_DIR && !allowAw) throw new PathError(`unsafe path ${JSON.stringify(n)}: .aw/ is written by aw only`)
+  if (top.startsWith(BACKUP_PREFIX) && !allowBackup) throw new PathError(`unsafe path ${JSON.stringify(n)}: inside an upgrade backup`)
+  let cur = root
+  for (const s of segs) {
+    cur = join(cur, s)
+    let st
+    try { st = lstatSync(cur) } catch { break } // the rest does not exist yet
+    if (st.isSymbolicLink()) throw new PathError(`unsafe path ${JSON.stringify(n)}: a symlink or junction on the way`)
+  }
+  return n
+}
+const isSafeRel = (root, rel, opts) => { try { safeRel(root, rel, opts); return true } catch { return false } }
+
+// The team-section marker each package md/toml file ships with (the template is Thai; English workspaces get the
+// English line). Detection only needs the `local additions` token, so both languages and older hand-written markers
+// such as `<!-- my-team local additions — … -->` are recognised.
+const TEAM_MARK = {
+  md: {
+    th: '<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->',
+    en: "<!-- local additions: write your team's rules, lessons and tweaks below this line — aw upgrade always keeps this part -->",
+  },
+  toml: {
+    th: '# local additions: ค่าของทีมเขียนต่อใต้บรรทัดนี้ (อยู่ใน [table] สุดท้ายด้านบน ถ้ามี) — aw upgrade เก็บส่วนนี้ไว้เสมอ',
+    en: "# local additions: your team's settings go below this line (they belong to the last [table] above, if any) — aw upgrade always keeps this part",
+  },
+}
+const MARK_RE = { md: /^<!--[ \t]*(?:[\w.-]+[ \t]+){0,2}local additions\b/, toml: /^#[ \t]*(?:[\w.-]+[ \t]+){0,2}local additions\b/ }
+
+// md / toml outside office/ (office code is never user-edited) — .claude/settings.json is JSON and merged elsewhere.
+function mergeKind(relPath) {
+  const n = posix(relPath)
+  if (n.startsWith('office/') || isUserData(n) || isRuntimeJunk(n) || isDevOnly(n)) return null
+  if (n.endsWith('.md')) return 'md'
+  if (n.endsWith('.toml')) return 'toml'
+  return null
+}
+
+// BOM + line endings: compared and merged as LF text, written back in the workspace file's own style.
+function decodeText(buf) {
+  let text = buf.toString('utf8')
+  const bom = text.charCodeAt(0) === 0xfeff
+  if (bom) text = text.slice(1)
+  const crlf = (text.match(/\r\n/g) || []).length
+  const lf = (text.match(/\n/g) || []).length - crlf
+  return { text: text.replace(/\r\n/g, '\n'), bom, eol: crlf > lf ? '\r\n' : '\n' }
+}
+const encodeText = (text, style) => Buffer.from((style.bom ? '﻿' : '') + (style.eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text), 'utf8')
+
+// Iterate the lines of LF text with "is this line inside a code fence / frontmatter / TOML multi-line string".
+// TOML: which lines START inside a multi-line string (""" basic with \ escapes, ''' literal). A small lexer of the
+// string forms (single-line basic with escapes, literal, multi-line with up to two extra closing quotes, comments),
+// so an escaped quote such as \""" never ends a string early.
+function tomlInsideLines(text) {
+  const inside = []
+  let state = null // null | '"""' | "'''"
+  for (const line of text.split('\n')) {
+    inside.push(state !== null)
+    let i = 0
+    while (i < line.length) {
+      if (state) {
+        const q = state[0]
+        if (state === '"""' && line[i] === '\\') { i += 2; continue }
+        if (line.startsWith(state, i)) {
+          let j = i + 3
+          for (let extra = 0; extra < 2 && line[j] === q; extra++) j++ // """"" = two quotes of content + the delimiter
+          state = null
+          i = j
+          continue
+        }
+        i++
+        continue
+      }
+      const c = line[i]
+      if (c === '#') break
+      if (line.startsWith('"""', i) || line.startsWith("'''", i)) { state = line.slice(i, i + 3); i += 3; continue }
+      if (c === '"') { i++; while (i < line.length && line[i] !== '"') i += line[i] === '\\' ? 2 : 1; i++; continue }
+      if (c === "'") { i++; while (i < line.length && line[i] !== "'") i++; i++; continue }
+      i++
+    }
+  }
+  return inside
+}
+
+// Iterate the lines of LF text with "is this line inside a code fence / frontmatter (md) or a multi-line string (toml)".
+// Markdown fences follow CommonMark: ``` or ~~~ (3+, up to 3 spaces indent) closed only by the same character, at
+// least as long, with nothing but spaces after it.
+function* scanLines(text, kind) {
+  const lines = text.split('\n')
+  const tomlInside = kind === 'toml' ? tomlInsideLines(text) : null
+  let offset = 0
+  let fence = null
+  let front = kind === 'md' && lines[0] === '---'
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const start = offset
+    offset += line.length + 1
+    let inside
+    if (kind === 'md') {
+      inside = Boolean(fence) || front
+      if (front) { if (i > 0 && /^---[ \t]*$/.test(line)) front = false }
+      else if (fence) {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+        if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null
+      } else {
+        const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+        if (open && !(open[1][0] === '`' && open[2].includes('`'))) { fence = open[1]; inside = true }
+      }
+    } else inside = tomlInside[i]
+    yield { i, line, start, inside }
+  }
+}
+
+// -> { above, block } where block (or null) runs from the team marker (plus a `---` line right before it) to EOF.
+function splitTeam(text, kind) {
+  let sep = -1
+  for (const { line, start, inside } of scanLines(text, kind)) {
+    if (inside) { sep = -1; continue }
+    if (MARK_RE[kind].test(line)) {
+      const at = sep >= 0 ? sep : start
+      return { above: text.slice(0, at), block: text.slice(at) }
+    }
+    if (kind === 'md' && /^---[ \t]*$/.test(line)) sep = start
+    else if (line.trim() !== '') sep = -1
+  }
+  return { above: text, block: null }
+}
+
+// model / effort lines that `aw models --sync` owns: masked before comparing or merging so they never conflict, and
+// restored from the workspace file (then re-synced from the model table after the upgrade).
+const OWNED_KEYS_TOML = /^(model|model_reasoning_effort|default_subagent_model|default_subagent_reasoning_effort)[ \t]*=.*$/
+const OWNED_KEYS_MD = /^(model|effort):.*$/
+const OWNED_MASK = ' \u27e6aw-synced\u27e7'
+function ownedRule(relPath) {
+  const n = posix(relPath)
+  if (/^\.claude\/agents\/[^/]+\.md$/.test(n)) return { re: OWNED_KEYS_MD, frontmatter: true }
+  if (/^\.codex\/.+\.toml$/.test(n)) return { re: OWNED_KEYS_TOML, frontmatter: false }
+  return null
+}
+function maskOwned(text, relPath) {
+  const rule = ownedRule(relPath)
+  const values = {}
+  if (!rule) return { text, values }
+  const lines = text.split('\n')
+  let eligible
+  if (rule.frontmatter) {
+    // YAML frontmatter only (the body may quote `model:` lines)
+    const end = lines[0] === '---' ? lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l)) : -1
+    eligible = i => i > 0 && i < end
+  } else {
+    const inside = tomlInsideLines(text)
+    eligible = i => !inside[i]
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const m = eligible(i) && rule.re.exec(lines[i])
+    if (!m) continue
+    ;(values[m[1]] = values[m[1]] || []).push(lines[i])
+    lines[i] = `${m[1]}${OWNED_MASK}`
+  }
+  return { text: lines.join('\n'), values }
+}
+// Masked lines take the workspace value first (aw models --sync re-applies the table afterwards), then the package's.
+function unmaskOwned(text, ...sources) {
+  if (!text.includes(OWNED_MASK)) return text
+  const seen = {}
+  const out = []
+  for (const line of text.split('\n')) {
+    if (!line.endsWith(OWNED_MASK)) { out.push(line); continue }
+    const key = line.slice(0, -OWNED_MASK.length)
+    const n = seen[key] = (seen[key] || 0) + 1
+    const hit = sources.find(v => v[key] && v[key][n - 1] !== undefined) || sources.find(v => v[key] && v[key].length)
+    if (hit) out.push(hit[key][n - 1] !== undefined ? hit[key][n - 1] : hit[key][0])
+  }
+  return out.join('\n')
+}
+
+// 3-way merge of LF texts with `git merge-file --diff3` (no shell, temp files). -> { text, conflicts } | null (no git)
+function gitMerge3(oursText, baseText, theirsText, labels) {
+  if (oursText === theirsText || theirsText === baseText) return { text: oursText, conflicts: 0 }
+  if (oursText === baseText) return { text: theirsText, conflicts: 0 }
+  const tmp = mkdtempSync(join(os.tmpdir(), 'aw-merge-'))
+  try {
+    const f = name => join(tmp, name)
+    writeFileSync(f('ours'), oursText)
+    writeFileSync(f('base'), baseText)
+    writeFileSync(f('theirs'), theirsText)
+    const r = gitRun(['merge-file', '-p', '--diff3', '-L', labels[0], '-L', labels[1], '-L', labels[2], f('ours'), f('base'), f('theirs')], tmp, { maxBuffer: 64 * 1024 * 1024 })
+    if (r.error || r.status === null || r.status < 0 || r.status > 127) return null
+    return { text: r.stdout, conflicts: r.status }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
+const joinTeam = (above, block, oursAbove) => {
+  if (block === null) return above
+  if (!above) return block
+  if (above === oursAbove) return above + block
+  return above.replace(/\n*$/, '\n\n') + block
+}
+
+// Lines of `ours` that would be lost when only the team block survives (legacy workspaces, no baseline).
+function rescueLines(oursAbove, theirsText, oursBlock) {
+  const known = new Set(theirsText.split('\n').map(l => l.trim()))
+  for (const l of (oursBlock || '').split('\n')) known.add(l.trim())
+  const out = []
+  for (const raw of oursAbove.split('\n')) {
+    const t = raw.trim()
+    if (!t || known.has(t) || /^(-{3,}|`{3,}|~{3,}|\*{3,})$/.test(t) || t.startsWith('> **Response Language:') || t.includes(OWNED_MASK)) continue
+    if (!out.includes(raw.trimEnd())) out.push(raw.trimEnd())
+  }
+  return out
+}
+function rescueBlock(kind, lines, version, lang) {
+  const head = `moved here by aw upgrade ${version || ''} — please review (these lines were outside the team section)`.replace('  ', ' ')
+  return kind === 'md'
+    ? `\n<!-- ${head} -->\n${lines.join('\n')}\n`
+    : `\n# ${head}\n${lines.map(l => `# ${l}`).join('\n')}\n`
+}
+const emptyTeamBlock = (kind, lang) => (kind === 'md' ? `---\n\n${TEAM_MARK.md[lang] || TEAM_MARK.md.th}\n` : `${TEAM_MARK.toml[lang] || TEAM_MARK.toml.th}\n`)
+
+// The merge decision for one package text file.
+// -> { action, content?: Buffer, awNew?: Buffer, awMerge?: Buffer, rescued?: [lines], via?: 'baseline'|'git'|'markers' }
+// actions: unchanged · update (take package) · keep-user (package unchanged) · merge-clean · conflict · rescue
+function mergePackageText({ relPath, kind, oursBuf, baseBuf, theirsBuf, lang, version, via }) {
+  const o = decodeText(oursBuf)
+  const t = decodeText(theirsBuf)
+  const mo = maskOwned(o.text, relPath)
+  const mt = maskOwned(t.text, relPath)
+  let baseValues = {}
+  const out = text => encodeText(unmaskOwned(text, mo.values, mt.values, baseValues), o)
+  const result = (action, text, extra = {}) => {
+    const content = text === null ? null : out(text)
+    if (content && content.equals(oursBuf)) return { action: 'unchanged', via }
+    return { action, content, via, ...extra }
+  }
+  if (mo.text === mt.text) return { action: 'unchanged', via }
+  const so = splitTeam(mo.text, kind)
+  const st = splitTeam(mt.text, kind)
+  if (baseBuf) {
+    const mb = maskOwned(decodeText(baseBuf).text, relPath)
+    baseValues = mb.values
+    if (mo.text === mb.text) return result('update', mt.text)
+    if (mt.text === mb.text) return { action: 'keep-user', via }
+    const sb = splitTeam(mb.text, kind)
+    // the team section is always the user's: a user who removed the package's section keeps it removed
+    const block = so.block !== null ? so.block : sb.block !== null ? null : st.block
+    const merged = gitMerge3(so.above, sb.above, st.above, ['yours', 'previous package', `package ${version || 'new'}`])
+    if (merged && merged.conflicts === 0) return result('merge-clean', joinTeam(merged.text, block, so.above))
+    if (merged) {
+      return {
+        action: 'conflict', via,
+        awNew: encodeText(t.text, o),
+        awMerge: out(joinTeam(merged.text, block, so.above)),
+        conflicts: merged.conflicts,
+      }
+    }
+    // no git: fall through to the marker logic below (never loses a line: rescue)
+    via = 'markers'
+  }
+  const lost = rescueLines(so.above, mt.text, so.block)
+  let block = so.block !== null ? so.block : st.block
+  if (lost.length) {
+    if (block === null) block = emptyTeamBlock(kind, lang)
+    block = block.replace(/\n*$/, '\n') + rescueBlock(kind, lost, version, lang)
+  }
+  const text = joinTeam(st.above, block, so.above)
+  return lost.length ? result('rescue', text, { rescued: lost }) : result(so.block !== null ? 'merge-clean' : 'update', text)
+}
+
+// ─── rendering: the exact bytes aw writes for a package file in a workspace of this language ───────────────────
+const LANG_DIRECTIVE =
+  '> **Response Language: English** — Always respond to the user in English, ' +
+  'regardless of the language used in these instruction files.\n\n'
+const DIRECTIVE_FILES = ['CLAUDE.md', 'AGENTS.md', 'WORKFLOW.md', 'interconnect/worker-contract.md', 'interconnect/runtime-adapters.md', 'interconnect/model-budget-policy.md', 'persona/orchestrator.md', 'persona/dev-lead.md', 'persona/qa-lead.md', 'persona/uxui-designer.md', 'persona/researcher.md', 'interconnect/coordination.md', '.claude/skills/session-start/SKILL.md', '.claude/skills/session-end/SKILL.md', '.claude/skills/initproject/SKILL.md', '.agents/skills/session-start/SKILL.md', '.agents/skills/session-end/SKILL.md']
+
+function renderPackageFile(relPath, srcPath, lang) {
+  const n = posix(relPath)
+  const localized = localizedTemplate(n, lang)
+  const raw = localized || readFileSync(srcPath)
+  if (lang !== 'en' || !/\.(md|toml)$/.test(n) || n.startsWith('office/')) return raw
+  let text = raw.toString('utf8')
+  if (n === 'CLAUDE.md') for (const [th, en] of Object.entries(THAI_AGENT_NAMES)) text = text.split(`"${th}"`).join(`"${en}"`)
+  text = text.split(TEAM_MARK.md.th).join(TEAM_MARK.md.en).split(TEAM_MARK.toml.th).join(TEAM_MARK.toml.en)
+  if (DIRECTIVE_FILES.includes(n)) {
+    // skills must start with YAML frontmatter for runtime discovery
+    const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n(?:\r?\n)?/.exec(text)
+    const start = frontmatter ? frontmatter[0].length : 0
+    text = text.slice(0, start) + LANG_DIRECTIVE + text.slice(start)
+  }
+  return Buffer.from(text, 'utf8')
+}
+
+// ─── atomic writes + the upgrade journal (in-memory snapshots, on-disk backup, automatic rollback) ──────────────
+function writeAtomic(file, buf, mode) {
+  mkdirSync(dirname(file), { recursive: true })
+  const tmpFile = `${file}.aw-tmp-${process.pid}`
+  writeFileSync(tmpFile, buf, mode !== undefined ? { mode } : undefined)
+  try { renameSync(tmpFile, file) } catch (err) { rmSync(tmpFile, { force: true }); throw err }
+  if (mode !== undefined) { try { chmodSync(file, mode & 0o7777) } catch { /* best-effort */ } }
+}
+const fileMode = file => { try { return statSync(file).mode & 0o7777 } catch { return undefined } }
+
+function listFiles(root, relDir = '') {
+  const dir = relDir ? join(root, relDir) : root
+  if (!existsSync(dir)) return []
+  const out = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const rel = relDir ? `${relDir}/${e.name}` : e.name
+    if (e.isDirectory()) out.push(...listFiles(root, rel))
+    else if (e.isFile()) out.push(rel)
+  }
+  return out
+}
+
+// The upgrade journal: every file is snapshotted (in memory, and in the backup folder once it exists) before aw
+// changes it; finalize() keeps only what really changed; restore() puts every byte back. Paths are checked with
+// safeRel (no .git, no symlink / junction on the way), and only regular files are ever replaced or removed.
+function createJournal(root, meta, { suffix = '', allowBackup = false } = {}) {
+  const orig = new Map()
+  let backupDir = null
+  const persist = (rel, o) => {
+    if (!backupDir || !o) return
+    writeAtomic(join(backupDir, rel), o.buf, o.mode)
+  }
+  const j = {
+    get backupDir() { return backupDir },
+    snap(rel) {
+      rel = safeRel(root, posix(rel), { allowAw: true, allowBackup })
+      if (orig.has(rel)) return
+      const file = join(root, rel)
+      let o = null
+      const st = lstatSync(file, { throwIfNoEntry: false })
+      if (st && !st.isFile()) throw new PathError(`${rel} is not a regular file (${st.isDirectory() ? 'a directory' : 'a link or special file'}); aw will not replace it`)
+      if (st) o = { buf: readFileSync(file), mode: st.mode & 0o7777 }
+      orig.set(rel, o)
+      persist(rel, o)
+      if (backupDir) j.writeJournal('in-progress') // a crash leaves a usable journal for aw upgrade --rollback
+    },
+    snapTree(relDir) { for (const rel of listFiles(root, relDir)) j.snap(rel) },
+    ensureBackup() {
+      if (backupDir) return
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+      let dir = join(root, `${BACKUP_PREFIX}${ts}${suffix}`)
+      for (let k = 1; existsSync(dir); k++) dir = join(root, `${BACKUP_PREFIX}${ts}${suffix}-${k}`)
+      mkdirSync(dir, { recursive: true })
+      backupDir = dir
+      for (const [rel, o] of orig) persist(rel, o)
+      j.writeJournal('in-progress')
+    },
+    write(rel, buf, mode) {
+      j.snap(rel)
+      j.ensureBackup()
+      failpoint('write')
+      writeAtomic(join(root, posix(rel)), buf, mode)
+    },
+    remove(rel) {
+      j.snap(rel)
+      j.ensureBackup()
+      rmSync(join(root, posix(rel)), { force: true })
+      pruneEmptyParents(root, posix(rel))
+    },
+    changes() {
+      const out = []
+      for (const [rel, o] of orig) {
+        const st = lstatSync(join(root, rel), { throwIfNoEntry: false })
+        const now = st && st.isFile() ? readFileSync(join(root, rel)) : null
+        if (o === null && now === null) continue
+        if (o && now && o.buf.equals(now)) continue
+        out.push({ rel, added: o === null, removed: now === null })
+      }
+      return out.sort((a, b) => a.rel.localeCompare(b.rel))
+    },
+    writeJournal(status, changes) {
+      if (!backupDir) return
+      const list = changes || [...orig].map(([rel, o]) => ({ rel, added: o === null }))
+      const body = { format: 1, status, ...meta, changed: list.filter(c => !c.added).map(c => c.rel), added: list.filter(c => c.added).map(c => c.rel) }
+      writeAtomic(join(backupDir, AW_JOURNAL), Buffer.from(JSON.stringify(body, null, 2) + '\n'))
+    },
+    // keep only the files that really changed; no backup folder when nothing changed
+    finalize() {
+      const changes = j.changes()
+      if (!changes.length) { if (backupDir) rmSync(backupDir, { recursive: true, force: true }); backupDir = null; return changes }
+      j.ensureBackup()
+      const keep = new Set(changes.filter(c => !c.added).map(c => c.rel))
+      for (const rel of listFiles(backupDir)) {
+        if (rel !== AW_JOURNAL && !keep.has(rel)) rmSync(join(backupDir, rel), { force: true })
+      }
+      removeEmptyDirs(backupDir)
+      j.writeJournal('complete', changes)
+      return changes
+    },
+    restore() {
+      const errors = []
+      for (const [rel, o] of orig) {
+        try {
+          if (o) writeAtomic(join(root, rel), o.buf, o.mode)
+          else { rmSync(join(root, rel), { force: true }); pruneEmptyParents(root, rel) }
+        } catch (err) { errors.push(`${rel}: ${err.message}`) }
+      }
+      if (backupDir && !errors.length) rmSync(backupDir, { recursive: true, force: true })
+      return errors
+    },
+  }
+  return j
+}
+
+// Folders left empty by a removed file (up to, never including, the root) go too: a rollback leaves no empty .aw/.
+function pruneEmptyParents(root, rel) {
+  let d = dirname(join(root, rel))
+  while (d.startsWith(root + sep) && d !== root) {
+    try { if (readdirSync(d).length) return; rmdirSync(d) } catch { return }
+    d = dirname(d)
+  }
+}
+
+function removeEmptyDirs(dir) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue
+    const sub = join(dir, e.name)
+    removeEmptyDirs(sub)
+    if (!readdirSync(sub).length) rmSync(sub, { recursive: true, force: true })
+  }
+}
+
+// Test hook (package tests only): AW_UPGRADE_FAILPOINT=write:<n> | baseline throws inside the upgrade so the
+// automatic rollback can be verified. Unset in normal use.
+let failpointWrites = 0
+function failpoint(stage) {
+  const fp = process.env.AW_UPGRADE_FAILPOINT
+  if (!fp) return
+  if (stage === 'write') {
+    const m = /^write:(\d+)$/.exec(fp)
+    if (m && ++failpointWrites > Number(m[1])) throw new Error(`failpoint ${fp}`)
+  } else if (fp === stage) throw new Error(`failpoint ${fp}`)
+}
+
+// ─── baseline / manifest ───────────────────────────────────────────────────────────────────────────────────────
+const sha256 = buf => createHash('sha256').update(buf).digest('hex')
+const baselineRel = rel => `${AW_BASELINE}/${posix(rel)}${AW_BASE_SUFFIX}`
+// a conflict's package version, kept until `aw upgrade --resolve` makes it the base
+const pendingRel = rel => `${AW_BASELINE}/${posix(rel)}.new`
+
+// The manifest, with every key checked (plain relative path, a package text file, outside .aw/.git/backups).
+function readManifest(dir) {
+  const m = readJsonSafe(join(dir, AW_MANIFEST), null)
+  if (!m || typeof m !== 'object' || !m.files || typeof m.files !== 'object' || Array.isArray(m.files)) return null
+  const files = {}
+  const rejected = []
+  for (const [rel, entry] of Object.entries(m.files)) {
+    if (entry && typeof entry === 'object' && typeof entry.sha256 === 'string' && mergeKind(rel) && isSafeRel(dir, rel)) files[rel] = entry
+    else rejected.push(rel)
+  }
+  return { ...m, files, rejected }
+}
+const readHashed = (dir, rel, hash) => {
+  if (typeof hash !== 'string') return null
+  try {
+    const file = join(dir, safeRel(dir, rel, { allowAw: true }))
+    const st = lstatSync(file)
+    if (!st.isFile()) return null
+    const buf = readFileSync(file)
+    return sha256(buf) === hash ? buf : null
+  } catch { return null }
+}
+// The stored base of one file, verified against the manifest hash (a tampered / truncated base is not trusted).
+function readBaseline(dir, manifest, rel) {
+  const entry = manifest && manifest.files[posix(rel)]
+  return entry ? readHashed(dir, baselineRel(rel), entry.sha256) : null
+}
+function readPending(dir, manifest, rel) {
+  const entry = manifest && manifest.files[posix(rel)]
+  return entry && entry.pending ? readHashed(dir, pendingRel(rel), entry.pending.sha256) : null
+}
+
+// Short hash of a package text file as aw compares it (BOM/CRLF normalised, model lines masked).
+const knownBaseKey = (rel, buf) => sha256(Buffer.from(maskOwned(decodeText(buf).text, rel).text, 'utf8')).slice(0, 16)
+let knownBasesCache = null
+function knownBases() {
+  if (!knownBasesCache) {
+    const data = readJsonSafe(join(TEMPLATE_SRC, KNOWN_BASES_FILE), {})
+    knownBasesCache = data && typeof data.files === 'object' && data.files ? data.files : {}
+  }
+  return knownBasesCache
+}
+
+// Legacy workspaces (≤ 1.10.0, no .aw/): the newest commit aw itself made (`aw init` / `aw upgrade`) MAY hold the
+// package files aw wrote. A commit message proves nothing (old upgrades ran `git add .`), so a file from it is used
+// as base only when it is byte-for-byte (normalised) a known release of that file: listed in .aw-known-bases.json
+// (every released version, th + en) or what this version renders. Anything else is untrusted: the marker / rescue
+// path handles that file and never drops a line. -> { read(rel) => Buffer|null, untrusted: [rel] } | null
+const AW_COMMIT_GREP = '^(upgrade: agents-workflow updated to bundled template|init: fresh template for )'
+function gitBaselineReader(dir) {
+  const prefix = gitRun(['rev-parse', '--show-prefix'], dir)
+  if (prefix.status !== 0) return null
+  const log = gitRun(['log', '-1', '--format=%H', '-E', `--grep=${AW_COMMIT_GREP}`], dir)
+  const commit = log.status === 0 ? log.stdout.trim() : ''
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) return null
+  const pre = prefix.stdout.trim()
+  const known = knownBases()
+  const untrusted = []
+  const read = (rel, srcPath) => {
+    const r = gitRun(['show', `${commit}:${pre}${posix(rel)}`], dir, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 })
+    if (r.status !== 0 || !Buffer.isBuffer(r.stdout)) return null
+    const key = knownBaseKey(rel, r.stdout)
+    const listed = Array.isArray(known[rel]) && known[rel].includes(key)
+    const current = srcPath && ['th', 'en'].some(l => knownBaseKey(rel, renderPackageFile(rel, srcPath, l)) === key)
+    if (listed || current) return r.stdout
+    untrusted.push(rel)
+    return null
+  }
+  return { read, untrusted, commit }
+}
+
+// Write .aw/baseline + manifest. entries: [{ rel, buf }]; pending: Map rel → package version of an open conflict.
+// Stale bases are pruned. `put(rel, buf)` / `del(rel)` do the IO (the journal during an upgrade).
+function writeBaseline(dir, entries, { lang, version, put, del, pending = new Map() }) {
+  const old = readManifest(dir)
+  const files = {}
+  const transform = lang === 'en' ? 'lang=en' : 'lang=th'
+  const want = new Map()
+  for (const { rel, buf } of entries.sort((a, b) => a.rel.localeCompare(b.rel))) {
+    files[rel] = { sha256: sha256(buf), transform }
+    want.set(baselineRel(rel), buf)
+    const p = pending.get(rel)
+    if (p) {
+      files[rel].pending = { sha256: sha256(p), packageVersion: version || null }
+      want.set(pendingRel(rel), p)
+    }
+  }
+  for (const [rel, buf] of want) {
+    let same = false
+    try { same = readFileSync(join(dir, rel)).equals(buf) } catch { /* missing */ }
+    if (!same) put(rel, buf)
+  }
+  for (const rel of listFiles(dir, AW_BASELINE)) if (!want.has(rel)) del(rel)
+  const sameFiles = old && old.packageVersion === (version || null) && old.lang === lang && JSON.stringify(old.files) === JSON.stringify(files) && !old.rejected.length
+  if (sameFiles) return false
+  const now = new Date().toISOString()
+  const manifest = {
+    _readme: 'Written by aw init / aw upgrade: the package version of every package-owned text file this workspace received (base of the 3-way merge on the next aw upgrade). Commit it with the workspace; do not edit.',
+    format: 1, packageVersion: version || null, lang, createdAt: (old && old.createdAt) || now, updatedAt: now, files,
+  }
+  put(AW_MANIFEST, Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
+  return true
 }
 
 // 1.5.0 workspaces may already have committed bridge runtime files; .gitignore does not untrack them.
@@ -397,67 +1014,60 @@ function warnTrackedRuntime(dir) {
 
 // Merge the template's .claude/settings.json over the user's file (user keys win; permission lists are
 // unioned; hook entries added once). Falls back to the template file only when the user's file is not JSON.
-async function mergeTemplateSettings(srcPath, dstPath) {
+async function mergeTemplateSettings(srcPath, dir, w = fsWriter(dir)) {
+  const rel = '.claude/settings.json'
   const { mergeClaudeSettings } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
   let mine
-  try { mine = JSON.parse(readFileSync(dstPath, 'utf8')) } catch { mine = null }
-  if (!mine || typeof mine !== 'object' || Array.isArray(mine)) { cpSync(srcPath, dstPath); return 'replaced (yours was not valid JSON — see the backup)' }
+  try { mine = JSON.parse(readFileSync(join(dir, rel), 'utf8')) } catch { mine = null }
+  if (!mine || typeof mine !== 'object' || Array.isArray(mine)) { w.write(rel, readFileSync(srcPath)); return 'replaced (yours was not valid JSON — see the backup)' }
   const { settings, changed } = mergeClaudeSettings(mine, JSON.parse(readFileSync(srcPath, 'utf8')))
-  if (changed) writeFileSync(dstPath, JSON.stringify(settings, null, 2) + '\n')
+  if (changed) writeJson(w, rel, settings)
   return changed ? 'merged (your permissions, hooks and statusLine kept)' : 'already up to date'
 }
 
 // Merge the office hook block into .claude/settings.json (idempotent; keeps permissions and other hooks).
-async function wireClaudeHooks(dir) {
+async function wireClaudeHooks(dir, w = fsWriter(dir)) {
   const { mergeClaudeSettings } = await importEsm(join(OFFICE_SRC, 'lib', 'settings.mjs'))
   const block = readJsonSafe(join(dir, 'office', 'claude-settings.office.json'), null) || readJsonSafe(join(OFFICE_SRC, 'claude-settings.office.json'), {})
-  const file = join(dir, '.claude', 'settings.json')
-  const existing = readJsonSafe(file, {})
+  const existing = readJsonSafe(join(dir, '.claude', 'settings.json'), {})
   const { settings, changed, notes } = mergeClaudeSettings(existing, block)
-  if (changed) {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(settings, null, 2) + '\n')
-  }
+  if (changed) writeJson(w, '.claude/settings.json', settings)
   return notes
 }
 
 // Bridge concurrency for office users lives in the bridge's own local override (never in the shared policy).
-function seedBridgeConcurrency(dir) {
-  const file = join(dir, 'interconnect', 'model-budget-policy.local.json')
-  const current = readJsonSafe(file, null)
+function seedBridgeConcurrency(dir, w = fsWriter(dir)) {
+  const current = readJsonSafe(join(dir, 'interconnect', 'model-budget-policy.local.json'), null)
   if (current && current.limits && current.limits.maxConcurrentCliWorkflows !== undefined) return current.limits.maxConcurrentCliWorkflows
   const next = current || { _readme: 'Local overrides merged over model-budget-policy.json by scripts/agent_bridge.py. `aw upgrade` never overwrites this file. Remove a key to fall back to the shared policy.' }
   next.limits = { ...(next.limits || {}), maxConcurrentCliWorkflows: OFFICE_CONCURRENCY }
-  writeFileSync(file, JSON.stringify(next, null, 2) + '\n')
+  writeJson(w, 'interconnect/model-budget-policy.local.json', next)
   return OFFICE_CONCURRENCY
 }
 
 // The office UI/server language = the workspace language chosen at init/upgrade (office/config.json "lang").
 // Rewrites only that key; every other user setting in config.json is kept.
-function recordOfficeLang(dir, lang) {
+function recordOfficeLang(dir, lang, w = fsWriter(dir)) {
   if (lang !== 'th' && lang !== 'en') return
-  const file = join(dir, 'office', 'config.json')
-  const cfg = readJsonSafe(file, null)
+  const cfg = readJsonSafe(join(dir, 'office', 'config.json'), null)
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || cfg.lang === lang) return
-  writeFileSync(file, JSON.stringify({ ...cfg, lang }, null, 2) + '\n')
+  writeJson(w, 'office/config.json', { ...cfg, lang })
 }
 
 // Copy office/ (code only), wire hooks, gitignore .office/, opt the bridge into parallel slots.
-async function installOffice(dir, m, lang) {
+async function installOffice(dir, m, lang, w = fsWriter(dir)) {
   console.log(m.officeInstalling)
-  const dst = join(dir, 'office')
   for (const { relPath, fullPath } of collectTemplateFiles(OFFICE_SRC)) {
     if (isRuntimeJunk(relPath) || isDevOnly(relPath)) continue
-    const target = join(dst, relPath)
-    if (relPath === 'config.json' && existsSync(target)) continue // user-editable
-    mkdirSync(dirname(target), { recursive: true })
-    cpSync(fullPath, target)
+    const rel = `office/${posix(relPath)}`
+    if (relPath === 'config.json' && existsSync(join(dir, rel))) continue // user-editable
+    w.write(rel, readFileSync(fullPath), fileMode(fullPath))
   }
-  recordOfficeLang(dir, lang)
-  await ensureWorkspaceGitignore(dir)
-  const notes = await wireClaudeHooks(dir)
+  recordOfficeLang(dir, lang, w)
+  await ensureWorkspaceGitignore(dir, w)
+  const notes = await wireClaudeHooks(dir, w)
   console.log(m.officeInstalled(notes.join(', ')))
-  console.log(m.officeConcurrency(seedBridgeConcurrency(dir)))
+  console.log(m.officeConcurrency(seedBridgeConcurrency(dir, w)))
   console.log(m.officeCodexTrust)
 }
 
@@ -550,42 +1160,26 @@ function localizedTemplate(relPath, lang) {
   if (!a) return null
   return Buffer.from(
     `---\nname: ${a.name}\n${a.head}\n${templateAgentModel(m[1])}---\n\nYou are **${a.who}** — read \`${a.persona}\` for ${a.what} before every task.\n\n${AGENT_LEAF_EN}\n\n\n` +
-    `When you take a task:\n${a.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n${a.tail ? `\n${a.tail}\n` : ''}`,
+    `When you take a task:\n${a.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n${a.tail ? `\n${a.tail}\n` : ''}` +
+    `\n---\n\n${TEAM_MARK.md.en}\n`,
     'utf8')
 }
 
-// English agent files + the subagent_type examples in CLAUDE.md follow the workspace language. Idempotent.
-function applyAgentNames(dir, lang) {
+// Every package file of a fresh workspace as aw renders it for this language (English agent files, CLAUDE.md
+// subagent_type examples, the Response-Language directive, the English team-section marker). init only: the copy is
+// the template, so each file is rendered exactly once.
+function renderWorkspace(dir, lang) {
   if (lang !== 'en') return
-  for (const file of Object.keys(AGENT_FILES_EN)) {
-    const rel = `.claude/agents/${file}`
-    if (existsSync(join(dir, rel))) writeFileSync(join(dir, rel), localizedTemplate(rel, lang))
-  }
-  const claudeMd = join(dir, 'CLAUDE.md')
-  if (existsSync(claudeMd)) {
-    let text = readFileSync(claudeMd, 'utf8')
-    for (const [th, en] of Object.entries(THAI_AGENT_NAMES)) text = text.split(`"${th}"`).join(`"${en}"`)
-    writeFileSync(claudeMd, text, 'utf8')
+  for (const { relPath, fullPath } of collectTemplateFiles(TEMPLATE_SRC)) {
+    if (isOfficePath(relPath) || isRuntimeJunk(relPath) || !existsSync(join(dir, relPath))) continue
+    const buf = renderPackageFile(relPath, fullPath, lang)
+    if (!buf.equals(readFileSync(fullPath))) writeAtomic(join(dir, relPath), buf, fileMode(fullPath))
   }
 }
 
-function applyLanguageDirective(dir, lang) {
-  applyAgentNames(dir, lang)
-  if (lang === 'th') return
-
-  const directive =
-    '> **Response Language: English** — Always respond to the user in English, ' +
-    'regardless of the language used in these instruction files.\n\n'
-
-  for (const file of ['CLAUDE.md', 'AGENTS.md', 'WORKFLOW.md', 'interconnect/worker-contract.md', 'interconnect/runtime-adapters.md', 'interconnect/model-budget-policy.md', 'persona/orchestrator.md', 'persona/dev-lead.md', 'persona/qa-lead.md', 'persona/uxui-designer.md', 'persona/researcher.md', 'interconnect/coordination.md', '.claude/skills/session-start/SKILL.md', '.claude/skills/session-end/SKILL.md', '.claude/skills/initproject/SKILL.md', '.agents/skills/session-start/SKILL.md', '.agents/skills/session-end/SKILL.md']) {
-    const p = join(dir, file)
-    if (!existsSync(p)) continue
-    // Skills must start with YAML frontmatter for runtime discovery.
-    const text = readFileSync(p, 'utf8')
-    const frontmatter = /^---\r?\n[\s\S]*?\r?\n---\r?\n(?:\r?\n)?/.exec(text)
-    const start = frontmatter?.[0].length ?? 0
-    writeFileSync(p, text.slice(0, start) + directive + text.slice(start), 'utf8')
-  }
+// The baseline entries of a workspace: every package text file it has, as rendered for its language.
+function packageTextFiles() {
+  return collectTemplateFiles(TEMPLATE_SRC).filter(({ relPath }) => mergeKind(relPath))
 }
 
 // The cross-CLI bridge and task-log helper need Python 3.9+; never fatal.
@@ -614,61 +1208,180 @@ function reportPython(m) {
   else console.log(m.bridgeTooOld(py.version))
 }
 
-function installSkills(workflowDir, m) {
-  const skillsDir = join(workflowDir, '.claude', 'skills')
-  mkdirSync(skillsDir, { recursive: true })
+// ─── skills (1.10.1): staged download + the same keep-yours rules as package files ────────────────────────────
+// The external skills aw installs: cloned into a temp dir first (a failed clone changes nothing), then applied file
+// by file through the writer (journal during an upgrade: backed up, rolled back on failure). .aw/skills.json records
+// what aw installed (sha256 per file) so a refresh can tell a file you changed from an old package file:
+//   unchanged → nothing · yours untouched → updated · package unchanged since → yours kept · both changed → yours
+//   kept + <file>.aw-new (resolve with aw upgrade --resolve) · dropped by the package → removed only if untouched.
+// Files aw never installed (your own files, custom skills) are never replaced or removed. Without a record (a
+// workspace from ≤ 1.10.0) differing package files are replaced with a backup and extra files are kept.
+const SKILL_SOURCES = [
+  { id: 'ui-ux-pro-max', repo: UXUI_SKILL_REPO, env: 'AW_SKILL_REPO_UIUX', skills: [['ui-ux-pro-max', '']] },
+  { id: 'agent-skills', repo: ADDYOSMANI_SKILL_REPO, env: 'AW_SKILL_REPO_ADDY',
+    skills: ['planning-and-task-breakdown', 'code-review-and-quality', 'security-and-hardening', 'api-and-interface-design', 'debugging-and-error-recovery'].map(s => [s, `skills/${s}`]) },
+]
+const SKILL_TREES = ['.claude/skills', '.agents/skills']
+// Codex loads skills from .agents/skills/, Claude Code from .claude/skills/. session-start / session-end ship in both
+// trees already; initproject is Claude-only.
+const MIRROR_SKIP = ['session-start', 'session-end', 'initproject']
+const isSidecar = rel => CONFLICT_SUFFIXES.some(s => rel.endsWith(s)) || /\.aw-tmp-\d+$/.test(rel)
 
-  // UI/UX Pro Max (ติ่มซำ)
-  console.log(m.skillSetup)
-  const uxuiDir = join(skillsDir, 'ui-ux-pro-max')
-  if (existsSync(uxuiDir)) rmSync(uxuiDir, { recursive: true, force: true })
-  mkdirSync(uxuiDir, { recursive: true })
-  const tmpUxui = join(os.tmpdir(), `uxui-${Date.now()}`)
-  if (gitOk(['clone', UXUI_SKILL_REPO, tmpUxui, '--depth', '1', '--quiet'], '.')) {
-    try { cpSync(tmpUxui, uxuiDir, { recursive: true }); rmSync(tmpUxui, { recursive: true, force: true }); console.log(m.skillDone) }
-    catch { console.log(m.skillFail) }
-  } else { console.log(m.skillFail) }
-
-  // addyosmani: planning + code-review + security (อั่งเปา + ใต้ฝุ่น)
-  console.log(m.addySetup)
-  const tmpAddy = join(os.tmpdir(), `addy-${Date.now()}`)
-  if (gitOk(['clone', ADDYOSMANI_SKILL_REPO, tmpAddy, '--depth', '1', '--quiet'], '.')) {
-    try {
-      for (const skill of ['planning-and-task-breakdown', 'code-review-and-quality', 'security-and-hardening', 'api-and-interface-design', 'debugging-and-error-recovery']) {
-        const dst = join(skillsDir, skill)
-        if (existsSync(dst)) rmSync(dst, { recursive: true, force: true })
-        cpSync(join(tmpAddy, 'skills', skill), dst, { recursive: true })
-      }
-      rmSync(tmpAddy, { recursive: true, force: true })
-      console.log(m.addyDone)
-    } catch { console.log(m.addyFail) }
-  } else { console.log(m.addyFail) }
-
-  mirrorSkillsToAgents(workflowDir, m)
+// Regular files under root/relDir (relative to relDir), never following links, skipping .git and aw sidecars.
+function walkFiles(root, relDir = '') {
+  const out = []
+  const visit = (abs, rel) => {
+    let entries
+    try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      if (e.name.toLowerCase() === '.git') continue
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) visit(join(abs, e.name), r)
+      else if (e.isFile() && !isSidecar(r)) out.push(r)
+    }
+  }
+  const start = relDir ? join(root, relDir) : root
+  const st = lstatSync(start, { throwIfNoEntry: false })
+  if (st && st.isDirectory()) visit(start, '')
+  return out
 }
 
-// Codex loads skills from .agents/skills/, Claude Code from .claude/skills/.
-// session-start / session-end ship in both trees already; initproject is Claude-only.
-const MIRROR_SKIP = ['session-start', 'session-end', 'initproject']
-
-function mirrorSkillsToAgents(workflowDir, m) {
-  console.log(m.mirrorSetup)
+function fetchSkills() {
+  const tmp = mkdtempSync(join(os.tmpdir(), 'aw-skills-'))
+  const fetched = []
+  const failed = []
   try {
-    const srcDir = join(workflowDir, '.claude', 'skills')
-    const dstDir = join(workflowDir, '.agents', 'skills')
-    if (!existsSync(srcDir)) { console.log(m.mirrorFail); return }
-    mkdirSync(dstDir, { recursive: true })
-    const skills = readdirSync(srcDir, { withFileTypes: true })
-      .filter(e => e.isDirectory() && !MIRROR_SKIP.includes(e.name))
-      .map(e => e.name)
-    for (const skill of skills) {
-      const dst = join(dstDir, skill)
-      // replace, never merge — repeated upgrades must not accumulate stale files
-      if (existsSync(dst)) rmSync(dst, { recursive: true, force: true })
-      cpSync(join(srcDir, skill), dst, { recursive: true })
+    for (const s of SKILL_SOURCES) {
+      const dst = join(tmp, s.id)
+      const r = gitRun(['clone', '--depth', '1', '--quiet', '--', process.env[s.env] || s.repo, dst], tmp)
+      if (r.status !== 0) { failed.push(s.id); continue }
+      try {
+        const sets = s.skills.map(([skill, sub]) => {
+          const root = sub ? join(dst, sub) : dst
+          const files = new Map()
+          for (const rel of walkFiles(root)) {
+            const f = join(root, rel)
+            files.set(rel, { buf: readFileSync(f), mode: statSync(f).mode & 0o7777 })
+          }
+          if (!files.size) throw new Error(`${s.id}: ${sub || '/'} is empty`)
+          return { source: s.id, skill, files }
+        })
+        fetched.push(...sets)
+      } catch { failed.push(s.id) }
     }
-    console.log(m.mirrorDone(skills.length))
-  } catch { console.log(m.mirrorFail) }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  return { fetched, failed }
+}
+
+function readSkillsRecord(dir) {
+  const rec = readJsonSafe(join(dir, AW_SKILLS), null)
+  const dirs = {}
+  if (rec && rec.dirs && typeof rec.dirs === 'object') {
+    for (const [base, v] of Object.entries(rec.dirs)) {
+      if (!v || typeof v.files !== 'object' || !SKILL_TREES.some(t => base.startsWith(`${t}/`)) || !isSafeRel(dir, base)) continue
+      dirs[base] = { source: v.source, files: { ...v.files }, ...(v.pending && typeof v.pending === 'object' ? { pending: { ...v.pending } } : {}) }
+    }
+  }
+  return { format: 1, dirs }
+}
+
+// -> { actions: [{ rel, action, buf?, mode? }], record } — nothing is written here
+function planSkills(dir, fetched) {
+  const record = readSkillsRecord(dir)
+  const actions = []
+  for (const { source, skill, files } of fetched) {
+    for (const tree of SKILL_TREES) {
+      const base = `${tree}/${skill}`
+      if (!isSafeRel(dir, base)) { actions.push({ rel: base, action: 'skip-unsafe' }); continue }
+      const old = record.dirs[base]
+      const rec = old ? old.files : null
+      const next = {}
+      const pending = {}
+      for (const [rel, inc] of files) {
+        const full = `${base}/${rel}`
+        const incSha = sha256(inc.buf)
+        if (!isSafeRel(dir, full)) { actions.push({ rel: full, action: 'skip-unsafe' }); continue }
+        const st = lstatSync(join(dir, full), { throwIfNoEntry: false })
+        if (st && !st.isFile()) { actions.push({ rel: full, action: 'skip-unsafe' }); if (rec && rec[rel]) next[rel] = rec[rel]; continue }
+        const cur = st ? readFileSync(join(dir, full)) : null
+        const curSha = cur ? sha256(cur) : null
+        next[rel] = incSha
+        if (!cur) actions.push({ rel: full, action: 'add', buf: inc.buf, mode: inc.mode })
+        else if (curSha === incSha) { /* up to date */ }
+        else if (!rec || rec[rel] === curSha) actions.push({ rel: full, action: 'update', buf: inc.buf, mode: inc.mode, legacy: !rec })
+        else if (rec[rel] === incSha) { actions.push({ rel: full, action: 'keep-user' }); next[rel] = rec[rel] }
+        else {
+          actions.push({ rel: full, action: 'conflict', awNew: inc.buf })
+          if (rec[rel]) next[rel] = rec[rel]
+          else delete next[rel]
+          pending[rel] = incSha
+        }
+      }
+      for (const rel of walkFiles(dir, base)) {
+        if (files.has(rel)) continue
+        const full = `${base}/${rel}`
+        if (!isSafeRel(dir, full)) continue
+        if (rec && rec[rel] && sha256(readFileSync(join(dir, full))) === rec[rel]) actions.push({ rel: full, action: 'remove' })
+        else if (rec && rec[rel]) actions.push({ rel: full, action: 'keep-removed' })
+        // never recorded: your own file — kept, never reported as a change
+      }
+      record.dirs[base] = { source, files: next, ...(Object.keys(pending).length ? { pending } : {}) }
+    }
+  }
+  // custom skills in .claude/skills: mirrored to .agents/skills without ever replacing or removing a file there
+  const managed = new Set(fetched.map(f => f.skill))
+  for (const base of Object.keys(record.dirs)) managed.add(base.split('/').pop())
+  const claudeSkills = join(dir, '.claude', 'skills')
+  for (const e of (lstatSync(claudeSkills, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(claudeSkills, { withFileTypes: true }) : [])) {
+    if (!e.isDirectory() || MIRROR_SKIP.includes(e.name) || managed.has(e.name)) continue
+    for (const rel of walkFiles(dir, `.claude/skills/${e.name}`)) {
+      const src = `.claude/skills/${e.name}/${rel}`
+      const dst = `.agents/skills/${e.name}/${rel}`
+      if (!isSafeRel(dir, src) || !isSafeRel(dir, dst) || lstatSync(join(dir, dst), { throwIfNoEntry: false })) continue
+      actions.push({ rel: dst, action: 'add', buf: readFileSync(join(dir, src)), mode: fileMode(join(dir, src)), mirror: true })
+    }
+  }
+  return { actions, record }
+}
+
+function applySkills(dir, plan, w) {
+  for (const a of plan.actions) {
+    if (a.action === 'add' || a.action === 'update') w.write(a.rel, a.buf, a.mode)
+    else if (a.action === 'conflict') w.write(`${a.rel}.aw-new`, a.awNew)
+    else if (a.action === 'remove') w.remove(a.rel)
+  }
+  const next = Buffer.from(JSON.stringify(plan.record, null, 2) + '\n')
+  const exists = existsSync(join(dir, AW_SKILLS))
+  // nothing recorded and nothing to record (e.g. every download failed): don't create an empty record
+  if (!exists && !Object.keys(plan.record.dirs || {}).length) return
+  let same = false
+  try { same = readFileSync(join(dir, AW_SKILLS)).equals(next) } catch { /* new */ }
+  if (!same) w.write(AW_SKILLS, next)
+}
+
+function summarizeSkills(plan, fetchedResult, m) {
+  const n = a => plan.actions.filter(x => x.action === a && !x.mirror).length
+  const mirrored = plan.actions.filter(x => x.mirror).length
+  const sources = SKILL_SOURCES.map(s => s.id)
+  for (const id of sources) if (fetchedResult.failed.includes(id)) console.log(`   ⚠️  ${id}: download failed — its skills were left exactly as they were`)
+  const parts = [['add', 'new'], ['update', 'updated'], ['remove', 'removed'], ['keep-user', 'kept yours'], ['conflict', 'conflict → .aw-new'], ['keep-removed', 'kept yours (dropped by the package)']]
+    .map(([a, label]) => [n(a), label]).filter(([c]) => c).map(([c, label]) => `${c} ${label}`)
+  if (mirrored) parts.push(`${mirrored} of your own .claude/skills file(s) copied to .agents/skills for Codex`)
+  if (plan.actions.some(a => a.legacy)) parts.push('no earlier record (workspace from ≤ 1.10.0): differing files replaced, the old copies are in the backup')
+  console.log(`   🧩 skills: ${parts.length ? parts.join(' · ') : 'already up to date'}`)
+}
+
+// aw init: the same path, applied with plain atomic writes.
+function installSkills(workflowDir, m) {
+  console.log(m.skillSetup)
+  const fetchedResult = fetchSkills()
+  if (fetchedResult.failed.includes('ui-ux-pro-max')) console.log(m.skillFail); else console.log(m.skillDone)
+  if (fetchedResult.failed.includes('agent-skills')) console.log(m.addyFail); else console.log(m.addyDone)
+  const plan = planSkills(workflowDir, fetchedResult.fetched)
+  applySkills(workflowDir, plan, fsWriter(workflowDir))
+  summarizeSkills(plan, fetchedResult, m)
 }
 
 // Fresh workspaces need a live context/session-state.json — WORKFLOW.md and the
@@ -727,13 +1440,13 @@ async function initProject(projectName, parentDir = '.') {
     // office/ is copied by installOffice() only when chosen; never ship runtime junk
     filter: src => {
       const rel = src.slice(TEMPLATE_SRC.length + 1)
-      return !(rel === 'office' || rel.startsWith('office' + sep)) && !isRuntimeJunk(rel)
+      return !(rel === 'office' || rel.startsWith('office' + sep)) && !isRuntimeJunk(rel) && !isDevOnly(rel)
     },
   })
   console.log(m.copied)
 
-  // 4. Apply language directive
-  applyLanguageDirective(workflowDir, lang)
+  // 4. Language: English agent files, CLAUDE.md examples, the Response-Language directive, team-section markers
+  renderWorkspace(workflowDir, lang)
 
   // 5. Handle AI instruction files
   // Only the entrypoints are tool-specific. WORKFLOW.md and both skill trees
@@ -750,6 +1463,11 @@ async function initProject(projectName, parentDir = '.') {
 
   // 6. Init git — runtime data (.office/, bridge packets/runs/ledger/locks) is gitignored first
   await ensureWorkspaceGitignore(workflowDir)
+  // 6a. Baseline (.aw/): what aw wrote, so the next aw upgrade can merge three ways. Committed with the workspace.
+  writeBaseline(workflowDir, packageTextFiles()
+    .filter(({ relPath }) => existsSync(join(workflowDir, relPath)))
+    .map(({ relPath, fullPath }) => ({ rel: posix(relPath), buf: renderPackageFile(relPath, fullPath, lang) })),
+  { lang, version: getSelfVersion(), put: (rel, buf) => writeAtomic(join(workflowDir, rel), buf), del: rel => rmSync(join(workflowDir, rel), { force: true }) })
   console.log(m.gitInit)
   gitOk(['init'], workflowDir)
   gitOk(['add', '.'], workflowDir)
@@ -798,10 +1516,285 @@ async function initProject(projectName, parentDir = '.') {
 
 // ─── upgrade ──────────────────────────────────────────────────────────────────
 
+// The agents-workflow folder for `aw upgrade [path]`: the path itself or its agents-workflow/ child.
+function upgradeTarget(targetPath, m) {
+  let workflowDir = resolve(targetPath)
+  if (!existsSync(join(workflowDir, 'persona'))) {
+    const nested = join(workflowDir, 'agents-workflow')
+    if (existsSync(join(nested, 'persona'))) workflowDir = nested
+    else {
+      console.error(m.upgradeNotFound(workflowDir))
+      process.exit(1)
+    }
+  }
+  return workflowDir
+}
+
+// The workspace's own settings: what `aw upgrade` keeps unless the user explicitly asks for something else.
+function detectLang(dir) {
+  const manifest = readManifest(dir)
+  if (manifest && (manifest.lang === 'th' || manifest.lang === 'en')) return manifest.lang
+  const cfgLang = readJsonSafe(join(dir, 'office', 'config.json'), {}).lang
+  if (cfgLang === 'th' || cfgLang === 'en') return cfgLang
+  try { return readFileSync(join(dir, 'WORKFLOW.md'), 'utf8').replace(/^﻿/, '').startsWith('> **Response Language: English**') ? 'en' : 'th' } catch { return 'th' }
+}
+function detectTool(dir) {
+  const claude = existsSync(join(dir, 'CLAUDE.md'))
+  const codex = existsSync(join(dir, 'AGENTS.md'))
+  return claude && !codex ? 'claude' : codex && !claude ? 'codex' : 'both'
+}
+// --lang / --tool win; --yes keeps the current values; a prompt defaults (Enter) to the current values.
+// Only an explicit tool choice may remove the other runtime's entrypoint.
+async function chooseUpgradeSettings(dir) {
+  const curLang = detectLang(dir)
+  const curTool = detectTool(dir)
+  let lang = curLang
+  if (flags.lang === 'th' || flags.lang === 'en') lang = flags.lang
+  else if (!flags.yes) {
+    const a = (await ask(`🌐 ภาษา / Language (Enter = keep ${curLang}):\n  [1] ภาษาไทย (Thai)\n  [2] English\n> `)).trim()
+    lang = a === '1' ? 'th' : a === '2' ? 'en' : curLang
+  }
+  let tool = curTool
+  let toolExplicit = false
+  if (['claude', 'codex', 'both'].includes(flags.tool)) { tool = flags.tool; toolExplicit = true }
+  else if (!flags.yes) {
+    const a = (await ask(`\n🤖 AI tool (Enter = keep ${curTool}):\n  [1] Claude Code\n  [2] Codex\n  [3] Claude Code + Codex\n> `)).trim()
+    if (['1', '2', '3'].includes(a)) { tool = { 1: 'claude', 2: 'codex', 3: 'both' }[a]; toolExplicit = true }
+  }
+  return { lang, tool, toolExplicit: toolExplicit && tool !== curTool, curLang, curTool }
+}
+
+// Conflict copies anywhere in the workspace (outside .git, backups, runtime data).
+function findSidecars(dir) {
+  const out = []
+  const visit = (abs, rel) => {
+    let entries
+    try { entries = readdirSync(abs, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const r = rel ? `${rel}/${e.name}` : e.name
+      if (e.isDirectory()) {
+        if (['.git', 'node_modules', '.office'].includes(e.name) || e.name.startsWith(BACKUP_PREFIX) || r === AW_DIR) continue
+        visit(join(abs, e.name), r)
+      } else if (e.isFile() && CONFLICT_SUFFIXES.some(s => r.endsWith(s))) out.push(r)
+    }
+  }
+  visit(dir, '')
+  return out.sort()
+}
+const sidecarOwner = rel => { for (const s of CONFLICT_SUFFIXES) if (rel.endsWith(s)) return rel.slice(0, -s.length); return rel }
+
+// Per-file plan: nothing is written here (aw upgrade --dry-run prints it and stops).
+function planUpgrade(dir, { lang, tool, toolExplicit, hadOffice, version }) {
+  const manifest = readManifest(dir)
+  const gitBase = manifest ? null : gitBaselineReader(dir)
+  const entries = []
+  const templateSet = new Set()
+  const otherEntrypoint = tool === 'claude' ? 'AGENTS.md' : tool === 'codex' ? 'CLAUDE.md' : null
+  for (const { relPath, fullPath } of collectTemplateFiles(TEMPLATE_SRC)) {
+    const rel = posix(relPath)
+    if (isUserData(rel) || isRuntimeJunk(rel) || isDevOnly(rel)) continue
+    templateSet.add(rel)
+    if (isOfficePath(rel) && !hadOffice) continue // installOffice() handles a fresh install
+    if (!isSafeRel(dir, rel)) { entries.push({ rel, action: 'skip-unsafe' }); continue }
+    const dst = join(dir, rel)
+    if (USER_EDITABLE_ONCE.includes(rel) && existsSync(dst)) continue
+    const st = lstatSync(dst, { throwIfNoEntry: false })
+    if (st && !st.isFile()) { entries.push({ rel, action: 'skip-unsafe', reason: 'not a regular file' }); continue }
+    if (rel === otherEntrypoint) { // the entrypoint of the runtime that was not chosen: removed only on an explicit choice
+      if (st && toolExplicit) entries.push({ rel, action: 'remove', reason: `tool choice: ${tool}` })
+      continue
+    }
+    const theirs = renderPackageFile(rel, fullPath, lang)
+    if (!st) { entries.push({ rel, action: 'add', content: theirs, mode: fileMode(fullPath) }); continue }
+    const ours = readFileSync(dst)
+    if (rel === '.claude/settings.json') { // merged as JSON, never overwritten
+      if (!theirs.equals(ours)) entries.push({ rel, action: 'settings', srcPath: fullPath })
+      continue
+    }
+    const kind = mergeKind(rel)
+    if (!kind) { // package-owned code / data: replaced (the backup keeps yours)
+      if (!theirs.equals(ours)) entries.push({ rel, action: 'update', content: theirs, mode: fileMode(fullPath) })
+      continue
+    }
+    let baseBuf = readBaseline(dir, manifest, rel)
+    let via = 'baseline'
+    if (!baseBuf && gitBase) { baseBuf = gitBase.read(rel, fullPath); via = 'git' }
+    if (!baseBuf) via = 'markers'
+    const r = mergePackageText({ relPath: rel, kind, oursBuf: ours, baseBuf, theirsBuf: theirs, lang, version, via })
+    // a file whose recorded conflict merges cleanly now no longer needs the copies aw wrote for it (only copies of a
+    // conflict aw recorded as pending; any other .aw-new stays and counts as pending until --resolve)
+    const hadPending = Boolean(manifest && manifest.files[rel] && manifest.files[rel].pending)
+    const stale = r.action === 'conflict' || !hadPending ? [] : CONFLICT_SUFFIXES.map(s => `${rel}${s}`).filter(s => lstatSync(join(dir, s), { throwIfNoEntry: false })?.isFile())
+    entries.push({ rel, kind, ...r, theirs, baseBuf, mode: fileMode(dst), stale })
+  }
+  // Files the package no longer ships: removed when untouched, kept (and reported) when you changed them.
+  if (manifest) {
+    for (const rel of Object.keys(manifest.files)) {
+      if (templateSet.has(rel)) continue
+      const st = lstatSync(join(dir, rel), { throwIfNoEntry: false })
+      if (!st || !st.isFile()) continue
+      const base = readBaseline(dir, manifest, rel)
+      const same = base && maskOwned(decodeText(base).text, rel).text === maskOwned(decodeText(readFileSync(join(dir, rel))).text, rel).text
+      entries.push({ rel, action: same ? 'remove' : 'keep-removed', reason: 'no longer in the package' })
+    }
+  }
+  for (const rel of REMOVED_TEMPLATE_FILES) {
+    if (isOfficePath(rel) && !hadOffice) continue
+    if (lstatSync(join(dir, rel), { throwIfNoEntry: false })?.isFile() && !entries.some(e => e.rel === rel)) entries.push({ rel, action: 'remove', reason: 'obsolete' })
+  }
+  const source = manifest ? 'baseline' : gitBase ? 'git' : 'markers'
+  return { entries, source, untrusted: gitBase ? gitBase.untrusted : [], rejected: manifest ? manifest.rejected : [] }
+}
+
+const PLAN_GROUPS = [
+  ['add', 'New'],
+  ['update', 'Updated (package version)'],
+  ['settings', 'Merged JSON settings'],
+  ['merge-clean', 'Merged (your edits + package changes)'],
+  ['rescue', 'Rescued (your lines moved into the team section — please review)'],
+  ['conflict', 'Conflict (your file kept, package version written as <file>.aw-new)'],
+  ['keep-user', 'Kept yours (package unchanged)'],
+  ['remove', 'Removed'],
+  ['keep-removed', 'Kept yours (no longer in the package, but you changed it)'],
+  ['skip-unsafe', 'Skipped (a symlink, a folder or an unsafe path where a package file belongs — left untouched)'],
+]
+const PLAN_SOURCE = {
+  baseline: 'base: .aw/baseline (3-way merge)',
+  git: 'legacy workspace: base taken from the last aw commit in git history where it matches a released package file (3-way merge); .aw/baseline is written after this upgrade',
+  markers: 'legacy workspace without a base: team sections kept by marker, other edits rescued into the team section; .aw/baseline is written after this upgrade',
+}
+const planMark = action => ({ add: '+', update: '~', settings: '~', 'merge-clean': '⇄', rescue: '⛑', conflict: '⚠', 'keep-user': '=', remove: '-', 'keep-removed': '!', 'skip-unsafe': '✗' })[action] || ' '
+function printPlan(plan) {
+  console.log(`   ${PLAN_SOURCE[plan.source]}`)
+  if (plan.untrusted.length) console.log(`   ⚠️  ${plan.untrusted.length} file(s) in that commit are not a released package version (edited before it was committed?) — handled by marker + rescue instead: ${plan.untrusted.join(', ')}`)
+  if (plan.rejected.length) console.log(`   ⚠️  .aw/manifest.json: ignored ${plan.rejected.length} invalid entr${plan.rejected.length === 1 ? 'y' : 'ies'} (unsafe path or not a package text file)`)
+  const shown = plan.entries.filter(e => e.action !== 'unchanged')
+  const stale = plan.entries.flatMap(e => e.stale || [])
+  if (!shown.length && !stale.length) { console.log('   ✅ All template files are already up to date'); return }
+  for (const [action, title] of PLAN_GROUPS) {
+    const list = shown.filter(e => e.action === action)
+    if (!list.length) continue
+    console.log(`\n   ${title} (${list.length}):`)
+    for (const e of list) console.log(`     ${planMark(action)} ${e.rel}${e.reason ? `  (${e.reason})` : ''}${e.via && e.via !== 'baseline' && action !== 'update' ? `  [${e.via}]` : ''}`)
+  }
+  if (stale.length) {
+    console.log(`\n   Cleared conflict copies (the file merges cleanly now) (${stale.length}):`)
+    stale.forEach(s => console.log(`     - ${s}`))
+  }
+}
+
+// model / effort lines of .claude/agents and .codex follow the workspace model table — through the writer; errors
+// propagate (an upgrade whose model sync fails is rolled back, never reported as a success).
+async function syncModelsWith(dir, w) {
+  const { syncNative, loadPolicy } = await importEsm(join(OFFICE_SRC, 'lib', 'models.mjs'))
+  for (const warning of loadPolicy(dir).warnings) console.log(`   ⚠️  ${warning}`)
+  const res = syncNative(dir, { writeFile: (file, text) => w.write(posix(relative(dir, file)), Buffer.from(text, 'utf8'), fileMode(file)) })
+  if (res.skipped) console.log(`   ⚠️  model table sync skipped: ${res.skipped}`)
+  else if (res.changed.length) console.log(`   🎛️  model table → ${res.changed.join(', ')}`)
+  return res
+}
+
+// Apply the plan through the journal: every touched file is snapshotted (and backed up) first, so a failure
+// restores all of it.
+async function applyUpgrade(dir, plan, skillPlan, journal, { lang, hadOffice, addOffice, m, version }) {
+  journal.ensureBackup() // durable from the first write; removed again by finalize() when nothing changed
+  for (const e of plan.entries) {
+    if (['add', 'update', 'merge-clean', 'rescue'].includes(e.action)) journal.write(e.rel, e.content, e.mode)
+    else if (e.action === 'settings') console.log(`   .claude/settings.json: ${await mergeTemplateSettings(e.srcPath, dir, journal)}`)
+    else if (e.action === 'conflict') {
+      journal.write(`${e.rel}.aw-new`, e.awNew)
+      journal.write(`${e.rel}.aw-merge`, e.awMerge)
+    } else if (e.action === 'remove') journal.remove(e.rel)
+    for (const s of e.stale || []) journal.remove(s)
+  }
+  failpoint('apply')
+
+  // office/config.json: drop keys removed in this version
+  if (hadOffice || addOffice) {
+    let cfg = null
+    try { cfg = JSON.parse(readFileSync(join(dir, 'office', 'config.json'), 'utf8')) } catch { /* missing or unreadable — leave it */ }
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg) && 'mode' in cfg) {
+      const { mode: _dropped, ...rest } = cfg
+      writeJson(journal, 'office/config.json', rest)
+    }
+  }
+
+  // runtime data (raw packets, worker output, ledger, locks, .office/), backups and conflict copies stay out of git
+  await ensureWorkspaceGitignore(dir, journal)
+  warnTrackedRuntime(dir)
+  warnTrackedBackups(dir)
+
+  // office: re-wire hooks (a template settings.json update must not drop them) or install fresh
+  if (hadOffice) {
+    recordOfficeLang(dir, lang, journal)
+    console.log(m.officeInstalled((await wireClaudeHooks(dir, journal)).join(', ')))
+  } else if (addOffice) await installOffice(dir, m, lang, journal)
+
+  // skills downloaded before the journal started: applied with the same keep-yours rules
+  if (skillPlan) applySkills(dir, skillPlan, journal)
+
+  // native agent files follow the workspace model table (local overrides survive the package update)
+  await syncModelsWith(dir, journal)
+
+  // the new baseline: what this upgrade wrote. A file left in conflict keeps its previous base, and the package
+  // version it conflicted with is kept as pending until `aw upgrade --resolve` accepts it.
+  const conflicted = new Map(plan.entries.filter(e => e.action === 'conflict').map(e => [e.rel, e]))
+  const entries = []
+  const pending = new Map()
+  for (const { relPath, fullPath } of packageTextFiles()) {
+    const rel = posix(relPath)
+    if (!lstatSync(join(dir, rel), { throwIfNoEntry: false })?.isFile()) continue
+    const c = conflicted.get(rel)
+    const buf = c ? c.baseBuf : renderPackageFile(rel, fullPath, lang)
+    if (!buf) continue
+    entries.push({ rel, buf })
+    if (c) pending.set(rel, c.theirs)
+  }
+  writeBaseline(dir, entries, { lang, version, pending, put: (rel, buf) => journal.write(rel, buf), del: rel => journal.remove(rel) })
+  failpoint('baseline')
+}
+
+// Commit exactly the paths aw changed: the user's index (staged work) and every unrelated change stay as they were.
+// Repo-local clean/smudge filters are switched off for these calls (an untrusted workspace cannot run code through
+// `git add`); hooks, fsmonitor and signing are off for every aw git call (GIT_SAFE).
+function gitFilterOff(dir) {
+  const r = gitRun(['config', '--get-regexp', '^filter\\.'], dir)
+  const names = new Set()
+  for (const line of (r.status === 0 ? r.stdout : '').split('\n')) {
+    const m = /^filter\.(.+)\.(clean|smudge|process|required)(\s|$)/.exec(line)
+    if (m && !/[=\n]/.test(m[1])) names.add(m[1])
+  }
+  return [...names].flatMap(n => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`])
+}
+function commitPaths(dir, rels, message) {
+  if (gitRun(['rev-parse', '--is-inside-work-tree'], dir).stdout.trim() !== 'true') return { ok: false, reason: 'not a git repository' }
+  const nul = list => list.join('\0') + '\0'
+  const candidates = [...new Set(rels)].filter(r => !isSidecar(r) && !r.startsWith(BACKUP_PREFIX))
+  if (!candidates.length) return { ok: true, committed: false }
+  const ignored = new Set(gitRun(['check-ignore', '-z', '--stdin'], dir, { input: nul(candidates) }).stdout.split('\0').filter(Boolean))
+  let paths = candidates.filter(r => !ignored.has(r))
+  const tracked = new Set(gitRun(['--literal-pathspecs', 'ls-files', '-z', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(paths) }).stdout.split('\0').filter(Boolean))
+  paths = paths.filter(r => tracked.has(r) || existsSync(join(dir, r)))
+  if (!paths.length) return { ok: true, committed: false }
+  const off = gitFilterOff(dir)
+  const fresh = paths.filter(r => !tracked.has(r))
+  if (fresh.length) gitRun([...off, '--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(fresh) })
+  const r = gitRun([...off, '--literal-pathspecs', 'commit', '-q', '--no-verify', '--only', '-m', message, '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(paths) })
+  if (r.status !== 0) {
+    if (fresh.length) gitRun(['--literal-pathspecs', 'rm', '-q', '--cached', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(fresh) })
+    return { ok: false, reason: (r.stderr || r.stdout || '').trim().split('\n')[0] }
+  }
+  return { ok: true, committed: true, count: paths.length }
+}
+
 async function upgradeWorkflow(targetPath = '.') {
-  // 0. Self-update check
+  if (flags.rollback !== undefined) return rollbackUpgrade(targetPath)
+  if (flags.resolve !== undefined) return resolveUpgrade(targetPath)
+  const dryRun = Boolean(flags['dry-run'])
+
+  // 0. Self-update check (never during a dry run)
   const currentVer = getSelfVersion()
-  const latestVer  = flags['no-self-update'] ? null : getLatestNpmVersion('sahagan-agents-workflow')
+  const latestVer  = flags['no-self-update'] || dryRun ? null : getLatestNpmVersion('sahagan-agents-workflow')
   // Only ever move forward: a published version older than this one must not "update" it.
   if (latestVer && currentVer && isNewer(latestVer, currentVer)) {
     console.log(`📦 New version available: v${currentVer} → v${latestVer}`)
@@ -819,149 +1812,67 @@ async function upgradeWorkflow(targetPath = '.') {
     console.log(`✅ Already on latest version (${currentVer}${latestVer !== currentVer ? `; npm latest is ${latestVer}` : ''})`)
   }
 
-  // 1. Language
-  const lang = await chooseLang()
+  // 1–3. Workspace, language and AI tool: the workspace's current values unless asked otherwise
+  const workflowDir = upgradeTarget(targetPath, MSGS[flags.lang === 'th' ? 'th' : 'en'])
+  const { lang, tool, toolExplicit, curLang, curTool } = await chooseUpgradeSettings(workflowDir)
   const m = MSGS[lang]
-
-  // 2. Detect agents-workflow directory
-  let workflowDir = resolve(targetPath)
-  if (!existsSync(join(workflowDir, 'persona'))) {
-    const nested = join(workflowDir, 'agents-workflow')
-    if (existsSync(join(nested, 'persona'))) {
-      workflowDir = nested
-    } else {
-      console.error(m.upgradeNotFound(workflowDir))
-      process.exit(1)
-    }
-  }
-  console.log(m.upgradeDetected(workflowDir))
-
-  // 3. AI tool
-  const tool = await chooseTool(m)
   const label = toolLabel(m, tool)
+  console.log(m.upgradeDetected(workflowDir))
+  console.log(`   language: ${lang}${lang !== curLang ? ` (was ${curLang})` : ''} · tool: ${tool}${tool !== curTool ? ` (was ${curTool})` : ''}`)
 
   // 3b. Virtual Office: upgraded when installed; offered (default no) when not — never forced
   const hadOffice = officeInstalled(workflowDir)
-  const addOffice = !hadOffice && await chooseOffice(m.upgradeOfficePrompt, false)
+  const addOffice = !hadOffice && (dryRun ? Boolean(flags.office) : await chooseOffice(m.upgradeOfficePrompt, false))
 
-  // 4. Diff template vs installed — detect every changed/new file automatically
-  console.log(`\n📊 Scanning bundled template${currentVer ? ` from v${currentVer}` : ''} for changes...`)
-  const templateFiles = collectTemplateFiles(TEMPLATE_SRC)
-  const toUpdate = []
-
-  for (const { relPath, fullPath: srcPath } of templateFiles) {
-    if (isUserData(relPath) || isRuntimeJunk(relPath) || isDevOnly(relPath)) continue
-    if (isOfficePath(relPath) && !hadOffice) continue // installOffice() handles a fresh install
-    const dstPath = join(workflowDir, relPath)
-    if (USER_EDITABLE_ONCE.includes(relPath) && existsSync(dstPath)) continue
-    if (!existsSync(dstPath)) {
-      toUpdate.push({ relPath, srcPath, dstPath, isNew: true })
-    } else {
-      const a = localizedTemplate(relPath, lang) || readFileSync(srcPath)
-      const b = readFileSync(dstPath)
-      if (!a.equals(b)) toUpdate.push({ relPath, srcPath, dstPath, isNew: false })
-    }
+  // 4. Plan: every package file against the workspace (3-way for package text files); skills staged in a temp dir
+  console.log(`\n📊 Scanning bundled template${currentVer ? ` v${currentVer}` : ''} for changes...`)
+  const plan = planUpgrade(workflowDir, { lang, tool, toolExplicit, hadOffice, version: currentVer })
+  printPlan(plan)
+  let skillPlan = null
+  let skillFetch = null
+  if (!flags['no-skills']) {
+    console.log(m.upgradeSkills)
+    skillFetch = fetchSkills()
+    skillPlan = planSkills(workflowDir, skillFetch.fetched)
+    summarizeSkills(skillPlan, skillFetch, m)
+  }
+  const conflicts = plan.entries.filter(e => e.action === 'conflict')
+  if (dryRun) {
+    if (addOffice) console.log('\n   + office/ (Virtual Office would be installed)')
+    console.log('\n🔍 Dry run — nothing was written.')
+    const stale = new Set(plan.entries.flatMap(e => e.stale || []))
+    const pending = findSidecars(workflowDir).filter(s => !stale.has(s))
+    printAttention(plan, skillPlan, pending, null)
+    if (flags.strict && (conflicts.length || pending.length || skillPlan?.actions.some(a => a.action === 'conflict'))) process.exitCode = 2
+    return
   }
 
-  const newFiles     = toUpdate.filter(f => f.isNew)
-  const changedFiles = toUpdate.filter(f => !f.isNew)
-
-  if (toUpdate.length === 0) {
-    console.log('   ✅ All template files are already up to date')
-  } else {
-    if (newFiles.length)     { console.log(`\n   New (${newFiles.length}):`);     newFiles.forEach(f => console.log(`     + ${f.relPath}`)) }
-    if (changedFiles.length) { console.log(`\n   Changed (${changedFiles.length}):`); changedFiles.forEach(f => console.log(`     ~ ${f.relPath}`)) }
-  }
-
-  // 5. Backup only the files that will actually change
-  let backupDir = null
-  if (changedFiles.length > 0) {
-    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-    backupDir = join(workflowDir, `.upgrade-backup-${ts}`)
-    mkdirSync(backupDir, { recursive: true })
-    console.log('\n' + m.upgradeBackup(backupDir))
-    for (const { relPath, dstPath } of changedFiles) {
-      const dest = join(backupDir, relPath)
-      mkdirSync(dirname(dest), { recursive: true })
-      cpSync(dstPath, dest)
-    }
-    console.log(m.upgradeBackupDone)
-  }
-
-  // 6. Apply all updates (changed + new)
-  if (toUpdate.length > 0) {
+  // 5–8. Apply under the journal: backup of every changed file, automatic rollback on any failure
+  const journal = createJournal(workflowDir, { packageVersion: currentVer || null, createdAt: new Date().toISOString(), command: 'upgrade' })
+  let changes
+  try {
     console.log('\n' + m.upgradeFiles)
-    for (const { relPath, srcPath, dstPath, isNew } of toUpdate) {
-      mkdirSync(dirname(dstPath), { recursive: true })
-      // .claude/settings.json is merged, never overwritten: user permissions/statusLine/hooks survive (backup kept)
-      if (relPath.replace(/\\/g, '/') === '.claude/settings.json' && !isNew) console.log(`   .claude/settings.json: ${await mergeTemplateSettings(srcPath, dstPath)}`)
-      else cpSync(srcPath, dstPath)
-    }
-    console.log(m.upgradeFilesDone)
+    await applyUpgrade(workflowDir, plan, skillPlan, journal, { lang, hadOffice, addOffice, m, version: currentVer })
+    changes = journal.finalize()
+  } catch (err) {
+    const errors = journal.restore()
+    console.error(`\n❌ Upgrade failed: ${err.message}`)
+    if (errors.length) console.error(`   ⚠️  Rollback incomplete:\n   ${errors.join('\n   ')}${journal.backupDir ? `\n   Originals: ${journal.backupDir}` : ''}`)
+    else console.error('   ↩️  Rolled back: every file is as it was before this upgrade.')
+    process.exitCode = 1
+    return
   }
 
-  // 6a. Delete obsolete template files that were removed in past versions
-  const removed = []
-  for (const rel of REMOVED_TEMPLATE_FILES) {
-    if (isOfficePath(rel) && !hadOffice) continue
-    const target = join(workflowDir, rel)
-    if (existsSync(target)) {
-      try { rmSync(target); removed.push(rel) } catch { /* best-effort */ }
-    }
-  }
-  if (removed.length) {
-    console.log(`\n🗑️  Removed ${removed.length} obsolete file(s):`)
-    removed.forEach(f => console.log(`   - ${f}`))
-  }
-
-  // 6b. Migrate office/config.json: drop keys removed in this version
-  if (hadOffice || addOffice) {
-    const cfgFile = join(workflowDir, 'office', 'config.json')
-    if (existsSync(cfgFile)) {
-      try {
-        const cfg = JSON.parse(readFileSync(cfgFile, 'utf8'))
-        if ('mode' in cfg) {
-          const { mode: _dropped, ...rest } = cfg
-          writeFileSync(cfgFile, JSON.stringify(rest, null, 2) + '\n')
-        }
-      } catch { /* config unreadable — leave it */ }
-    }
-  }
-
-  // 6c. Keep runtime data (raw packets, worker output, ledger, locks, .office/) out of git
-  await ensureWorkspaceGitignore(workflowDir)
-  warnTrackedRuntime(workflowDir)
-
-  // 6d. Office: re-wire hooks (a template settings.json update must not drop them) or install fresh
-  if (hadOffice) {
-    recordOfficeLang(workflowDir, lang)
-    console.log(m.officeInstalled((await wireClaudeHooks(workflowDir)).join(', ')))
-  } else if (addOffice) await installOffice(workflowDir, m, lang)
-
-  // 7. Apply language directive
-  applyLanguageDirective(workflowDir, lang)
-  // 7a. Native agent files follow the workspace model table (local overrides survive the template copy)
-  await syncModelTable(workflowDir)
-
-  // 8. Handle AI instruction files
-  // Only the entrypoints are tool-specific. WORKFLOW.md and both skill trees
-  // (.claude/skills/, .agents/skills/) stay in place for every tool choice.
   console.log(m.aiSetup(label))
-  if (tool === 'claude' && existsSync(join(workflowDir, 'AGENTS.md'))) rmSync(join(workflowDir, 'AGENTS.md'))
-  if (tool === 'codex'  && existsSync(join(workflowDir, 'CLAUDE.md'))) rmSync(join(workflowDir, 'CLAUDE.md'))
   console.log(m.aiReady(label))
   reportPython(m)
 
-  // 9. Update all skills
-  if (!flags['no-skills']) {
-    console.log(m.upgradeSkills)
-    installSkills(workflowDir, m)
-  }
-
-  // 10. Git commit
+  // 10. Git commit of exactly what aw changed (the message is how a legacy workspace finds its base: keep it stable)
   console.log('\n' + m.upgradeCommit)
-  gitOk(['add', '.'], workflowDir)
-  gitOk(['commit', '-m', `upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}`], workflowDir)
+  const commit = commitPaths(workflowDir, changes.map(c => c.rel), `upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}`)
+  if (!commit.ok) console.log(`   ⚠️  Not committed (${commit.reason}) — review with \`git status\` and commit the changed files and .aw/ yourself.`)
+  else if (commit.committed) console.log(`   ✅ Committed ${commit.count} path(s) changed by aw; your other changes and staged work were left as they were.`)
+  else console.log('   ✅ Nothing to commit')
 
   // 11. Done
   console.log('\n╔════════════════════════════════════════════════╗')
@@ -970,14 +1881,13 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log(`\n📁 ${workflowDir}`)
   console.log(`🤖 AI: ${label}`)
   console.log(m.coworkNote)
-  if (toUpdate.length === 0) {
-    console.log('\n   ✅ Template already up to date — skills refreshed only')
-  } else {
+  const visible = changes.filter(c => !c.rel.startsWith(`${AW_DIR}/`))
+  if (!visible.length) console.log('\n   ✅ Template already up to date')
+  else {
     console.log(m.upgradeUpdated)
-    newFiles.forEach(({ relPath }) => console.log(`   + ${relPath}`))
-    changedFiles.forEach(({ relPath }) => console.log(`   ~ ${relPath}`))
-    if (!flags['no-skills']) console.log('   ✅ skills (api-and-interface-design, debugging-and-error-recovery, ui-ux-pro-max, planning, code-review, security)')
+    visible.forEach(({ rel, added, removed }) => console.log(`   ${added ? '+' : removed ? '-' : '~'} ${rel}`))
   }
+  if (changes.some(c => c.rel === AW_MANIFEST)) console.log('   📌 .aw/ baseline updated (committed with the workspace — the next aw upgrade merges against it)')
   console.log(`\n${m.upgradeKept}`)
   console.log('   🔒 memories/')
   console.log('   🔒 projects/')
@@ -987,7 +1897,189 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log('   🔒 tasks/, research/')
   console.log('   🔒 interconnect/model-budget-policy.local.json, context/agent-bridge-packets/')
   console.log('   🔒 .office/ (Virtual Office runtime data), office/config.json')
-  if (backupDir) console.log(`\n💾 Backup: ${backupDir}`)
+  console.log('   🔒 the team section (local additions) at the end of every package file, and your other edits (3-way merge)')
+  console.log('   🔒 your own skill files and custom skills')
+  if (journal.backupDir) console.log(`\n💾 Backup: ${journal.backupDir}  (undo: aw upgrade --rollback)`)
+  const pending = findSidecars(workflowDir).filter(s => !conflicts.some(e => sidecarOwner(s) === e.rel) && !skillPlan?.actions.some(a => a.action === 'conflict' && s === `${a.rel}.aw-new`))
+  printAttention(plan, skillPlan, pending, journal.backupDir)
+  if (flags.strict && findSidecars(workflowDir).length) process.exitCode = 2
+}
+
+// The prominent "needs attention" summary: conflicts, unresolved copies, rescued lines, kept files the package dropped.
+function printAttention(plan, skillPlan, pending, backupDir) {
+  const conflicts = plan.entries.filter(e => e.action === 'conflict')
+  const skillConflicts = skillPlan ? skillPlan.actions.filter(a => a.action === 'conflict') : []
+  const rescued = plan.entries.filter(e => e.action === 'rescue')
+  const keptRemoved = [...plan.entries.filter(e => e.action === 'keep-removed'), ...(skillPlan ? skillPlan.actions.filter(a => a.action === 'keep-removed') : [])]
+  const unsafe = [...plan.entries, ...(skillPlan ? skillPlan.actions : [])].filter(e => e.action === 'skip-unsafe')
+  if (!conflicts.length && !skillConflicts.length && !rescued.length && !keptRemoved.length && !pending.length && !unsafe.length) return
+  console.log('\n┌─ ⚠️  NEEDS ATTENTION ─────────────────────────────────────────')
+  for (const e of conflicts) console.log(`│  conflict  ${e.rel}  → yours kept; package version: ${e.rel}.aw-new (merge with markers: ${e.rel}.aw-merge)`)
+  for (const a of skillConflicts) console.log(`│  conflict  ${a.rel}  → yours kept; package version: ${a.rel}.aw-new`)
+  for (const p of pending) console.log(`│  pending   ${p}  (not resolved yet)`)
+  for (const e of rescued) console.log(`│  rescued   ${e.rel}  → ${e.rescued.length} line(s) moved into the team section at the end; please review`)
+  for (const e of keptRemoved) console.log(`│  kept      ${e.rel}  → no longer in the package; your changed copy was kept`)
+  for (const e of unsafe) console.log(`│  skipped   ${e.rel}  → a symlink, folder or unsafe path where a package file belongs; left untouched`)
+  if (conflicts.length || skillConflicts.length || pending.length) {
+    console.log('│  Next: ask your orchestrator (Angpao): "resolve aw-new files" — it merges each .aw-new into the file,')
+    console.log('│        then runs `aw upgrade --resolve <file>` (records the package version as the new base, removes the copies).')
+  }
+  if (backupDir) console.log(`│  Originals: ${backupDir}`)
+  console.log('└───────────────────────────────────────────────────────────────')
+}
+
+// aw upgrade --resolve [<file>[,<file>…]] — after merging a conflict by hand: the package version it conflicted with
+// becomes the file's base (so the next upgrade does not offer the same change again) and the .aw-new / .aw-merge
+// copies are removed. Refuses a file that still has conflict markers. Journaled and backed up like an upgrade.
+function resolveUpgrade(targetPath) {
+  const dir = upgradeTarget(targetPath, MSGS.en)
+  const manifest = readManifest(dir)
+  const skills = readSkillsRecord(dir)
+  const all = new Set(findSidecars(dir).map(sidecarOwner))
+  if (manifest) for (const [rel, e] of Object.entries(manifest.files)) if (e.pending) all.add(rel)
+  for (const [base, d] of Object.entries(skills.dirs)) for (const r of Object.keys(d.pending || {})) all.add(`${base}/${r}`)
+  const asked = typeof flags.resolve === 'string'
+    ? flags.resolve.split(',').map(s => s.trim()).filter(Boolean).map(s => posix(isAbsolute(s) ? relative(dir, s) : s)).map(sidecarOwner)
+    : [...all]
+  if (!asked.length) { console.log('✅ Nothing to resolve: no .aw-new / .aw-merge files and no pending conflict.'); return }
+  // validate everything before writing anything
+  const work = []
+  const errors = []
+  for (const rel of asked) {
+    try { safeRel(dir, rel) } catch (err) { errors.push(err.message); continue }
+    const st = lstatSync(join(dir, rel), { throwIfNoEntry: false })
+    if (!st || !st.isFile()) { errors.push(`${rel}: not a file in this workspace`); continue }
+    if (!all.has(rel)) { errors.push(`${rel}: no pending conflict`); continue }
+    const text = readFileSync(join(dir, rel), 'utf8')
+    if (/^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|) /m.test(text)) { errors.push(`${rel}: still has conflict markers — finish the merge first`); continue }
+    const skillBase = Object.keys(skills.dirs).find(b => rel.startsWith(`${b}/`))
+    if (manifest && manifest.files[rel]) {
+      let base = readPending(dir, manifest, rel)
+      if (!base) {
+        const src = collectTemplateFiles(TEMPLATE_SRC).find(f => posix(f.relPath) === rel)
+        base = src ? renderPackageFile(rel, src.fullPath, manifest.lang === 'en' ? 'en' : 'th') : null
+      }
+      if (!base) { errors.push(`${rel}: the package version is not available`); continue }
+      work.push({ rel, kind: 'text', base })
+    } else if (skillBase) {
+      const r = rel.slice(skillBase.length + 1)
+      const d = skills.dirs[skillBase]
+      let sha = d.pending && d.pending[r]
+      if (!sha) { try { sha = sha256(readFileSync(join(dir, safeRel(dir, `${rel}.aw-new`)))) } catch { /* none */ } }
+      if (!sha) { errors.push(`${rel}: the package version is not available`); continue }
+      work.push({ rel, kind: 'skill', base: skillBase, r, sha })
+    } else errors.push(`${rel}: not a package file aw tracks`)
+  }
+  if (errors.length) {
+    console.error(`❌ Nothing was resolved:\n   ${errors.join('\n   ')}`)
+    process.exit(1)
+  }
+  const journal = createJournal(dir, { createdAt: new Date().toISOString(), command: 'resolve' }, { suffix: '-resolve' })
+  try {
+    journal.ensureBackup()
+    const files = manifest ? { ...manifest.files } : {}
+    for (const wk of work) {
+      if (wk.kind === 'text') {
+        journal.write(baselineRel(wk.rel), wk.base)
+        if (lstatSync(join(dir, pendingRel(wk.rel)), { throwIfNoEntry: false })) journal.remove(pendingRel(wk.rel))
+        const { pending: _p, ...entry } = files[wk.rel]
+        files[wk.rel] = { ...entry, sha256: sha256(wk.base) }
+      } else {
+        const d = skills.dirs[wk.base]
+        d.files[wk.r] = wk.sha
+        if (d.pending) { delete d.pending[wk.r]; if (!Object.keys(d.pending).length) delete d.pending }
+      }
+      for (const s of CONFLICT_SUFFIXES) if (lstatSync(join(dir, `${wk.rel}${s}`), { throwIfNoEntry: false })?.isFile()) journal.remove(`${wk.rel}${s}`)
+    }
+    if (work.some(wk => wk.kind === 'text')) {
+      const { rejected: _r, ...rest } = manifest
+      journal.write(AW_MANIFEST, Buffer.from(JSON.stringify({ ...rest, updatedAt: new Date().toISOString(), files }, null, 2) + '\n'))
+    }
+    if (work.some(wk => wk.kind === 'skill')) journal.write(AW_SKILLS, Buffer.from(JSON.stringify(skills, null, 2) + '\n'))
+    journal.finalize()
+  } catch (err) {
+    journal.restore()
+    console.error(`❌ Resolve failed, nothing changed: ${err.message}`)
+    process.exit(1)
+  }
+  work.forEach(wk => console.log(`✅ resolved ${wk.rel}`))
+  console.log('   The package version is now the base of these files; the .aw-new / .aw-merge copies were removed.')
+  console.log('   Commit the files and .aw/ (git status shows them).')
+}
+
+// aw upgrade --rollback [<backup>] — restore the files the given (default: the latest) aw change changed and remove
+// the files it added (incl. the .aw/ baseline it wrote). Every target is validated before anything is written; the
+// restore itself is journaled: the state before the rollback is saved in a new, unique <backup>-pre-rollback[-n]/
+// folder, and a failure puts every file back.
+function rollbackUpgrade(targetPath) {
+  const m = MSGS[detectLang(resolve(targetPath)) === 'th' ? 'th' : 'en']
+  let value = flags.rollback
+  // `aw upgrade --rollback <workflow-path>`: the value is the workspace, not a backup
+  if (typeof value === 'string' && !basename(resolve(value)).startsWith(BACKUP_PREFIX) && findWorkflowDir(value) === resolve(value) && targetPath === '.') { targetPath = value; value = true }
+  const dir = upgradeTarget(targetPath, m)
+  const fail = msg => { console.error(`❌ ${msg}\n   Nothing was changed.`); process.exit(1) }
+  const isBackupDir = name => name.startsWith(BACKUP_PREFIX) && lstatSync(join(dir, name), { throwIfNoEntry: false })?.isDirectory()
+  let name
+  if (typeof value === 'string') {
+    const v = posix(value).replace(/\/+$/, '')
+    const candidates = [basename(v), `${BACKUP_PREFIX}${basename(v)}`]
+    if (isAbsolute(value) && dirname(resolve(value)) !== dir) fail(`'${value}' is not a backup folder of ${dir}`)
+    name = candidates.find(isBackupDir)
+  } else {
+    const list = readdirSync(dir).filter(n => isBackupDir(n) && !/-pre-rollback(-\d+)?$/.test(n)).sort()
+    name = list[list.length - 1]
+  }
+  if (!name) fail(`No upgrade backup found${typeof value === 'string' ? ` for '${value}'` : ''} in ${dir} (folders named ${BACKUP_PREFIX}<time>/)`)
+  const pick = join(dir, name)
+  const journalFile = readJsonSafe(join(pick, AW_JOURNAL), null)
+  let restore
+  let remove
+  if (journalFile && Array.isArray(journalFile.changed) && Array.isArray(journalFile.added)) {
+    restore = journalFile.changed
+    remove = journalFile.added
+  } else {
+    restore = walkFiles(pick).filter(rel => rel !== AW_JOURNAL)
+    remove = []
+    console.log('⚠️  This backup predates 1.10.1 (no journal): its files are restored, files that upgrade added are not removed.')
+  }
+  // validate every target before touching anything
+  const problems = []
+  const sources = new Map()
+  for (const rel of [...restore, ...remove]) {
+    try { safeRel(dir, rel, { allowAw: true }) } catch (err) { problems.push(err.message); continue }
+    const st = lstatSync(join(dir, rel), { throwIfNoEntry: false })
+    if (st && !st.isFile()) problems.push(`${rel}: is ${st.isDirectory() ? 'a folder' : 'a link or special file'} now — move it away first`)
+  }
+  for (const rel of restore) {
+    try {
+      safeRel(pick, rel, { allowAw: true })
+      const st = lstatSync(join(pick, rel), { throwIfNoEntry: false })
+      if (!st || !st.isFile()) throw new Error('missing from the backup')
+      sources.set(rel, { buf: readFileSync(join(pick, rel)), mode: st.mode & 0o7777 })
+    } catch (err) { problems.push(`${rel}: ${err.message}`) }
+  }
+  if (problems.length) fail(`Cannot roll back from ${pick}:\n   ${[...new Set(problems)].join('\n   ')}`)
+  console.log(`↩️  Rolling back ${dir}\n   from ${pick}`)
+  restore.forEach(rel => console.log(`   ~ ${rel}`))
+  remove.forEach(rel => console.log(`   - ${rel}`))
+  if (flags['dry-run']) { console.log('\n🔍 Dry run — nothing was written.'); return }
+  const journal = createJournal(dir, { createdAt: new Date().toISOString(), command: 'rollback', of: name }, { suffix: '-pre-rollback' })
+  let changes
+  try {
+    for (const rel of restore) {
+      const cur = lstatSync(join(dir, rel), { throwIfNoEntry: false }) ? readFileSync(join(dir, rel)) : null
+      if (!cur || !cur.equals(sources.get(rel).buf)) journal.write(rel, sources.get(rel).buf, sources.get(rel).mode)
+    }
+    for (const rel of remove) if (lstatSync(join(dir, rel), { throwIfNoEntry: false })) journal.remove(rel)
+    failpoint('rollback')
+    changes = journal.finalize()
+  } catch (err) {
+    const errors = journal.restore()
+    console.error(`❌ Rollback failed: ${err.message}${errors.length ? `\n   ⚠️  ${errors.join('\n   ')}` : '\n   Every file is as it was before the rollback.'}`)
+    process.exit(1)
+  }
+  console.log(`\n✅ Rolled back: ${changes.length} file(s) changed. ${journal.backupDir ? `The state before the rollback: ${journal.backupDir}` : 'Everything already matched the backup.'}`)
+  console.log('   Review with `git status`, then commit.')
 }
 
 // ─── office / ask / handoff / doctor ──────────────────────────────────────────
@@ -1345,15 +2437,28 @@ function showHelp() {
   console.log('      • Always gitignores runtime data: .office/, bridge packets (raw task text), runs, ledger, locks')
   console.log('    Non-interactive: --yes [--lang th|en] [--tool claude|codex|both] [--no-skills]')
   console.log('')
-  console.log('  aw upgrade [agents-workflow-path]')
+  console.log('  aw upgrade [agents-workflow-path] [--dry-run] [--strict]')
+  console.log('  aw upgrade [agents-workflow-path] --rollback [<backup>]')
+  console.log('  aw upgrade --resolve [<file>[,<file>…]]')
   console.log(`    Upgrade an existing workspace with this package's bundled template${versionLabel}.`)
-  console.log('    Prompts for language and AI tool, then:')
+  console.log('    Keeps the workspace language and AI tool (--lang / --tool change them; only an explicit')
+  console.log('    --tool removes the other runtime\'s entrypoint), then:')
   console.log('      • Checks npm for a newer package version; if installed, rerun upgrade')
-  console.log('      • Smart-diffs bundled template files against the workspace')
-  console.log('      • Backs up only changed existing files before overwriting')
-  console.log('      • Adds new bundled template files when missing')
-  console.log('      • Re-installs all skills to their latest versions')
-  console.log('      • Commits the upgrade with a descriptive message')
+  console.log('      • 3-way merges package text files (.md/.toml): base = .aw/baseline (what aw wrote last time),')
+  console.log('        yours = the workspace file, theirs = the new package. Your edits and the team section')
+  console.log('        (below `<!-- local additions` / `# local additions`) are kept')
+  console.log('      • Same-line conflicts: your file is kept, the package version goes to <file>.aw-new')
+  console.log('        (+ <file>.aw-merge with markers) and a NEEDS ATTENTION summary is printed')
+  console.log('      • Other package files are replaced; .claude/settings.json is merged as JSON')
+  console.log('      • Skills are downloaded to a temp dir first (a failed download changes nothing) and follow')
+  console.log('        the same keep-yours rules; your own files and custom skills are never replaced or removed')
+  console.log('      • Backs up every file it changes (.upgrade-backup-<time>/, gitignored); any failure rolls back')
+  console.log('      • Commits only the paths it changed (incl. the .aw/ baseline); your staged and other work stay')
+  console.log('    --dry-run  print the per-file plan, write nothing   --strict  exit 2 while any conflict / .aw-new remains')
+  console.log('    --rollback [<backup>]  restore the latest (or the named) backup, incl. the baseline; the state')
+  console.log('                           before it is kept in a new <backup>-pre-rollback folder')
+  console.log('    --resolve [<files>]    after merging an .aw-new by hand: record the package version as the new')
+  console.log('                           base and remove the .aw-new / .aw-merge copies (all pending when no file)')
   console.log('    Preserves: memories/, projects/, PROJECT.md, tasks/, research/,')
   console.log('               context/session-state.json and all agent-bridge runtime state,')
   console.log('               model-budget-policy.local.json, .office/ and office/config.json')
@@ -1578,72 +2683,78 @@ async function desktopCodex(mcpSrc) {
 
 // ─── router ───────────────────────────────────────────────────────────────────
 
-switch (command) {
-  case 'init':
-    initProject(args[1], args[2]).catch(err => {
-      console.error('❌ Error:', err.message)
-      process.exit(1)
-    })
-    break
-  case 'upgrade':
-    upgradeWorkflow(args[1]).catch(err => {
-      console.error('❌ Error:', err.message)
-      process.exit(1)
-    })
-    break
-  case 'office':
-    officeCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
-    break
-  case 'ask':
-    passthrough('ask.mjs')
-    break
-  case 'persona':
-    passthrough('persona.mjs')
-    break
-  case 'workspace':
-    passthrough('workspace.mjs')
-    break
-  case 'handoff':
-    passthrough('handoff.mjs')
-    break
-  case 'spawn':
-    // r19: aw spawn --role <id> --engine claude|codex --task "…" [--parent-session <id>] [--cwd <dir>] -- <command…>
-    passthrough('spawn.mjs')
-    break
-  case 'desktop':
-    desktopCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
-    break
-  case 'models':
-    modelsCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
-    break
-  case 'doctor':
-    doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
-    break
-  case '--version':
-  case '-v':
-  case 'version':
-    console.log(getSelfVersion() || 'unknown')
-    break
-  case 'help':
-    showHelp()
-    break
-  default:
-    console.log('')
-    console.log('  agents-workflow CLI 🐱')
-    console.log('  Claude Code + Codex on one shared rule set (WORKFLOW.md)')
-    console.log('')
-    console.log('  aw init <project-name> [parent-dir]    Create a new workspace')
-    console.log('  aw upgrade [agents-workflow-path]      Upgrade an existing workspace')
-    console.log('  aw office                              Open the Virtual Office')
-    console.log('  aw ask --to <role> --task "…"          Delegate through the bridge')
-    console.log('  aw persona add|list|show|remove        Manage office personas')
-    console.log('  aw workspace add|list|remove           Folders of the VS Code workspace')
-    console.log('  aw handoff | aw doctor                 Living handoff · readiness check')
-    console.log('  aw models [--sync]                     Model table: task category → model + effort')
-    console.log('  aw spawn --role <id> --task "…" -- …   Run a persona CLI so the office shows it')
-    console.log('  aw help                                Show full help')
-    console.log('')
-    console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')
-    console.log('  python scripts/agent_bridge.py --provider codex [--category <c>] --packet <file>')
-    console.log('')
+// Run as the `aw` command; required as a module (package dev tools such as scripts/gen-known-bases.mjs) it only
+// exports the pure helpers and runs nothing.
+if (require.main === module) {
+  switch (command) {
+    case 'init':
+      initProject(args[1], args[2]).catch(err => {
+        console.error('❌ Error:', err.message)
+        process.exit(1)
+      })
+      break
+    case 'upgrade':
+      upgradeWorkflow(args[1]).catch(err => {
+        console.error('❌ Error:', err.message)
+        process.exit(1)
+      })
+      break
+    case 'office':
+      officeCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+      break
+    case 'ask':
+      passthrough('ask.mjs')
+      break
+    case 'persona':
+      passthrough('persona.mjs')
+      break
+    case 'workspace':
+      passthrough('workspace.mjs')
+      break
+    case 'handoff':
+      passthrough('handoff.mjs')
+      break
+    case 'spawn':
+      // r19: aw spawn --role <id> --engine claude|codex --task "…" [--parent-session <id>] [--cwd <dir>] -- <command…>
+      passthrough('spawn.mjs')
+      break
+    case 'desktop':
+      desktopCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+      break
+    case 'models':
+      modelsCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+      break
+    case 'doctor':
+      doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+      break
+    case '--version':
+    case '-v':
+    case 'version':
+      console.log(getSelfVersion() || 'unknown')
+      break
+    case 'help':
+      showHelp()
+      break
+    default:
+      console.log('')
+      console.log('  agents-workflow CLI 🐱')
+      console.log('  Claude Code + Codex on one shared rule set (WORKFLOW.md)')
+      console.log('')
+      console.log('  aw init <project-name> [parent-dir]    Create a new workspace')
+      console.log('  aw upgrade [agents-workflow-path]      Upgrade an existing workspace')
+      console.log('  aw office                              Open the Virtual Office')
+      console.log('  aw ask --to <role> --task "…"          Delegate through the bridge')
+      console.log('  aw persona add|list|show|remove        Manage office personas')
+      console.log('  aw workspace add|list|remove           Folders of the VS Code workspace')
+      console.log('  aw handoff | aw doctor                 Living handoff · readiness check')
+      console.log('  aw models [--sync]                     Model table: task category → model + effort')
+      console.log('  aw spawn --role <id> --task "…" -- …   Run a persona CLI so the office shows it')
+      console.log('  aw help                                Show full help')
+      console.log('')
+      console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')
+      console.log('  python scripts/agent_bridge.py --provider codex [--category <c>] --packet <file>')
+      console.log('')
+  }
+} else {
+  module.exports = { mergeKind, knownBaseKey, renderPackageFile, maskOwned, splitTeam, tomlInsideLines }
 }
