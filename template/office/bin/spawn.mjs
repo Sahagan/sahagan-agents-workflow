@@ -211,7 +211,7 @@ if (hasTable(policy)) {
     selection = resolveModel(policy, { engine: modelEngine, role, category: typeof args.category === 'string' ? args.category : null, model: present.model, effort: present.effort, overrideReason });
   } catch (err) {
     if (!(err instanceof ModelTableError)) throw err;
-    refuseModel(`${err.message} (pass --model-override "<reason>" to keep the command's own model)`);
+    refuseModel(`${err.message} with --model-override "<reason>" (before --)`);
   }
   if (selection.categorySource === 'default') console.error(`⚠️  spawn: role "${role}" has no roleDefaults entry — using defaultCategory ${selection.category} (pass --category to choose)`);
   const premiumReason = premiumReasonArg || selection.overrideReason || null;

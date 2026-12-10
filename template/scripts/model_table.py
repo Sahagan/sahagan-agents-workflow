@@ -179,8 +179,12 @@ def resolve(policy: dict[str, Any], engine: str, role: Any = None, category: str
     changed_effort = effort is not None and effort != row["reasoningEffort"]
     if changed_model or changed_effort:
         if not reason:
-            raise ModelTableError(f"{engine} {model or row['model']}/{effort or row['reasoningEffort']} differs from the model table "
-                                  f"({picked['category'] or budget}: {row['model']}/{row['reasoningEffort']}); give an override reason to use it")
+            asked = ", ".join(x for x in (f"model {model}" if changed_model else None, f"effort {effort}" if changed_effort else None) if x)
+            premium = (changed_model and budget_for_model(policy, engine, model) == "premium") or (changed_effort and effort_above(effort, row["reasoningEffort"]))
+            raise ModelTableError(f"{engine}: the command asks for {asked}, which differs from the model table "
+                                  f"({picked['category'] or budget}: {row['model']}, effort {row['reasoningEffort']}). Remove it to use the table, "
+                                  f"or give an override reason to run {model or row['model']} at effort {effort or row['reasoningEffort']}"
+                                  f"{' (counts as premium)' if premium else ''}")
         if effort is not None and effort not in EFFORTS[engine]:
             raise ModelTableError(f"{engine} effort must be one of {', '.join(EFFORTS[engine])}; got {effort!r}")
         if changed_model and budget_for_model(policy, engine, model) == "premium":

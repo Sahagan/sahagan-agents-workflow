@@ -137,7 +137,10 @@ export const resolve = (policy, { engine, role = null, category = null, profile 
   const changedEffort = effort != null && effort !== row.reasoningEffort;
   if (changedModel || changedEffort) {
     if (!reason) {
-      throw new ModelTableError(`${engine} ${model || row.model}/${effort || row.reasoningEffort} differs from the model table (${picked.category || budget}: ${row.model}/${row.reasoningEffort}); give an override reason to use it`);
+      const asked = [changedModel ? `model ${model}` : null, changedEffort ? `effort ${effort}` : null].filter(Boolean).join(', ');
+      const wouldModel = model || row.model, wouldEffort = effort || row.reasoningEffort;
+      const premium = (changedModel && budgetForModel(policy, engine, model) === 'premium') || (changedEffort && effortAbove(effort, row.reasoningEffort));
+      throw new ModelTableError(`${engine}: the command asks for ${asked}, which differs from the model table (${picked.category || budget}: ${row.model}, effort ${row.reasoningEffort}). Remove it to use the table, or give an override reason to run ${wouldModel} at effort ${wouldEffort}${premium ? ' (counts as premium)' : ''}`);
     }
     if (effort != null && !EFFORTS[engine].includes(effort)) throw new ModelTableError(`${engine} effort must be one of ${EFFORTS[engine].join(', ')}; got ${JSON.stringify(effort)}`);
     if (changedModel && budgetForModel(policy, engine, model) === 'premium') budget = 'premium';
