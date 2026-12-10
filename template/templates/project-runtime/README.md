@@ -20,6 +20,12 @@ the command line, and per-agent overrides all take precedence, so always record
 `modelRequested` and `modelActual` separately as required by
 [the model and budget policy](../../interconnect/model-budget-policy.md).
 
+The values are the `implementation` row of the model table in
+`interconnect/model-budget-policy.json`. Workers dispatched through the workflow get their
+own row from that table (Agent tool `model`, `spawn.mjs`, the bridge), whatever these
+defaults say. Do not set `CLAUDE_CODE_SUBAGENT_MODEL`: Claude Code lets it beat both the
+agent frontmatter and the Agent tool's `model`, which switches the table off.
+
 Model names here are examples that were valid when this template shipped. They are not a
 guarantee that your account has access. Verify against your installed CLI before relying
 on them.

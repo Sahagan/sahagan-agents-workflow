@@ -6,7 +6,10 @@
 //
 //   aw ask --to <role>[@claude|@codex] --task "…" [--own <relpath>]… [--source <path>]… [--accept "…"]…
 //          [--mode write|revise|expand|deterministic|review] [--task-id <ID>] [--project <dir>]
+//          [--category <taskModels category>] [--model <id> --effort <level> --model-reason "…"]
 //          [--profile economy|premium --premium-reason "…"] [--attach <image>]… [--no-wait] [--dry-run] [--json]
+//   The model + effort come from the model table (interconnect/model-budget-policy.json taskModels): --category, else the
+//   role's default category. --model/--effort differ from the table only with --model-reason (recorded, budget-checked).
 //   aw ask --check <taskId|runId>      status + reply of a dispatch
 //   aw ask --list                      recent dispatches + remaining budget
 //
@@ -40,7 +43,9 @@ export const fullGrantFor = (root, packetFile, { stateDir = stateDirFor(root), p
 const usage = (root) => `usage:
   aw ask --to <role>[@claude|@codex] --task "…" [--own <relpath>]… [--source <path>]… [--accept "…"]…
          [--mode write|revise|expand|deterministic|review] [--task-id <ID>] [--project <dir>]
-         [--profile economy|premium --premium-reason "…"] [--attach <image>]… [--no-wait] [--dry-run] [--json]
+         [--category orchestration|routine|research|implementation|review|design|architecture|prose]
+         [--model <id> --effort <level> --model-reason "…"] [--profile economy|premium --premium-reason "…"]
+         [--attach <image>]… [--no-wait] [--dry-run] [--json]
   aw ask --check <taskId|runId>
   aw ask --list
 --attach: png/jpeg/webp/gif ≤ 10 MB, up to 4 — Codex gets them with --image, Claude reads a private copy (Read tool).
@@ -95,8 +100,9 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
   const config = loadConfig(root);
   const limits = reduce(readEvents(root, { limit: 2000 }), { now: Date.now() }).limits;
   const provider = pickEngine({ toRole, toEngine: toEngineRaw || null, config, callerEngine: callerEngine(env), limits });
-  const profile = args.profile || 'economy';
-  if (!['economy', 'premium'].includes(profile)) throw new AskError('bad_profile', '--profile must be economy or premium');
+  const profile = args.profile || null; // legacy alias; the model table decides when absent
+  if (profile && !['economy', 'premium'].includes(profile)) throw new AskError('bad_profile', '--profile must be economy or premium');
+  const selection = { profile, category: args.category || null, model: args.model || null, effort: args.effort || null, modelReason: args['model-reason'] || null };
   const packet = buildPacket(root, {
     toRole,
     task: args.task,
@@ -123,12 +129,12 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
   const file = temp ? temp.file : writePacket(root, packet); // writePacket also gitignores packets/runs/ledger/locks
   const rel = temp ? '(temp)' : path.relative(process.cwd(), file);
   const wait = dryRun || !args['no-wait']; // a dry-run is instant and must print its report
-  if (!args.json) console.error(`🐱 ${packet.taskId} → ${toRole}@${provider} (${profile}) · packet ${rel}${dryRun ? ' · dry-run' : ''}`);
+  if (!args.json) console.error(`🐱 ${packet.taskId} → ${toRole}@${provider} (${selection.category || profile || 'role default'}) · packet ${rel}${dryRun ? ' · dry-run' : ''}`);
   let res;
   try {
     const fullGrant = dryRun ? null : fullGrantFor(root, file);
     if (fullGrant && !args.json) console.error('⚠️  Full access inherited from this chat (the user turned it on)');
-    res = await dispatch({ root, packetFile: file, provider, profile, wait, dryRun, env, fullGrant });
+    res = await dispatch({ root, packetFile: file, provider, ...selection, wait, dryRun, env, fullGrant });
   } catch (err) {
     if (!temp) fs.rmSync(file, { force: true }); // nothing was dispatched: drop the raw task text
     throw err;
@@ -148,7 +154,7 @@ export const main = async (argv = process.argv.slice(2), env = process.env) => {
   }
   const rep = res.report || {};
   if (rep.status === 'dry_run') {
-    console.log(`dry-run OK — ${rep.model} · ${rep.promptCharacters} prompt chars · run again without --dry-run to execute`);
+    console.log(`dry-run OK — ${rep.category ? `${rep.category} · ` : ''}${rep.model}/${rep.reasoningEffort} · ${rep.promptCharacters} prompt chars · run again without --dry-run to execute`);
     return 0;
   }
   if (rep.status === 'rejected') {

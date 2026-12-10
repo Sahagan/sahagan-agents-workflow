@@ -1,6 +1,9 @@
 # Codex defaults for sessions opened at this workflow root.
 # Verify the keys your installed CLI supports before relying on them.
-model = "gpt-5.6-terra"
+# model / model_reasoning_effort = the model table row of Angpao's default category (roleDefaults.angpao → orchestration);
+# default_subagent_* = defaultCategory (implementation). Teammates have their own rows in .codex/agents/*.toml.
+# Change interconnect/model-budget-policy.local.json, then run `aw models --sync` — these lines follow it.
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 
 # Codex rebuilds this developer context after compaction. Keep detailed rules in WORKFLOW.md.
@@ -14,5 +17,5 @@ developer_instructions = """
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 1
-default_subagent_model = "gpt-5.6-terra"
+default_subagent_model = "gpt-6.2-sol"
 default_subagent_reasoning_effort = "medium"

@@ -21,6 +21,11 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
+# scripts/model_table.py is the model table resolver shared with office/lib/models.mjs (run as a script or imported as
+# scripts.agent_bridge by the tests: both find it next to this file).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_table  # noqa: E402
+
 WORKFLOW_ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = WORKFLOW_ROOT / "interconnect" / "model-budget-policy.json"
 CONTRACT_PATH = WORKFLOW_ROOT / "interconnect" / "worker-contract.md"
@@ -121,24 +126,18 @@ def local_policy_path() -> Path:
     return POLICY_PATH.with_name("model-budget-policy.local.json")
 
 
-def merge_policy(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    merged = dict(base)
-    for key, value in override.items():
-        if key.startswith("_"):
-            continue
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = merge_policy(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
+merge_policy = model_table.merge_policy
 
 
-def load_policy() -> dict[str, Any]:
+def load_policy(warnings: list[str] | None = None) -> dict[str, Any]:
     """Shared policy, deep-merged with model-budget-policy.local.json when that file exists."""
     policy = read_json(POLICY_PATH)
     override = local_policy_path()
     if override.exists():
-        policy = merge_policy(policy, read_json(override))
+        local = read_json(override)
+        if warnings is not None:
+            warnings.extend(model_table.legacy_warnings(policy, local))
+        policy = merge_policy(policy, local)
     return policy
 
 
@@ -152,7 +151,7 @@ def max_concurrent(limits: dict[str, Any]) -> int:
     return value
 
 
-def validate_packet(packet: dict[str, Any], profile: str) -> None:
+def validate_packet(packet: dict[str, Any], profile: str, premium_reason: str | None = None) -> None:
     if "mode" in packet:
         raise BridgeError(f"mode is not supported; use workMode and accessMode; got {packet['mode']!r}")
     missing = REQUIRED_PACKET - packet.keys()
@@ -199,8 +198,9 @@ def validate_packet(packet: dict[str, Any], profile: str) -> None:
     if packet["billingBasis"] not in {"subscription", "authorized_credits", "unknown"}:
         raise BridgeError("billingBasis must be subscription, authorized_credits, or unknown")
     if profile == "premium":
-        if not isinstance(packet.get("premiumReason"), str) or not packet["premiumReason"].strip():
-            raise BridgeError("premium profile requires packet premiumReason")
+        reason = packet.get("premiumReason") or premium_reason
+        if not isinstance(reason, str) or not reason.strip():
+            raise BridgeError("premium profile requires packet premiumReason (or --model-reason for a premium override)")
         if packet["billingBasis"] == "unknown":
             raise BridgeError("premium execution requires known billingBasis")
 
@@ -237,6 +237,8 @@ def office_worker_env(environ: Mapping[str, str], packet: dict[str, Any], run_id
     caller = env.get("OFFICE_AGENT_ID")
     for key in ("OFFICE_ROLE", "OFFICE_AGENT_ID", "OFFICE_ENGINE", "OFFICE_PARENT_AGENT_ID", "OFFICE_DEPTH", "OFFICE_REQ_ID", "OFFICE_SESSION_ID", "OFFICE_BRIDGE_ROLE"):
         env.pop(key, None)
+    # 1.10.0: Claude Code lets this beat agent frontmatter and the Agent tool model, which would switch the table off.
+    env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
     env["OFFICE_AGENT_ID"] = f"bridge-{run_id}"
     env["OFFICE_BRIDGE_ROLE"] = str(packet.get("role", ""))[:64]
     if caller:
@@ -1021,7 +1023,11 @@ def result_evidence(stdout: str, stderr: str) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=("codex", "claude"))
-    parser.add_argument("--profile", choices=("economy", "premium"))
+    parser.add_argument("--profile", choices=("economy", "premium"), help="legacy alias: premium = profileCategories.premium; economy = the role's category, which must be economy")
+    parser.add_argument("--category", help="task category from taskModels in the policy (default: roleDefaults for the packet role)")
+    parser.add_argument("--model", help="explicit per-task model; differs from the table only with --model-reason")
+    parser.add_argument("--effort", help="explicit per-task reasoning effort; differs from the table only with --model-reason")
+    parser.add_argument("--model-reason", help="why this task overrides the model table (recorded in the ledger)")
     parser.add_argument("--packet", type=Path)
     parser.add_argument("--execute", action="store_true", help="run the CLI; default is dry-run")
     parser.add_argument("--lock-status", action="store_true", help="report the lock state and exit without acquiring or releasing it")
@@ -1041,7 +1047,7 @@ def main(argv: list[str] | None = None) -> int:
             report["extraSlots"] = slots
         print(json.dumps(report, ensure_ascii=False))
         return 0
-    missing = [name for name, value in (("--provider", args.provider), ("--profile", args.profile), ("--packet", args.packet)) if value is None]
+    missing = [name for name, value in (("--provider", args.provider), ("--packet", args.packet)) if value is None]
     if missing:
         parser.error("the following arguments are required: " + ", ".join(missing))
     try:
@@ -1053,16 +1059,27 @@ def main(argv: list[str] | None = None) -> int:
             full = consume_full_grant(args.full_grant, packet_raw)
         else:
             packet = read_json(args.packet)
-        policy = load_policy()
-        validate_packet(packet, args.profile)
-        profile = policy["profiles"][args.provider][args.profile]
-        validate_model(args.provider, profile["model"], policy)
+        warnings: list[str] = []
+        policy = load_policy(warnings)
+        # One resolver for every dispatch (scripts/model_table.py = office/lib/models.mjs): category → model + effort.
+        selection = model_table.resolve(policy, args.provider, role=packet.get("role"), category=args.category, profile=args.profile,
+                                        model=args.model, effort=args.effort, override_reason=args.model_reason)
+        budget_profile = selection["budgetProfile"]
+        validate_packet(packet, budget_profile, selection.get("overrideReason"))
+        validate_model(args.provider, selection["model"], policy)
         limits = policy["limits"]
         concurrency = max_concurrent(limits)
         prompt = build_prompt(packet, int(limits["maxPromptCharacters"]))
-        command = build_argv(args.provider, profile["model"], profile["reasoningEffort"], packet, full)
+        command = build_argv(args.provider, selection["model"], selection["reasoningEffort"], packet, full)
         report_extra: dict[str, Any] = {"fullAccess": True} if full else {}
-        report: dict[str, Any] = {**report_extra, "status": "dry_run", "provider": args.provider, "profile": args.profile, "model": profile["model"], "reasoningEffort": profile["reasoningEffort"], "command": command, "promptCharacters": len(prompt), "runtimeGuarantees": "Claude tool allowlist and Codex filesystem sandbox; Codex external MCP is not guaranteed by this wrapper.", "cooperativeRestrictions": "worker contract prohibits delegation and work outside packet ownership."}
+        model_record = {key: selection[key] for key in ("category", "categorySource", "reasoningEffort", "modelSource", "overrideReason", "tableModel", "tableReasoningEffort") if selection.get(key) is not None}
+        report: dict[str, Any] = {**report_extra, "status": "dry_run", "provider": args.provider, "profile": budget_profile, "model": selection["model"], **model_record, "command": command, "promptCharacters": len(prompt), "runtimeGuarantees": "Claude tool allowlist and Codex filesystem sandbox; Codex external MCP is not guaranteed by this wrapper.", "cooperativeRestrictions": "worker contract prohibits delegation and work outside packet ownership."}
+        if selection.get("categorySource") == "default":
+            warnings.append(f"role {packet.get('role')!r} has no roleDefaults entry; using defaultCategory {selection['category']} (pass --category to choose)")
+        if "CLAUDE_CODE_SUBAGENT_MODEL" in os.environ:
+            warnings.append("CLAUDE_CODE_SUBAGENT_MODEL is removed from the worker env: it overrides the model table")
+        if warnings:
+            report["warnings"] = warnings
         if concurrency > 1:
             report["maxConcurrent"] = concurrency
         if not args.execute:
@@ -1082,9 +1099,9 @@ def main(argv: list[str] | None = None) -> int:
                 premium = count_executions(packet["taskId"], "premium")
                 if total >= int(limits["maxExecutionsPerTask"]):
                     raise BridgeError("task execution limit reached")
-                if args.profile == "premium" and premium >= int(limits["maxPremiumExecutionsPerTask"]):
+                if budget_profile == "premium" and premium >= int(limits["maxPremiumExecutionsPerTask"]):
                     raise BridgeError("premium execution limit reached")
-                started = {"event": "started", "taskId": packet["taskId"], "runId": run_id, "role": packet["role"], "accessMode": packet["accessMode"], "provider": args.provider, "profile": args.profile, "model": profile["model"], "packet": str(args.packet.resolve()), "pid": os.getpid(), "at": int(time.time()), **report_extra}
+                started = {"event": "started", "taskId": packet["taskId"], "runId": run_id, "role": packet["role"], "accessMode": packet["accessMode"], "provider": args.provider, "profile": budget_profile, "model": selection["model"], **model_record, "packet": str(args.packet.resolve()), "pid": os.getpid(), "at": int(time.time()), **report_extra}
                 session_id = office_session_id(packet)
                 if session_id:
                     started["sessionId"] = session_id
@@ -1115,7 +1132,7 @@ def main(argv: list[str] | None = None) -> int:
                 status = "model_error"
             if is_spawn_failure(status, returncode, stdout, stderr):
                 # The child never started, so this dispatch never reached a model; give the budget back.
-                append_ledger({"event": "voided", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": args.profile, "reason": "spawn_failed", "at": int(time.time())})
+                append_ledger({"event": "voided", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": budget_profile, "reason": "spawn_failed", "at": int(time.time())})
             process_status = "process_succeeded" if status == "success" else status
             persistence_failed = False
             try:
@@ -1131,7 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Artifact files are unavailable; carry the worker output in the report instead of losing it.
                 inline_output = {"stdoutInline": stdout, "stderrInline": stderr}
             try:
-                append_ledger({"event": "finished", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": args.profile, "status": "persistence_failed" if persistence_failed else process_status, "processStatus": process_status, "returncode": returncode, "at": int(time.time()), "evidence": evidence, "artifacts": artifacts})
+                append_ledger({"event": "finished", "taskId": packet["taskId"], "runId": run_id, "provider": args.provider, "profile": budget_profile, "status": "persistence_failed" if persistence_failed else process_status, "processStatus": process_status, "returncode": returncode, "at": int(time.time()), "evidence": evidence, "artifacts": artifacts})
             except OSError as exc:
                 evidence["ledgerError"] = str(exc)
                 inline_output = {"stdoutInline": stdout, "stderrInline": stderr}

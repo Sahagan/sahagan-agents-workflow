@@ -19,6 +19,7 @@ import { workspaceInfo } from './paths.mjs';
 import { gitSafe } from './gitguard.mjs';
 import { validateImageFile, copyBridgeAttachments, imagePathsInText, resolveProduced, allowedRoots, MediaError, MEDIA_DEFAULTS } from './media.mjs';
 import { collectGenerated, threadIdFromStderr, codexHomeDir } from './codex-images.mjs';
+import { mergePolicy } from './models.mjs';
 
 export class AskError extends Error {
   constructor(code, message) {
@@ -33,18 +34,10 @@ const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const WORK_MODES = ['write', 'revise', 'expand', 'deterministic', 'review'];
 
 // ---- policy ------------------------------------------------------------------------------------
-const merge = (base, over) => {
-  const out = { ...base };
-  for (const [k, v] of Object.entries(over || {})) {
-    if (k.startsWith('_')) continue;
-    out[k] = v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' ? merge(out[k], v) : v;
-  }
-  return out;
-};
-// Same merge rule as agent_bridge.load_policy(): shared policy + optional local override.
+// Same merge rule as agent_bridge.load_policy() / scripts/model_table.py: shared policy + optional local override (deep).
 export const loadPolicy = (root) => {
   const p = officePaths(root);
-  return merge(readJson(p.policy, {}), readJson(p.policyLocal, {}));
+  return mergePolicy(readJson(p.policy, {}), readJson(p.policyLocal, {}));
 };
 export const policyLimits = (root) => {
   const l = loadPolicy(root).limits || {};
@@ -110,7 +103,7 @@ export const pairRuns = (ledger) => {
   const openFor = (taskId) => [...runs].reverse().find((r) => r.taskId === taskId && !r.finished);
   for (const e of ledger) {
     if (e.event === 'started') {
-      const run = { runId: e.runId || `legacy-${runs.length}`, taskId: e.taskId, provider: e.provider, profile: e.profile, model: e.model, role: e.role || null, packet: e.packet || null, pid: e.pid || null, sessionId: e.sessionId || null, startedAt: e.at || null, finished: null, voided: false };
+      const run = { runId: e.runId || `legacy-${runs.length}`, taskId: e.taskId, provider: e.provider, profile: e.profile, model: e.model, category: e.category || null, reasoningEffort: e.reasoningEffort || null, modelSource: e.modelSource || null, role: e.role || null, packet: e.packet || null, pid: e.pid || null, sessionId: e.sessionId || null, startedAt: e.at || null, finished: null, voided: false };
       runs.push(run);
       if (e.runId) byId.set(e.runId, run);
     } else if (e.event === 'voided' || e.event === 'finished') {
@@ -264,6 +257,9 @@ export const bridgeView = (root, { limit = 20, codexHome = codexHomeDir() } = {}
       toRole: toOfficeRole(root, run.role || packet?.role),
       toEngine: run.provider,
       profile: run.profile,
+      category: run.category || null,
+      model: run.model || null,
+      reasoningEffort: run.reasoningEffort || null,
       need: null,
       summary: summarize(packet?.goal || run.taskId),
       // v1.8.2: the worker cat's topic — from the packet's title / goal only (a bare taskId fallback is no topic)
@@ -501,7 +497,9 @@ export const pickEngine = ({ toRole, toEngine, config, callerEngine, limits }) =
 // a CLI logged in with a Console API key would bill the paid API. The check is async (never blocks a server).
 // fullGrant (v1.7.0): a one-shot nonce minted by bin/ask.mjs for a call made from inside a running full console turn
 // (lib/fullaccess.mjs). The bridge itself checks it against the server-private state folder; without it → standard.
-export const dispatch = async ({ root, packetFile, provider, profile = 'economy', wait = true, dryRun = false, env = process.env, python = findPython(), loginCheck = checkSubscriptionLoginAsync, fullGrant = null }) => {
+// selection (1.10.0): category / model / effort / modelReason go to the bridge, which resolves them through the model
+// table (scripts/model_table.py). profile is only the legacy alias: null = let the table decide.
+export const dispatch = async ({ root, packetFile, provider, profile = null, category = null, model = null, effort = null, modelReason = null, wait = true, dryRun = false, env = process.env, python = findPython(), loginCheck = checkSubscriptionLoginAsync, fullGrant = null }) => {
   const p = officePaths(root);
   if (!python) throw new AskError('no_python', 'Python 3.9+ not found — the bridge (scripts/agent_bridge.py) needs it');
   if (!fs.existsSync(p.bridge)) throw new AskError('no_bridge', `bridge not found: ${p.bridge}`);
@@ -510,12 +508,20 @@ export const dispatch = async ({ root, packetFile, provider, profile = 'economy'
     const login = await loginCheck(provider, root, clean);
     if (!login?.ok) throw new AskError('not_logged_in', login?.message || `${provider} is not logged in with a subscription`);
   }
-  return runBridge({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python, fullGrant });
+  return runBridge({ root, p, packetFile, provider, selection: { profile, category, model, effort, modelReason }, wait, dryRun, clean, removed, python, fullGrant });
 };
 
-const runBridge = ({ root, p, packetFile, provider, profile, wait, dryRun, clean, removed, python, fullGrant = null }) =>
+export const selectionArgs = ({ profile = null, category = null, model = null, effort = null, modelReason = null } = {}) => [
+  ...(profile ? ['--profile', profile] : []),
+  ...(category ? ['--category', category] : []),
+  ...(model ? ['--model', model] : []),
+  ...(effort ? ['--effort', effort] : []),
+  ...(modelReason ? ['--model-reason', modelReason] : []),
+];
+
+const runBridge = ({ root, p, packetFile, provider, selection = {}, wait, dryRun, clean, removed, python, fullGrant = null }) =>
   new Promise((resolve, reject) => {
-    const args = [p.bridge, '--provider', provider, '--profile', profile, '--packet', packetFile, ...(dryRun ? [] : ['--execute']), ...(fullGrant && !dryRun ? ['--full-grant', fullGrant] : [])];
+    const args = [p.bridge, '--provider', provider, ...selectionArgs(selection), '--packet', packetFile, ...(dryRun ? [] : ['--execute']), ...(fullGrant && !dryRun ? ['--full-grant', fullGrant] : [])];
     if (!wait) {
       const child = spawn(python, args, { cwd: root, env: clean, detached: true, stdio: 'ignore' });
       child.on('error', reject);

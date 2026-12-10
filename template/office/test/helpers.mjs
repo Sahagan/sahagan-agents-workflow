@@ -37,7 +37,7 @@ export const viewerWorkspace = (extra = {}) => {
 export const bridgeWorkspace = (limits = {}) => {
   const dir = tmpWorkspace();
   fs.mkdirSync(path.join(dir, 'scripts'));
-  fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', 'agent_bridge.py'), path.join(dir, 'scripts', 'agent_bridge.py'));
+  for (const f of ['agent_bridge.py', 'model_table.py']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', f), path.join(dir, 'scripts', f));
   fs.mkdirSync(path.join(dir, 'interconnect'));
   for (const f of ['worker-contract.md', 'no-mcp.json', 'model-budget-policy.json']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'interconnect', f), path.join(dir, 'interconnect', f));
   if (Object.keys(limits).length) fs.writeFileSync(path.join(dir, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ limits }));

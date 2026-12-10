@@ -39,7 +39,7 @@ Task ID / goal:
 Role / persona (absolute path หรือแนบเนื้อหา):
 Workflow root / project root:
 Shared rules / skill / source files และ version:
-Model / reasoning ชัดเจนตาม budget policy; ไม่ inherit จากตัวหลัก:
+Category (หมวดงานในตารางโมเดล) / model / reasoning จากตาราง; ไม่ inherit จากตัวหลัก; override ต้องมีเหตุผล:
 Budget: task เดิม / dispatch ที่ใช้แล้ว / premium reason / billing basis / stop condition:
 Work mode: write / revise / expand / deterministic / review
 Access mode: readonly / write (คุม filesystem และ tools ของ runtime; review ต้อง readonly, write/revise/expand ต้อง write, deterministic ใช้ได้ทั้งสองแบบ)

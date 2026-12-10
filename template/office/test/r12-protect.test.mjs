@@ -28,7 +28,7 @@ const fixture = () => {
   fs.writeFileSync(path.join(root, 'WORKFLOW.md'), '# synthetic');
   fs.writeFileSync(path.join(root, 'office', 'server.mjs'), '// synthetic');
   fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console' })); // r19: the console's rules
-  fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', 'agent_bridge.py'), path.join(root, 'scripts', 'agent_bridge.py'));
+  for (const f of ['agent_bridge.py', 'model_table.py']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', f), path.join(root, 'scripts', f));
   for (const f of ['worker-contract.md', 'no-mcp.json', 'model-budget-policy.json']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'interconnect', f), path.join(root, 'interconnect', f));
   fs.mkdirSync(path.join(parent, 'app'));
   fs.writeFileSync(path.join(parent, 'ws.code-workspace'), JSON.stringify({ folders: [{ path: './agents-workflow' }, { path: './app' }] }));
@@ -43,7 +43,7 @@ const fixture = () => {
 const fakeWorkspace = (f) => {
   const inner = path.join(f.root, 'fake', 'inner');
   fs.mkdirSync(path.join(inner, 'scripts'), { recursive: true });
-  fs.copyFileSync(path.join(f.root, 'scripts', 'agent_bridge.py'), path.join(inner, 'scripts', 'agent_bridge.py'));
+  for (const n of ['agent_bridge.py', 'model_table.py']) fs.copyFileSync(path.join(f.root, 'scripts', n), path.join(inner, 'scripts', n));
   fs.writeFileSync(path.join(f.root, 'fake', 'x.code-workspace'), JSON.stringify({ folders: [{ path: f.outside }] }));
   return inner;
 };

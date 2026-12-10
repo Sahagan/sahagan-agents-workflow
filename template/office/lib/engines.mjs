@@ -195,6 +195,7 @@ export const delegationNote = (root) => {
     '- Claude bridge: `node office/bin/ask.mjs --to <role>[@claude|@codex] --task "…" [--own <relpath>]…` (or `aw ask …`).',
     '  Long bridge work: add --no-wait, then `node office/bin/ask.mjs --check <taskId>`.',
     '- Codex Angpao: delegate with native `spawn_agent` and `wait_agent`. Set `task_name` to the roster role ID. Start the message with a one-line task title (e.g. `Task: …`), then the role brief, ownership and permissions. Follow the workflow model and concurrency budget.',
+    '- Model table (interconnect/model-budget-policy.json taskModels): every dispatch names its task category and passes that row\'s model — Agent tool `model`; spawn_agent `agent_type` = role ID (its row is locked) or `model` + `reasoning_effort` with `fork_turns: "none"` for another category; aw ask `--category`. Never a model outside the table without the user\'s reason.',
     '  The CLI bridge is unsupported from inside the Codex sandbox.',
     '- Teammates are leaves: they report back to you and never delegate again.',
     '',
@@ -224,6 +225,7 @@ export const fullDelegationNote = (root) => {
     `- Claude: use the Agent tool; subagent_type must be one of these exact names: ${names.length ? names.map((n) => `"${n}"`).join(', ') : '(none in .claude/agents/ — use aw ask)'}.`,
     '- Bridge: `node office/bin/ask.mjs --to <role>[@claude|@codex] --task "…" [--own <relpath>]…` (or `aw ask …`); long work: --no-wait, then --check <taskId>.',
     '- Codex Angpao: native `spawn_agent` / `wait_agent` (task_name = the roster role ID; start the message with a one-line task title (e.g. `Task: …`), then the role brief, ownership and permissions). Teammates are leaves.',
+    '- Model table (interconnect/model-budget-policy.json taskModels): pass the task category\'s model on every dispatch (Agent `model`, spawn_agent `agent_type` or `model` + `reasoning_effort`, aw ask `--category`).',
     '- New teammate: `node office/bin/persona.mjs add … --from-file .office/proposals/drafts/<id>.md --yes` writes it directly.',
     '- Add a folder: `node office/bin/workspace.mjs add <abs path> [--read|--write]` adds it directly.',
     '- `aw handoff` only writes the handoff file. `aw handoff continue --to …` starts another engine — ONLY when the user asks for it, never while ending a session.',
@@ -456,6 +458,7 @@ export const claudeAgentsJson = (root) => {
     const def = { description: (fm.description || name).slice(0, 500), prompt: (m ? m[2] : text).trim() || name };
     if (fm.tools) def.tools = fm.tools.split(',').map((t) => t.trim()).filter(Boolean);
     if (fm.model) def.model = fm.model;
+    if (fm.effort) def.effort = fm.effort; // 1.10.0: the model table's effort (Claude Code agent definitions accept it)
     out[name] = def;
   }
   if (!Object.keys(out).length) return null;

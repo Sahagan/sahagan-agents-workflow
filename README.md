@@ -172,11 +172,11 @@ When a subprocess returns without a runtime error, the bridge reports `process_s
 
 ```bash
 cp context/agent-task.template.json context/task-PROJ-101.json            # 1. fill in a packet
-python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json            # 2. dry run, no model call
-python scripts/agent_bridge.py --provider codex --profile economy --packet context/task-PROJ-101.json --execute  # 3. run it
+python scripts/agent_bridge.py --provider codex --packet context/task-PROJ-101.json            # 2. dry run, no model call
+python scripts/agent_bridge.py --provider codex --packet context/task-PROJ-101.json --execute  # 3. run it
 ```
 
-Use `--provider claude` to send the other way. `--profile premium` needs a written `premiumReason` and a known `billingBasis` in the packet.
+Use `--provider claude` to send the other way. The model comes from the [model table](#model-table) (`--category <c>`, default: the role's category). A premium category (or the older `--profile premium`) needs a written `premiumReason` and a known `billingBasis` in the packet.
 
 ```jsonc
 {
@@ -229,8 +229,9 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 | `aw init <name> [parent-dir] [--office\|--no-office] [--yes] [--lang th\|en] [--tool claude\|codex\|both] [--no-skills]` | Creates `workspace-<name>/` with `agents-workflow/` and a VS Code `.code-workspace`, from the bundled template (no network needed). Optionally installs the office, initialises a local git repository, and installs the agent skills from GitHub. |
 | `aw upgrade [path]` | Applies the template bundled with the installed package. Changed files are backed up to `.upgrade-backup-*`. `.claude/settings.json` is merged, not overwritten. If a newer package exists, it installs that and asks you to rerun. **Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state, `model-budget-policy.local.json`, `.office/` and `office/config.json`. |
 | `aw office [--workspace <p>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>\|none] [--rotate-token]` | Starts the office for the workspace you are in. `--clean-uploads [--older-than 7d]` removes Console uploads without starting the office. |
-| `aw spawn --role <r> --engine claude\|codex --task "…" -- <cmd>` | Runs a persona CLI so it shows up in the office as a teammate of the calling session. |
-| `aw ask --to <role>[@claude\|@codex] --task "…"` | Delegates through the bridge (`--own`, `--source`, `--accept`, `--mode`, `--attach`, `--no-wait`, `--dry-run`, `--check <id>`, `--list`). |
+| `aw spawn --role <r> --engine claude\|codex [--category <c>] --task "…" -- <cmd>` | Runs a persona CLI so it shows up in the office as a teammate of the calling session, with the model and effort of its [model table](#model-table) row. |
+| `aw ask --to <role>[@claude\|@codex] --task "…"` | Delegates through the bridge (`--category`, `--own`, `--source`, `--accept`, `--mode`, `--attach`, `--no-wait`, `--dry-run`, `--check <id>`, `--list`). |
+| `aw models [--json] [--sync]` | Prints the model table this workspace uses; `--sync` makes `.claude/agents`, `.codex/agents` and `.codex/config.toml` follow it. |
 | `aw handoff [--print]` · `aw handoff continue --to codex\|claude [--role r]` | Writes the living handoff, or continues the same role on the other CLI. |
 | `aw persona add\|list\|show\|remove` · `aw workspace add\|list\|remove` | Manages teammates and workspace folders. |
 | `aw doctor` · `aw help` | Checks Node, Python, subscription logins, API-key variables and office wiring. `aw help` prints the full help. |
@@ -261,9 +262,27 @@ workspace-my-app/
 
 ---
 
-## Choosing models
+## Model table
 
-Role and model are kept separate. A worker does not inherit the orchestrator's expensive model. General work runs on a mid-tier model at medium reasoning, and a premium model is chosen once per work package, with a stated reason. `interconnect/model-budget-policy.json` holds the values the bridge enforces. **Set the model names to models your account can actually use**, because the shipped values are only examples. An optional `allowedModelPrefixes` map makes the bridge refuse silent downgrades. Model and effort settings apply only to sessions opened at the root that holds the config. To use them in a project repository, copy `templates/project-runtime/` into it and **merge** the keys.
+Every task has a category, and every agent Angpao starts gets the model and effort of that category from one table, so no job runs on a model more expensive than it needs. These are the package defaults (`taskModels` in `interconnect/model-budget-policy.json`):
+
+| Category | For | Default for | Claude Code | Codex | Budget |
+|---|---|---|---|---|---|
+| `orchestration` | the orchestrator session: routing, synthesis, gate decisions | Angpao | `sonnet` / medium | `gpt-6.2-sol` / medium | economy |
+| `routine` | delegated mechanical jobs: status, targeted lookup, formatting | (ask for it) | `haiku` / low | `gpt-6-luna` / low | economy |
+| `research` | research and source synthesis | Bonus | `sonnet` / low | `gpt-6-luna` / medium | economy |
+| `implementation` | features and bug fixes | Phayu, any other role | `sonnet` / medium | `gpt-6.2-sol` / medium | economy |
+| `review` | independent review and QA | Taifoon | `sonnet` / medium | `gpt-6.2-sol` / medium | economy |
+| `design` | UX/UI, accessibility, visual review | Timsum | `sonnet` / medium | `gpt-6.1-terra` / medium | economy |
+| `architecture` | cross-system decisions, high-risk changes | (ask for it) | `opus` / medium | `gpt-6.2-astra` / medium | premium |
+| `prose` | Thai or English drafting and editing | (ask for it) | `sonnet` / medium | `gpt-6.1-terra` / medium | economy |
+
+- **Change it any time.** Put the values you want in `interconnect/model-budget-policy.local.json` (deep-merged over the shared file, never overwritten by `aw upgrade`), for example `{"taskModels": {"research": {"claude": {"model": "haiku"}}}}`, then run `aw models --sync`. `aw models` prints the table this workspace really uses. Make model changes **only** there: `aw upgrade` resets hand edits to `.claude/agents/*` and `.codex/*` to the package files (a backup is kept) and then re-syncs them from the table. Merge rules: objects merge key by key, arrays replace, `null` overwrites (so `{"taskModels": null}` removes the table and `spawn.mjs` then refuses every spawn). Pointing an economy row at a pricier model in the local file keeps it economy, because that is your recorded choice.
+- **Enforced on every dispatch path.** `aw spawn` / `office/bin/spawn.mjs`, `aw ask` and `scripts/agent_bridge.py` take `--category` (default: the role's category), inject `--model`/`--effort` (Claude) or `-m`/`model_reasoning_effort` (Codex) when the command has none, and refuse a command that sets a different model in any flag form, sets it twice, uses `--fallback-model` or a Codex profile, unless you give a reason (`--model-override "…"`, or `--model`/`--effort` with `--model-reason "…"`). `env claude …`, `npx codex …` and `.cmd`/`.exe` shims are checked too. A missing or broken table makes `spawn.mjs` refuse (fail closed). Overrides are recorded in the ledger; an unlisted model or an effort above the row counts as premium. `CLAUDE_CODE_SUBAGENT_MODEL` is removed from every worker env. Premium categories need a reason and count against `maxPremiumExecutionsPerTask`. There is no automatic fallback or escalation.
+- **Native agents follow the same table.** `.claude/agents/*.md` carry `model:` and `effort:`, `.codex/agents/<role>.toml` lock each Codex teammate's model (used with `spawn_agent` `agent_type`), and `.codex/config.toml` sets Angpao's Codex session (the `orchestration` row) and the default subagent model. Angpao also passes the Agent tool `model` explicitly.
+- One resolver in two languages reads the same files (`scripts/model_table.py`, `office/lib/models.mjs`); `python3 scripts/model_table.py --role phayu --engine codex [--category review]` prints one resolution as JSON.
+
+Names and aliases are what the CLIs accepted on 10 Dec 2026 (Claude Code 2.1.170, codex-cli 0.172.0). They do not prove your account can use them, so check them against your installed CLI. An optional `allowedModelPrefixes` map makes the bridge refuse silent downgrades. Model and effort settings apply only to sessions opened at the root that holds the config. To use them in a project repository, copy `templates/project-runtime/` into it and **merge** the keys.
 
 ## Skills
 

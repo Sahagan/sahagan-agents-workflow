@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-10
+
+### Added
+- **Default model table.** `interconnect/model-budget-policy.json` now ships `taskModels`: eight task categories (`orchestration`, `routine`, `research`, `implementation`, `review`, `design`, `architecture`, `prose`), each with a budget profile and a Claude Code and Codex model + reasoning effort, plus `roleDefaults` (Angpao → orchestration, Phayu → implementation, Taifoon → review, Timsum → design, Bonus → research), `defaultCategory` (implementation, for any other role) and `profileCategories` (the old `--profile` names). Every task has a category, and every agent Angpao starts gets the model of that row, so no job runs on a model more expensive than it needs. Users change any value in `model-budget-policy.local.json`.
+
+  | Category | Claude Code | Codex | Budget |
+  |---|---|---|---|
+  | orchestration (Angpao's session: routing, synthesis, gate decisions) | sonnet / medium | gpt-6.2-sol / medium | economy |
+  | routine (delegated mechanical jobs) | haiku / low | gpt-6-luna / low | economy |
+  | research | sonnet / low | gpt-6-luna / medium | economy |
+  | implementation | sonnet / medium | gpt-6.2-sol / medium | economy |
+  | review | sonnet / medium | gpt-6.2-sol / medium | economy |
+  | design | sonnet / medium | gpt-6.1-terra / medium | economy |
+  | architecture | opus / medium | gpt-6.2-astra / medium | premium |
+  | prose | sonnet / medium | gpt-6.1-terra / medium | economy |
+
+- **One resolver in two languages.** `scripts/model_table.py` (used by the bridge; also a CLI: `python3 scripts/model_table.py --role phayu --engine codex [--category review]` or `--table`) and `office/lib/models.mjs` (used by `spawn.mjs`, `aw ask`, `aw models`) read the same files with the same rules: explicit category → `--profile premium` alias → role default → `defaultCategory`. An unknown category is an error. A test runs both over every role × category × engine and requires identical output.
+- **Enforcement on every dispatch path.**
+  - `office/bin/spawn.mjs` / `aw spawn` take `--category`. A `claude` / `codex` child with no model or effort gets them injected (`--model X --effort Y`; `-m X -c model_reasoning_effort="Y"` after `exec`). Every flag form is read (`--model X`, `--model=X`, `--effort=X`; Codex `-m X`, `-mX`, `--model=X`, `-c K=V`, `-cK=V`, `--config K=V`, `--config=K=V`). The spawn is refused with exit 6 when the child sets a different model or effort, uses Claude's `--fallback-model` or a Codex profile (`-p`, `--profile`, `-c profile=…`), unless `--model-override "<reason>"` is given. Setting the model or effort more than once is always refused. After injection the command must carry exactly one model and one effort, equal to the resolved ones, or the spawn is refused. `env … claude`, `npx … codex` (`@openai/codex`, `@anthropic-ai/claude-code`) and `.cmd`/`.exe` shims are found and checked like a direct call.
+  - `spawn.mjs` fails closed: if the shared policy exists but the merged policy cannot be read, or has neither `taskModels` nor `profiles` (for example `{"taskModels": null}` in the local file), it refuses with exit 6. A pre-1.10 policy with only `profiles` still runs, with a one-line warning that the table is not enforced.
+  - `CLAUDE_CODE_SUBAGENT_MODEL` is removed from the child env by `spawn.mjs` and from the bridge worker env, with a warning.
+  - A role with no `roleDefaults` entry falls back to `defaultCategory` with a warning (spawn stderr, bridge report). A launcher script that is not `claude`/`codex` gets `OFFICE_MODEL` / `OFFICE_EFFORT` / `OFFICE_TASK_CATEGORY` (plus `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL` for the claude engine) and a warning that it cannot be checked.
+  - `scripts/agent_bridge.py`, `aw ask` and the office `dispatch()` take `--category`, `--model`, `--effort` and `--model-reason`. `--profile` is optional.
+  - A per-task model or effort that differs from the table needs a reason. It is recorded as `modelSource: "override"` with the table's own values, and a model that is not listed in an economy row of that engine, or an effort above the row's (`high` over a `medium` row, `xhigh`, `max`, `ultra`), counts as premium.
+  - Premium (the `architecture` category, `--profile premium`, or a premium override) needs a reason (`premiumReason` in the packet, `--premium-reason` / the override reason for spawn) and counts against `limits.maxPremiumExecutionsPerTask`, in the bridge and now also in `spawn.mjs` (exit 5 at the cap unless `--over-budget`).
+  - The ledger `started` entry, the office registry (`.office/agents.json`), the spawn event and the bridge dry-run report record `category`, `model`, `reasoningEffort` and `modelSource`.
+- **Native agents follow the table.**
+  - `.claude/agents/*.md` carry `model:` and `effort:`. Claude Code 2.1.170 accepts `effort` in agent frontmatter. The office `--agents` JSON passes `effort` too.
+  - New `.codex/agents/{phayu,taifoon,timsum,bonus}.toml` Codex agent roles lock each teammate's model and effort (`spawn_agent` `agent_type` = role ID). Verified on codex-cli 0.172.0: the roles are discovered in a trusted project.
+  - `.codex/config.toml` sets Angpao's Codex session to the orchestration row and `default_subagent_*` to the implementation row. The sync writes the main model from `roleDefaults.angpao`, keeps trailing `# comments`, and never touches lines inside `"""` multi-line strings.
+  - English workspaces get the same `model:` / `effort:` lines.
+- **`aw models [--json] [--sync]`** prints the table this workspace resolves. `--sync` rewrites model and effort in `.claude/agents/*.md`, `.codex/agents/*.toml` and `.codex/config.toml` after a local override. `aw upgrade` runs the sync after copying the template, so local overrides survive, and prints the legacy-`profiles` warning. `aw upgrade` resets hand edits to `.claude/agents/*` and `.codex/*` to the package files (backup kept), so model changes belong in `model-budget-policy.local.json`. The local file merges objects key by key, replaces arrays, and lets `null` overwrite. An economy row pointed at a pricier model there stays economy, as the user's recorded choice.
+- The Codex office watcher also matches a `spawn_agent` role by `agent_type`.
+
+### Changed
+- `office/bin/spawn.mjs` deep-merges `model-budget-policy.local.json`, the same as the bridge. Before, it shallow-merged, so a local `taskModels` or `profiles` override replaced the whole object.
+- The spawn ledger entry records the real budget profile. Before, it always wrote `economy`.
+- `model-budget-policy.md`, `WORKFLOW.md` (Skills and models, delegation), `runtime-adapters.md`, `coordination.md` (task packet), the `CLAUDE.md` / `AGENTS.md` core line, the office delegation notes and the README describe the table and the rule. Angpao always passes the model from the table, a user's explicit per-task model wins but is recorded and budget-checked, and there is no automatic escalation or fallback.
+- `templates/project-runtime/`: `.codex/config.toml` uses the implementation row. `.claude/settings.json` no longer sets `CLAUDE_CODE_SUBAGENT_MODEL`, because Claude Code lets that variable beat both agent frontmatter and the Agent tool `model`, which would switch the table off.
+
+### Removed
+- **`gpt-5.6-terra` is retired.** OpenAI hides it from the catalog and targets its retirement for Dec 23. It is replaced everywhere in the template: the economy Codex model is now `gpt-6.2-sol` (implementation/review), with `gpt-6-luna` and `gpt-6.1-terra` for lighter rows. The premium Codex model moves from `gpt-6-astra` to `gpt-6.2-astra`.
+- The shared policy no longer ships `profiles`. `--profile economy|premium` still works and maps to `profileCategories`.
+
+### Migration
+- **Local `profiles` overrides.** If `interconnect/model-budget-policy.local.json` sets `profiles.<engine>.economy|premium`, those values are no longer read, and the bridge, `spawn.mjs` and `aw models` print a warning. Move them to the row you mean, for example `{"taskModels": {"implementation": {"codex": {"model": "…"}}}}` for the old economy, or `architecture` for the old premium. Then run `aw models --sync`.
+- **Bridge callers.** `--profile economy` resolves to the role's default category, which must be economy. `--profile premium` resolves to `architecture`. Prefer `--category`.
+- **Spawn scripts.** A wrapped `claude` / `codex` command that hard-codes a model different from its row is now refused (exit 6). Drop the flag, pass `--category`, or add `--model-override "<reason>"`.
+- **Workspaces with an older policy file.** A policy without `taskModels` keeps the old `profiles` behaviour in the bridge. `spawn.mjs` injects nothing until the workspace is upgraded.
+- **Claude Haiku note.** On Claude Code 2.1.170 the `haiku` alias resolves to Haiku 4.5. `--model haiku --effort low` is accepted, but Haiku 4.5 may not apply the effort level. If the routine row must have an effective effort, set it to `sonnet` / `low` locally.
+- **Effort overrides.** A per-task effort above the row now counts as premium. Its override reason is recorded as the premium reason, and it counts against `maxPremiumExecutionsPerTask`.
+
 ## [1.9.3] - 2026-12-09
 
 ### Added

@@ -412,3 +412,32 @@ test('aw upgrade removes obsolete v1.9.0 console files and migrates office/confi
     fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test('aw models: prints the resolved table, --sync applies a local override, aw upgrade keeps it applied', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'mt', parent, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-mt', 'agents-workflow');
+    const agent = (f) => fs.readFileSync(path.join(wf, '.claude', 'agents', f), 'utf8');
+    assert.match(agent('researcher.md'), /\r?\nmodel: sonnet\r?\neffort: low\r?\n---/, 'English agent files carry the table too');
+    assert.match(agent('dev-lead.md'), /\r?\nmodel: sonnet\r?\neffort: medium\r?\n---/);
+    assert.ok(fs.existsSync(path.join(wf, '.codex', 'agents', 'phayu.toml')));
+    let r = aw(['models', '--json'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).taskModels.architecture.codex.model, 'gpt-6.2-astra');
+    fs.writeFileSync(path.join(wf, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ taskModels: { research: { claude: { model: 'haiku' } } } }));
+    r = aw(['models', '--sync'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /haiku \/ low/);
+    assert.match(r.stdout, /synced: \.claude\/agents\/researcher\.md/);
+    assert.match(agent('researcher.md'), /\r?\nmodel: haiku\r?\neffort: low\r?\n/);
+    fs.writeFileSync(path.join(wf, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ taskModels: { research: { claude: { model: 'haiku' } } }, profiles: { codex: { economy: { model: 'old' } } } }));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.match(agent('researcher.md'), /\r?\nmodel: haiku\r?\neffort: low\r?\n/, 'the local override survives the template copy');
+    assert.match(up.stdout, /sets `profiles`, which is no longer read/, 'aw upgrade warns about a legacy local profiles block');
+    assert.match(fs.readFileSync(path.join(wf, '.codex', 'config.toml'), 'utf8'), /\r?\nmodel = "gpt-6.2-sol"\r?\nmodel_reasoning_effort = "medium"/, 'Angpao session = orchestration row');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});

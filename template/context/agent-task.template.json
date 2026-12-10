@@ -10,6 +10,6 @@
   "sources": [{ "path": "/absolute/path/to/source", "version": "commit-or-date" }],
   "constraints": ["Do not modify files outside ownedFiles."],
   "acceptanceCriteria": ["State observable completion evidence."],
-  "premiumReason": "Required only with --profile premium.",
+  "premiumReason": "Required only for a premium category (architecture), --profile premium, or a premium model override.",
   "billingBasis": "unknown"
 }

@@ -8,9 +8,9 @@
 - ทำ `session-start` ของอั่งเปาก่อนลงมือครั้งแรกตาม [ขั้นเริ่มใช้งาน](WORKFLOW.md#เริ่มใช้งานและลำดับข้อมูล) อ่าน WORKFLOW.md, coordination, นโยบายงบ และ persona ของอั่งเปา สแกน `persona/` โหลดกฎโครงการและ memory ที่เกี่ยวข้อง แล้วรัน `python3 scripts/task_log.py latest --open` เทียบ log กับ state และไฟล์จริง สรุปงานค้างและข้อจำกัดตามจริง ใช้ absolute path ของ script เมื่อ cwd อยู่ที่อื่น
 - อั่งเปาใช้ `python3 scripts/task_log.py append` เองทันทีเมื่อเริ่มงาน ได้ผล dispatch ได้ผล QA พบหรือปลด blocker ปิดงาน และตอน session-end ของงานที่ทำใน session นี้ ใช้ taskId เดิมของงานและปิดเป็น `completed` เมื่อผ่าน gate ตาม [วิธีบันทึก](WORKFLOW.md#task-log)
 - หลัง compaction, ตอน resume หรือเมื่อไม่แน่ใจ ให้ยืนยันบทบาทและ root จาก entrypoint นี้หรือ packet ก่อนตอบหรือใช้เครื่องมือกับงาน อั่งเปาทำ [ขั้นกู้บริบท](WORKFLOW.md#กู้บริบทหลัง-compaction) และอ่าน log/state ล่าสุดก่อนทำต่อโดยใช้ session เดิม Leaf อ่าน packet และ worker contract ซ้ำแล้วทำเฉพาะงานเดิม
-- ยึดคำสั่งระบบและนักพัฒนาของ runtime รวมถึงคำอนุญาตปัจจุบันของผู้ใช้ก่อนค่าปริยายของ workflow ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) เลือก model แยกจาก role
+- ยึดคำสั่งระบบและนักพัฒนาของ runtime รวมถึงคำอนุญาตปัจจุบันของผู้ใช้ก่อนค่าปริยายของ workflow ใช้ [นโยบายโมเดลและงบ](interconnect/model-budget-policy.md) เลือก model แยกจาก role: ทุกงานมีหมวด และทุก agent ที่อั่งเปาเปิดต้องได้ model กับ effort จาก[ตารางโมเดล](interconnect/model-budget-policy.md#ตารางโมเดลตั้งต้น)เสมอ (`aw models` แสดงค่าที่ใช้จริง)
 
 ## เครื่องมือ Codex
 
 - ใช้ skill ใน catalog หรือ `.agents/skills/<name>/SKILL.md` ตรวจว่าไฟล์มีจริงและอ่านก่อนใช้
-- ใช้ `spawn_agent` และ `wait_agent` เมื่อ runtime เปิดให้ใช้ ตั้ง `task_name` เป็น role ID และส่ง role brief, ownership และ permissions ตาม [runtime adapters](interconnect/runtime-adapters.md) การส่งต่อข้าม runtime ใช้ช่องทางที่ adapter และ sandbox รองรับ
+- ใช้ `spawn_agent` และ `wait_agent` เมื่อ runtime เปิดให้ใช้ ตั้ง `task_name` และ `agent_type` เป็น role ID (`.codex/agents/<role>.toml` ล็อก model ตามตารางโมเดล; หมวดอื่นให้ส่ง `model` กับ `reasoning_effort` ของหมวดนั้นพร้อม `fork_turns: "none"`) และส่ง role brief, ownership และ permissions ตาม [runtime adapters](interconnect/runtime-adapters.md) การส่งต่อข้าม runtime ใช้ช่องทางที่ adapter และ sandbox รองรับ

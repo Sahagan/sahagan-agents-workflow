@@ -9,6 +9,7 @@
  *   aw office --folders | --allow <folder> [--read|--write] | --disallow <folder>
  *   aw office --draw <persona-id> [--dry-run]
  *   aw ask … | aw handoff … | aw doctor
+ *   aw models [--json] [--sync] [--workspace <path>]
  * Node >= 18. The Virtual Office (template/office/) is ESM and is loaded with dynamic import().
  */
 
@@ -529,6 +530,15 @@ const AGENT_FILES_EN = {
     steps: ['Read `persona/researcher.md`', 'Read the relevant sources before concluding; keep facts and assumptions clearly apart', 'Cite the source of every conclusion (file + line, or URL)', 'Send a short, to-the-point report with options someone can decide on — do not edit project files'],
   },
 }
+// 1.10.0: the frontmatter model / effort of a template agent file = the bundled model table (roleDefaults → taskModels).
+// `aw models --sync` (also run by aw upgrade) then applies the workspace's model-budget-policy.local.json.
+const AGENT_FILE_ROLES = { 'dev-lead.md': 'phayu', 'qa-lead.md': 'taifoon', 'uxui-designer.md': 'timsum', 'researcher.md': 'bonus' }
+function templateAgentModel(file) {
+  const policy = readJsonSafe(join(TEMPLATE_SRC, 'interconnect', 'model-budget-policy.json'), {})
+  const category = (policy.roleDefaults || {})[AGENT_FILE_ROLES[file]] || policy.defaultCategory
+  const row = ((policy.taskModels || {})[category] || {}).claude
+  return row && row.model && row.reasoningEffort ? `model: ${row.model}\neffort: ${row.reasoningEffort}\n` : ''
+}
 const THAI_AGENT_NAMES = { 'พายุ Dev Lead': 'Phayu Dev Lead', 'ใต้ฝุ่น QA Lead': 'Taifoon QA Lead', 'ติ่มซำ UX/UI Designer': 'Timsum UX/UI Designer', 'โบนัส Researcher': 'Bonus Researcher' }
 
 // The bytes a template file should have in a workspace of this language (null = the template file as is).
@@ -539,7 +549,7 @@ function localizedTemplate(relPath, lang) {
   const a = m && AGENT_FILES_EN[m[1]]
   if (!a) return null
   return Buffer.from(
-    `---\nname: ${a.name}\n${a.head}\n---\n\nYou are **${a.who}** — read \`${a.persona}\` for ${a.what} before every task.\n\n${AGENT_LEAF_EN}\n\n\n` +
+    `---\nname: ${a.name}\n${a.head}\n${templateAgentModel(m[1])}---\n\nYou are **${a.who}** — read \`${a.persona}\` for ${a.what} before every task.\n\n${AGENT_LEAF_EN}\n\n\n` +
     `When you take a task:\n${a.steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n${a.tail ? `\n${a.tail}\n` : ''}`,
     'utf8')
 }
@@ -930,6 +940,8 @@ async function upgradeWorkflow(targetPath = '.') {
 
   // 7. Apply language directive
   applyLanguageDirective(workflowDir, lang)
+  // 7a. Native agent files follow the workspace model table (local overrides survive the template copy)
+  await syncModelTable(workflowDir)
 
   // 8. Handle AI instruction files
   // Only the entrypoints are tool-specific. WORKFLOW.md and both skill trees
@@ -1189,6 +1201,51 @@ function officePinnedDir() {
   return pinned
 }
 
+// `aw models`: the resolved model table of this workspace (shared policy + model-budget-policy.local.json).
+async function syncModelTable(dir, { quiet = false } = {}) {
+  try {
+    const { syncNative, loadPolicy } = await importEsm(join(officeCode(dir), 'lib', 'models.mjs'))
+    for (const w of loadPolicy(dir).warnings) console.log(`   ⚠️  ${w}`)
+    const res = syncNative(dir)
+    if (!quiet && res.changed.length) console.log(`   🎛️  model table → ${res.changed.join(', ')}`)
+    return res
+  } catch (err) {
+    console.log(`   ⚠️  model table sync skipped: ${err.message}`)
+    return { changed: [] }
+  }
+}
+
+async function modelsCommand() {
+  const dir = officePinnedDir() || requireWorkflowDir()
+  const models = await importEsm(join(officeCode(dir), 'lib', 'models.mjs'))
+  const { policy, warnings } = models.loadPolicy(dir)
+  if (!models.hasTable(policy)) {
+    console.error('❌ interconnect/model-budget-policy.json has no taskModels table — run aw upgrade')
+    process.exit(1)
+  }
+  const table = models.resolvedTable(policy)
+  const synced = flags.sync ? models.syncNative(dir) : null
+  if (flags.json) {
+    console.log(JSON.stringify({ ...table, ...(warnings.length ? { warnings } : {}), ...(synced ? { synced: synced.changed } : {}) }, null, 2))
+    return
+  }
+  const rows = Object.entries(table.taskModels).map(([cat, r]) => [cat, r.budgetProfile, `${r.claude.model} / ${r.claude.reasoningEffort}`, `${r.codex.model} / ${r.codex.reasoningEffort}`,
+    Object.entries(table.roleDefaults).filter(([, c]) => c === cat).map(([role]) => role).join(', ')])
+  const head = ['category', 'budget', 'claude', 'codex', 'default for']
+  const width = head.map((h, i) => Math.max(h.length, ...rows.map(r => r[i].length)))
+  const fmt = r => '  ' + r.map((c, i) => c.padEnd(width[i])).join('  ').trimEnd()
+  console.log(`\n  Model table — ${dir}`)
+  console.log('  (interconnect/model-budget-policy.json + model-budget-policy.local.json)\n')
+  console.log(fmt(head))
+  console.log(fmt(width.map(w => '─'.repeat(w))))
+  rows.forEach(r => console.log(fmt(r)))
+  console.log(`\n  Other roles: ${table.defaultCategory || '—'}   ·   premium = needs a reason, counts against maxPremiumExecutionsPerTask`)
+  warnings.forEach(w => console.log(`  ⚠️  ${w}`))
+  if (synced) console.log(synced.changed.length ? `  ✅ synced: ${synced.changed.join(', ')}` : '  ✅ .claude/agents and .codex already follow the table')
+  else console.log('  Change a value in interconnect/model-budget-policy.local.json, then run `aw models --sync`.')
+  console.log('')
+}
+
 function passthrough(script) {
   const dir = officePinnedDir() || requireWorkflowDir()
   const forwarded = cli.passthrough.filter((a, i, all) => !(a === '--workspace' || all[i - 1] === '--workspace' || a.startsWith('--workspace=')))
@@ -1319,6 +1376,13 @@ function showHelp() {
   console.log('    Delegate through scripts/agent_bridge.py (same lock, budget and ledger).')
   console.log('    Roles: angpao, phayu, taifoon, timsum, bonus.')
   console.log('')
+  console.log('    Model: --category <c> (default: the role\'s category in the model table); --model/--effort need --model-reason.')
+  console.log('')
+  console.log('  aw models [--json] [--sync]')
+  console.log('    Print the model table (task category → Claude / Codex model + effort, role defaults).')
+  console.log('    --sync rewrites model/effort in .claude/agents/*.md, .codex/agents/*.toml and .codex/config.toml')
+  console.log('    from the table, after you change interconnect/model-budget-policy.local.json.')
+  console.log('')
   console.log('  aw persona add --id <id> --name "<name>" --role "<role>" [--room …] [--permissions dev|qa|ux|research]')
   console.log('                 [--sprite pool-…] [--accessory …] [--fur "#rrggbb"] [--from-file draft.md] [--dry-run] [--yes]')
   console.log('  aw persona list | show <id> | remove <id> [--yes]')
@@ -1361,7 +1425,7 @@ function showHelp() {
   console.log('  Codex run the same workflow. With tool option [3] (Both), either CLI can')
   console.log('  hand one task packet to the other through the Python bridge:')
   console.log('')
-  console.log('    python scripts/agent_bridge.py --provider codex --profile economy \\')
+  console.log('    python scripts/agent_bridge.py --provider codex [--category review] \\')
   console.log('      --packet context/agent-task.json          # dry-run; add --execute to run')
   console.log('')
   console.log('  The bridge validates the packet, enforces one run at a time, and records')
@@ -1549,6 +1613,9 @@ switch (command) {
   case 'desktop':
     desktopCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
     break
+  case 'models':
+    modelsCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+    break
   case 'doctor':
     doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
     break
@@ -1572,10 +1639,11 @@ switch (command) {
     console.log('  aw persona add|list|show|remove        Manage office personas')
     console.log('  aw workspace add|list|remove           Folders of the VS Code workspace')
     console.log('  aw handoff | aw doctor                 Living handoff · readiness check')
+    console.log('  aw models [--sync]                     Model table: task category → model + effort')
     console.log('  aw spawn --role <id> --task "…" -- …   Run a persona CLI so the office shows it')
     console.log('  aw help                                Show full help')
     console.log('')
     console.log('  Co-work: choose tool [3] Both, then hand a packet across CLIs with')
-    console.log('  python scripts/agent_bridge.py --provider codex --profile economy --packet <file>')
+    console.log('  python scripts/agent_bridge.py --provider codex [--category <c>] --packet <file>')
     console.log('')
 }

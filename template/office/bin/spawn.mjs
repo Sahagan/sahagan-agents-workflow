@@ -3,8 +3,24 @@
 //
 //   node office/bin/spawn.mjs --role phayu --engine claude|codex --task "…" [--parent <agentId>] [--parent-session <id>]
 //        [--agent-id <id>] [--session <id>] [--depth N] [--cwd <dir>] [--workspace <root>] [--tee] [--stdin]
-//        [--task-id <taskId>] [--over-budget "<reason>"] [--skip-login-check] [--no-office-hooks] -- <command…>
+//        [--task-id <taskId>] [--over-budget "<reason>"] [--skip-login-check] [--no-office-hooks]
+//        [--category <taskModels category>] [--model-override "<reason>"] [--premium-reason "<reason>"] -- <command…>
 //   (`aw spawn …` is the same command)
+//
+// 1.10.0 — model table (interconnect/model-budget-policy.json taskModels, lib/models.mjs = scripts/model_table.py):
+// - category = --category, else roleDefaults[--role], else defaultCategory → { model, effort, budgetProfile }
+// - a `claude` / `codex` child (also `env … claude`, `npx … codex`, .cmd/.exe) without a model or effort gets them
+//   injected (claude: --model X --effort Y; codex: -m X -c model_reasoning_effort="Y", after `exec`); every flag form is
+//   parsed (-mX, -cK=V, --config=K=V, --model=X …). A different model/effort, claude's --fallback-model or a codex
+//   profile is refused (exit 6) unless --model-override "<reason>" (recorded; an unlisted model or a higher effort
+//   counts as premium); a model/effort given twice is always refused; after injection exactly one of each must remain
+// - fails closed (exit 6) when the policy exists but is unreadable or has no table; a pre-1.10 profiles-only policy warns
+// - CLAUDE_CODE_SUBAGENT_MODEL is removed from the child env (it would beat the table)
+// - premium (architecture, or a premium override) needs --premium-reason (or the override reason) and counts against
+//   limits.maxPremiumExecutionsPerTask for --task-id (exit 5 at the cap unless --over-budget)
+// - any other command (a launcher script) cannot be checked: it gets OFFICE_MODEL / OFFICE_EFFORT / OFFICE_TASK_CATEGORY
+//   (+ ANTHROPIC_MODEL / CLAUDE_CODE_EFFORT_LEVEL for the claude engine) and a warning
+// - category / model / effort / modelSource are recorded in the ledger (with --task-id), the registry and the spawn event
 //
 // r19 — usable from a VS Code / terminal อั่งเปา (viewer mode needs no approval):
 // - parent = --parent <agentId> → --parent-session <Claude session / Codex thread id> → OFFICE_AGENT_ID (nested run) →
@@ -40,6 +56,7 @@ import { scanLogForLimit, claudeLimitFromLog, recordLimit } from '../lib/limits.
 import { codexOwnersDir } from '../lib/codex-ingest.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { briefTopic } from '../lib/title.mjs';
+import { loadPolicy as loadModelPolicy, policyPaths, hasTable, resolve as resolveModel, commandModel, injectModel, findCli, ModelTableError } from '../lib/models.mjs';
 
 const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'no-office-hooks'] });
 const cmd = args.rest;
@@ -55,16 +72,30 @@ const p = officePaths(root);
 const taskId = typeof args['task-id'] === 'string' ? args['task-id'].trim() : null;
 const overBudget = typeof args['over-budget'] === 'string' ? args['over-budget'].trim() : null;
 
+// Deep merge, same as the bridge (1.10.0: was shallow). Fails CLOSED: a shared policy that exists but cannot be read, or a
+// merged policy with neither taskModels nor profiles, stops the spawn (exit 6) instead of silently dropping the table.
+let policyWarnings = [];
 const loadPolicy = () => {
-  const base = path.join(root, 'interconnect', 'model-budget-policy.json');
-  const local = path.join(root, 'interconnect', 'model-budget-policy.local.json');
-  let policy = {};
-  try { policy = JSON.parse(fs.readFileSync(base, 'utf8')); } catch { /* no policy = no cap */ }
-  try { const loc = JSON.parse(fs.readFileSync(local, 'utf8')); policy = { ...policy, ...loc, limits: { ...(policy.limits || {}), ...(loc.limits || {}) } }; } catch { /* optional */ }
-  return policy;
+  const shared = fs.existsSync(policyPaths(root).base);
+  try {
+    const { policy, warnings } = loadModelPolicy(root); // a missing shared file = {} (+ the local file's limits, if any)
+    policyWarnings = warnings;
+    if (!shared) {
+      if (!hasTable(policy)) policyWarnings.push('no interconnect/model-budget-policy.json in this workspace — the model table is not enforced');
+      return { policy, error: null };
+    }
+    if (hasTable(policy)) return { policy, error: null };
+    if (policy && typeof policy.profiles === 'object' && policy.profiles) {
+      policyWarnings.push('legacy policy (profiles, no taskModels): the model table is not enforced — run aw upgrade');
+      return { policy, error: null };
+    }
+    return { policy, error: 'the model budget policy has neither taskModels nor profiles (check model-budget-policy.local.json)' };
+  } catch (err) {
+    return { policy: {}, error: err.message };
+  }
 };
 
-const countLedger = (tId) => {
+const countLedger = (tId, premiumOnly = false) => {
   if (!tId) return 0;
   let total = 0;
   try {
@@ -74,6 +105,7 @@ const countLedger = (tId) => {
       try {
         const e = JSON.parse(line);
         if (e.taskId !== tId) continue;
+        if (premiumOnly && e.profile !== 'premium') continue;
         if (e.event === 'started') total++;
         else if (e.event === 'voided') total--;
       } catch { /* skip malformed */ }
@@ -153,9 +185,53 @@ if ((bin === 'claude' || bin === 'codex') && !args['skip-login-check']) {
   }
 }
 
+// ---- model table (lib/models.mjs) -------------------------------------------------------------
+const refuseModel = (message) => {
+  appendEvent({ ...base, kind: 'error', summary: message }, root);
+  console.error(`❌ spawn: ${message}`);
+  process.exit(6);
+};
+const loaded = loadPolicy();
+if (loaded.error) refuseModel(`model table not enforceable: ${loaded.error}`);
+const policy = loaded.policy;
+for (const w of policyWarnings) console.error(`⚠️  spawn: ${w}`);
+// the real CLI in the command (direct, .cmd/.exe, `env … claude`, `npx … codex`); anything else = a launcher (warn only)
+const cli = findCli(cmd);
+const modelEngine = cli ? cli.bin : engine;
+const overrideReason = typeof args['model-override'] === 'string' ? args['model-override'].trim() : null;
+const premiumReasonArg = typeof args['premium-reason'] === 'string' ? args['premium-reason'].trim() : null;
+let selection = null;
+if (hasTable(policy)) {
+  const tail = cli ? cmd.slice(cli.index) : [];
+  const present = commandModel(modelEngine, tail);
+  if (present.fallbacks.length && !overrideReason) refuseModel(`--fallback-model ${present.fallback} is a silent fallback (model-budget-policy); remove it or pass --model-override "<reason>"`);
+  if (present.profiles.length && !overrideReason) refuseModel(`codex profile "${present.profile}" can set its own model; remove -p/--profile/-c profile=… or pass --model-override "<reason>"`);
+  if (present.models.length > 1 || present.efforts.length > 1) refuseModel('the command sets the model or effort more than once; give each at most once');
+  try {
+    selection = resolveModel(policy, { engine: modelEngine, role, category: typeof args.category === 'string' ? args.category : null, model: present.model, effort: present.effort, overrideReason });
+  } catch (err) {
+    if (!(err instanceof ModelTableError)) throw err;
+    refuseModel(`${err.message} (pass --model-override "<reason>" to keep the command's own model)`);
+  }
+  if (selection.categorySource === 'default') console.error(`⚠️  spawn: role "${role}" has no roleDefaults entry — using defaultCategory ${selection.category} (pass --category to choose)`);
+  const premiumReason = premiumReasonArg || selection.overrideReason || null;
+  if (selection.budgetProfile === 'premium' && !premiumReason) refuseModel(`${selection.category} → ${selection.model}/${selection.reasoningEffort} is premium: pass --premium-reason "<reason>"`);
+  selection.premiumReason = selection.budgetProfile === 'premium' ? premiumReason : undefined;
+  if (cli) {
+    const injected = injectModel(modelEngine, tail, selection, { needModel: !present.models.length, needEffort: !present.efforts.length });
+    // post-injection check: exactly one model and one effort, and the effective (last) values are the resolved ones
+    const after = commandModel(modelEngine, injected);
+    if (after.models.length !== 1 || after.efforts.length !== 1 || after.model !== selection.model || after.effort !== selection.reasoningEffort) {
+      refuseModel(`could not pin ${selection.model}/${selection.reasoningEffort} on the command (found models ${JSON.stringify(after.models)}, efforts ${JSON.stringify(after.efforts)})`);
+    }
+    cmd.splice(cli.index, cmd.length - cli.index, ...injected);
+  } else {
+    console.error(`⚠️  spawn: "${bin}" is not claude/codex, so its model cannot be checked — exported OFFICE_MODEL=${selection.model} OFFICE_EFFORT=${selection.reasoningEffort}; the launcher must pass them on`);
+  }
+}
+
 // ---- budget cap check (same ledger as scripts/agent_bridge.py) --------------------------------
 if (taskId) {
-  const policy = loadPolicy();
   const max = parseInt(policy?.limits?.maxExecutionsPerTask, 10);
   if (Number.isFinite(max) && max > 0) {
     const count = countLedger(taskId);
@@ -170,7 +246,25 @@ if (taskId) {
       }
     }
   }
+  const maxPremium = parseInt(policy?.limits?.maxPremiumExecutionsPerTask, 10);
+  if (selection?.budgetProfile === 'premium' && Number.isFinite(maxPremium) && maxPremium >= 0) {
+    const used = countLedger(taskId, true);
+    if (used >= maxPremium) {
+      if (overBudget) {
+        appendLedger({ event: 'over_budget', taskId, runId: agentId, reason: overBudget, scope: 'premium', via: 'spawn', at: Math.floor(Date.now() / 1000) });
+        console.error(`⚠️  spawn: task ${taskId} at its premium cap (${used}/${maxPremium}) — continuing with --over-budget: ${overBudget}`);
+      } else {
+        appendEvent({ ...base, kind: 'error', summary: `task ${taskId} reached the premium cap (${used}/${maxPremium})` }, root);
+        console.error(`❌ spawn: task ${taskId} has reached the premium cap (${used}/${maxPremium}). Pass --over-budget "<reason>" to continue anyway.`);
+        process.exit(5);
+      }
+    }
+  }
 }
+// what the ledger / registry / event record about the model
+const modelRecord = selection
+  ? Object.fromEntries(Object.entries({ category: selection.category, model: selection.model, reasoningEffort: selection.reasoningEffort, modelSource: selection.modelSource, overrideReason: selection.overrideReason, premiumReason: selection.premiumReason }).filter(([, v]) => v != null))
+  : {};
 
 // ---- spawn ----------------------------------------------------------------------------------
 // r19: a `claude` child outside the workflow root has no office hooks (its own .claude/settings.json) → inject them
@@ -203,10 +297,17 @@ const childEnv = {
   ...(parentAgentId ? { OFFICE_PARENT_AGENT_ID: parentAgentId } : {}),
   ...(args.req ? { OFFICE_REQ_ID: args.req } : {}),
   ...(officeSessionId ? { OFFICE_SESSION_ID: officeSessionId } : {}),
+  ...(selection ? { OFFICE_MODEL: selection.model, OFFICE_EFFORT: selection.reasoningEffort, ...(selection.category ? { OFFICE_TASK_CATEGORY: selection.category } : {}) } : {}),
+  ...(selection && !cli && modelEngine === 'claude' ? { ANTHROPIC_MODEL: selection.model, CLAUDE_CODE_EFFORT_LEVEL: selection.reasoningEffort } : {}),
 };
 if (!officeSessionId) delete childEnv.OFFICE_SESSION_ID;
 delete childEnv.OFFICE_BRIDGE_ROLE; // only a bridge worker is a bridge worker
 delete childEnv.OFFICE_SOURCE; // source badge decided by the hook (process ancestry)
+// Claude Code lets CLAUDE_CODE_SUBAGENT_MODEL beat agent frontmatter AND the Agent tool `model` → it would switch the table off
+if (childEnv.CLAUDE_CODE_SUBAGENT_MODEL !== undefined) {
+  delete childEnv.CLAUDE_CODE_SUBAGENT_MODEL;
+  console.error('⚠️  spawn: removed CLAUDE_CODE_SUBAGENT_MODEL from the child env (it overrides the model table)');
+}
 
 const log = fs.openSync(logFile, 'a', 0o600);
 const stdinMode = args.stdin ? 'pipe' : 'ignore';
@@ -287,10 +388,10 @@ if ((args.tee || codexJson) && engine === 'codex') {
 }
 
 const startedAt = new Date().toISOString();
-updateRegistry({ agentId, role, engine, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
-appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
+updateRegistry({ agentId, role, engine, ...modelRecord, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
+appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', ...(selection ? { category: selection.category, model: selection.model, reasoningEffort: selection.reasoningEffort, modelSource: selection.modelSource } : {}), brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
 // write ledger started entry (single-path with agent_bridge.py's ledger)
-if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: 'economy', via: 'spawn', pid: child.pid, at: Math.floor(Date.now() / 1000) });
+if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: selection?.budgetProfile || 'economy', ...modelRecord, via: 'spawn', pid: child.pid, at: Math.floor(Date.now() / 1000) });
 if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
 
 const forward = (sig) => () => {

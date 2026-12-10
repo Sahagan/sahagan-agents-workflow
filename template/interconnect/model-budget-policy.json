@@ -1,14 +1,66 @@
 {
-  "_readme": "Neutral defaults. Set profiles.<provider>.model to a model your account can actually use. Add allowedModelPrefixes only if your team wants to lock a floor; omit it to accept any non-empty model name. Per-workspace overrides (e.g. limits.maxConcurrentCliWorkflows) go in model-budget-policy.local.json, which the bridge merges over this file and aw upgrade never overwrites.",
-  "profiles": {
-    "codex": {
-      "economy": { "model": "gpt-5.6-terra", "reasoningEffort": "medium" },
-      "premium": { "model": "gpt-6-astra", "reasoningEffort": "medium" }
+  "_readme": "Package defaults. taskModels is the model table: every dispatch (Agent tool, office/bin/spawn.mjs, aw ask, scripts/agent_bridge.py, Codex spawn_agent) takes its model and effort from the row of its task category; roleDefaults picks the category when none is given. Change any value in model-budget-policy.local.json (deep-merged over this file, never overwritten by aw upgrade), then run `aw models --sync` so .claude/agents and .codex follow. --profile economy|premium still works as an alias (profileCategories). Add allowedModelPrefixes only to lock a floor. See model-budget-policy.md.",
+  "taskModels": {
+    "orchestration": {
+      "description": "orchestrator session: routing, synthesis, gate decisions",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.2-sol", "reasoningEffort": "medium" }
     },
-    "claude": {
-      "economy": { "model": "sonnet", "reasoningEffort": "medium" },
-      "premium": { "model": "opus", "reasoningEffort": "medium" }
+    "routine": {
+      "description": "delegated mechanical jobs: status, targeted lookup, formatting, deterministic checks",
+      "budgetProfile": "economy",
+      "claude": { "model": "haiku", "reasoningEffort": "low" },
+      "codex": { "model": "gpt-6-luna", "reasoningEffort": "low" }
+    },
+    "research": {
+      "description": "research and source synthesis",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "low" },
+      "codex": { "model": "gpt-6-luna", "reasoningEffort": "medium" }
+    },
+    "implementation": {
+      "description": "normal features and bug fixes",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.2-sol", "reasoningEffort": "medium" }
+    },
+    "review": {
+      "description": "independent review and QA",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.2-sol", "reasoningEffort": "medium" }
+    },
+    "design": {
+      "description": "UX/UI, accessibility, visual review",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.1-terra", "reasoningEffort": "medium" }
+    },
+    "architecture": {
+      "description": "cross-system decisions, high-risk changes (premium: needs a reason)",
+      "budgetProfile": "premium",
+      "claude": { "model": "opus", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.2-astra", "reasoningEffort": "medium" }
+    },
+    "prose": {
+      "description": "Thai or English drafting and editing",
+      "budgetProfile": "economy",
+      "claude": { "model": "sonnet", "reasoningEffort": "medium" },
+      "codex": { "model": "gpt-6.1-terra", "reasoningEffort": "medium" }
     }
+  },
+  "roleDefaults": {
+    "angpao": "orchestration",
+    "phayu": "implementation",
+    "taifoon": "review",
+    "timsum": "design",
+    "bonus": "research"
+  },
+  "defaultCategory": "implementation",
+  "profileCategories": {
+    "economy": "implementation",
+    "premium": "architecture"
   },
   "limits": {
     "maxExecutionsPerTask": 4,

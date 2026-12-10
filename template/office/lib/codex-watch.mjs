@@ -199,7 +199,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
   };
 
   const spawnRole = (args) => {
-    const role = matchRoleId(root, args?.task_name) || matchRoleId(root, args?.role);
+    const role = matchRoleId(root, args?.agent_type) || matchRoleId(root, args?.task_name) || matchRoleId(root, args?.role);
     if (role) return role;
     const prompt = args?.message ?? args?.prompt;
     if (typeof prompt !== 'string') return null;

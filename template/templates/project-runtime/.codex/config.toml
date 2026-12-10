@@ -1,10 +1,11 @@
 # Copy to the project root you want these defaults to apply to, then merge with
 # any config already there. Verify the keys your installed CLI supports.
-model = "gpt-5.6-terra"
+# Values = the `implementation` row of interconnect/model-budget-policy.json (taskModels).
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 1
-default_subagent_model = "gpt-5.6-terra"
+default_subagent_model = "gpt-6.2-sol"
 default_subagent_reasoning_effort = "medium"
