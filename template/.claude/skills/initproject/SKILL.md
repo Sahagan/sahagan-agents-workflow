@@ -118,3 +118,7 @@ How to use:
 - Template ใน workspace **ไม่ผูกกับ git** ของต้นทาง — แก้ไขได้อิสระ
 - ทุก `/session-end` → อั่งเปาจะ improve template ใน workspace นี้ (local only)
 - ถ้าต้องการ workspace ใหม่ รัน `/initproject` อีกครั้ง — ได้ template สะอาดเสมอ
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

@@ -15,10 +15,10 @@ for (const k of Object.keys(process.env)) if (k.startsWith('OFFICE_') || k === '
 const CLI = path.resolve(fileURLToPath(new URL('../scripts/cli.js', import.meta.url)));
 const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
 // r19 (QA r18 ❌ flaky ENOTEMPTY in .git): no detached auto-maintenance / gc from the test's own git calls either
-const GIT_ENV = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0' };
+const GIT_ENV = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid', GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_KEY_2: 'core.autocrlf', GIT_CONFIG_VALUE_2: 'false' }; // autocrlf off: Windows git would check fixtures out with CRLF
 const aw = (args, cwd) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, ...GIT_ENV } });
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-cli-')));
-const RUNTIME = ['context/agent-bridge-packets/ASK-1.json', 'context/agent-bridge-runs/ASK-1.stdout.txt', 'context/agent-bridge-ledger.jsonl', 'context/agent-bridge-ledger.jsonl.mutex', 'context/agent-bridge.lock', 'context/agent-bridge.lock.1', '.office/events.jsonl'];
+const RUNTIME = ['context/agent-bridge-ledger.jsonl', 'context/agent-bridge-ledger.jsonl.mutex', '.office/events.jsonl'];
 const writeRuntime = (wf) => {
   for (const f of RUNTIME) {
     fs.mkdirSync(path.dirname(path.join(wf, f)), { recursive: true });
@@ -34,7 +34,7 @@ test('aw init (with office): runtime paths gitignored before the first commit; n
     assert.equal(r.status, 0, r.stderr);
     const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
     const gi = fs.readFileSync(path.join(wf, '.gitignore'), 'utf8');
-    for (const p of ['.office/', 'context/agent-bridge-packets/', 'context/agent-bridge-runs/', 'context/agent-bridge-ledger.jsonl*', 'context/agent-bridge.lock*']) assert.ok(gi.includes(p), p);
+    for (const p of ['.office/', 'context/agent-bridge-ledger.jsonl*']) assert.ok(gi.includes(p), p);
     assert.ok(fs.existsSync(path.join(wf, 'office', 'server.mjs')));
     assert.ok(!fs.existsSync(path.join(wf, 'office', 'tools')), 'office/tools/sprites is a package dev tool');
     writeRuntime(wf);
@@ -70,6 +70,64 @@ test('aw upgrade: merges .claude/settings.json (user permission + statusLine kep
 
     writeRuntime(wf);
     assert.equal(gitStatus(wf), '', 'runtime data ignored after upgrade');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('aw upgrade installs the shared session protocol and preserves existing workflow data', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    const init = aw(['init', 'session', parent, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills'], parent);
+    assert.equal(init.status, 0, init.stderr);
+    const wf = path.join(parent, 'workspace-session', 'agents-workflow');
+    const read = (file) => fs.readFileSync(path.join(wf, file), 'utf8');
+    const managed = {
+      'AGENTS.md': '# Previous Codex entrypoint\n',
+      'CLAUDE.md': '# Previous Claude Code entrypoint\n',
+      '.codex/config.toml': 'model_reasoning_effort = "low"\n',
+    };
+    const userData = {
+      'projects/task-log.jsonl': '{"taskId":"TEST-1","status":"in_progress"}\n',
+      'projects/README.md': '# User task log notes\n',
+      'context/session-state.json': '{"taskId":"TEST-1"}\n',
+      'memories/MEMORY.md': '# User memory\n',
+    };
+    for (const [file, content] of Object.entries({ ...managed, ...userData })) {
+      fs.writeFileSync(path.join(wf, file), content);
+    }
+    fs.unlinkSync(path.join(wf, 'scripts/task_log.py'));
+    // 1.10.1: a workspace from before the baseline — the previous package files are what aw committed last
+    fs.rmSync(path.join(wf, '.aw'), { recursive: true, force: true });
+    const git = (...a) => spawnSync('git', a, { cwd: wf, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } });
+    git('add', '-A');
+    assert.equal(git('commit', '-q', '-m', 'upgrade: agents-workflow updated to bundled template v1.4.0').status, 0);
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.ok(fs.existsSync(path.join(wf, 'scripts/task_log.py')));
+    assert.match(read('.codex/config.toml'), /^developer_instructions = """/m);
+    const core = (file) => read(file).split('## แกนกลางของทีม\n')[1]?.split('\n## เครื่องมือ ')[0];
+    assert.match(core('AGENTS.md'), /task_log\.py append/);
+    assert.equal(core('AGENTS.md'), core('CLAUDE.md'));
+    for (const skill of ['session-start', 'session-end']) {
+      const file = `skills/${skill}/SKILL.md`;
+      const codex = read(`.agents/${file}`);
+      assert.equal(codex, read(`.claude/${file}`));
+      assert.match(codex, /^---\nname: .+\n[\s\S]+?\n---\n\n> \*\*Response Language: English\*\*/);
+      assert.match(codex, /task_log\.py/);
+    }
+    const backup = fs.readdirSync(wf).find((dir) => dir.startsWith('.upgrade-backup-'));
+    assert.ok(backup, 'managed-file backup');
+    for (const [file, content] of Object.entries(managed)) assert.equal(read(path.join(backup, file)), content);
+    for (const [file, content] of Object.entries(userData)) {
+      if (file !== 'projects/task-log.jsonl') { assert.equal(read(file), content); continue }
+      // 1.11.0: the legacy task gets one derived backfill row; the team's bytes stay a prefix
+      const log = read(file);
+      assert.ok(log.startsWith(content), 'old task-log bytes kept');
+      if (log === content && ['python3', 'python'].every((py) => spawnSync(py, ['--version']).status !== 0)) continue; // no Python: skipped
+      const added = log.slice(content.length).trim().split('\n').map((l) => JSON.parse(l));
+      assert.deepEqual(added.map((r) => [r.taskId, r.event, r.migratedFrom]), [['TEST-1', 'migrate', 'v1']]);
+    }
   } finally {
     fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -183,33 +241,34 @@ test('npm pack ships no font binaries (and package.json excludes them)', () => {
   const files = JSON.parse(r.stdout)[0].files.map((f) => f.path);
   assert.ok(files.length > 50);
   assert.deepEqual(files.filter((f) => /\.(ttf|otf|ttc|woff2?)$/i.test(f)), []);
-  // images: only the shipped sprites / tiles / pool cats — never uploads, produced media, per-workspace
-  // custom sprites (aw office --draw) or test images
-  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/pool\/pool-[a-z]+)\.png$/.test(f)), []);
+  // images: only the shipped sprites / tiles / pool cats + the baked high-rise world layers
+  // (web/assets/world/highrise/{S,M,L}-{day,night}-{base,over}.png, baked from the approved art by
+  // tools/world/bake-highrise.py; v1.9.2 adds the {S,M,L}-{day,night}-sky still strips, the entrance door sheets
+  // door-{day,night}.png, the approved city animation sheets city/city_{day,night}_{sky,overlays}.png and the
+  // sprites/angpao-boss-type.png strip) — never uploads, produced media, per-workspace custom sprites
+  // (aw office --draw) or test images
+  assert.deepEqual(files.filter((f) => /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(f) && !/^template\/office\/web\/assets\/((sprites|tiles)\/[a-z]+|sprites\/angpao-boss-type|sprites\/pool\/pool-[a-z]+|sprites\/extras\/(angpao|phayu|taifoon|timsum|bonus|pool-[a-z]+)|world\/highrise\/[SML]-(day|night)-(base|over|sky)|world\/highrise\/door-(day|night)|world\/highrise\/city\/city_(day|night)_(sky|overlays))\.png$/.test(f)), []);
   assert.ok(!files.some((f) => f.includes('/sprites/custom/')), 'custom sprites are per workspace');
   assert.ok(!files.some((f) => /(^|\/)(\.office|uploads)\//.test(f)));
 });
 
-test('aw office --clean-uploads [--older-than]: removes old uploads + bridge copies, localized, never starts the server', () => {
+test('aw office --clean-uploads [--older-than]: removes old uploads, localized, never starts the server', () => {
   const parent = tmp();
   try {
     assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
     const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
     const up = path.join(wf, '.office', 'uploads');
-    const br = path.join(wf, 'context', 'agent-bridge-packets', 'attachments', 'T-1');
     fs.mkdirSync(up, { recursive: true });
-    fs.mkdirSync(br, { recursive: true });
     const old = Date.now() / 1000 - 9 * 86400;
-    for (const [dir, name, aged] of [[up, `${'a'.repeat(24)}.png`, true], [up, `${'b'.repeat(24)}.png`, false], [br, '1.png', true]]) {
+    for (const [dir, name, aged] of [[up, `${'a'.repeat(24)}.png`, true], [up, `${'b'.repeat(24)}.png`, false]]) {
       fs.writeFileSync(path.join(dir, name), 'x');
       if (aged) fs.utimesSync(path.join(dir, name), old, old);
     }
     assert.equal(aw(['office', '--clean-uploads', '--older-than', 'soon'], wf).status, 1);
     const r = aw(['office', '--clean-uploads', '--older-than', '7d'], wf);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Removed 2 Office Console image upload\(s\) older than 7d/);
+    assert.match(r.stdout, /Removed 1 Office Console image upload\(s\) older than 7d/);
     assert.deepEqual(fs.readdirSync(up), [`${'b'.repeat(24)}.png`]);
-    assert.ok(!fs.existsSync(br));
     const all = aw(['office', '--clean-uploads'], wf);
     assert.match(all.stdout, /Removed 1 .*\(all\)/);
     assert.deepEqual(fs.readdirSync(up), []);
@@ -230,7 +289,7 @@ test('aw office --allow / --folders / --disallow: extra folders in office/config
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Allowed .* \(read \+ write\) — applies to the agents' next turn/);
     assert.match(r.stdout, /PDPA/);
-    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra, mode: 'write' }]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra.split(path.sep).join('/'), mode: 'write' }] /* stored "/"-separated on every OS */);
     assert.equal(aw(['office', '--allow', extra, '--read', '--write'], wf).status, 1, 'pick one mode');
     r = aw(['office', '--allow', '/'], wf);
     assert.equal(r.status, 1);
@@ -253,7 +312,7 @@ test('aw office --allow / --folders / --disallow: extra folders in office/config
     // aw upgrade keeps office/config.json (user-editable) — extraFolders survive
     const up = aw(['upgrade', wf, '--yes', '--no-skills', '--no-self-update', '--office'], wf);
     assert.equal(up.status, 0, up.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra, mode: 'write' }]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, [{ path: extra.split(path.sep).join('/'), mode: 'write' }] /* stored "/"-separated on every OS */);
     r = aw(['office', '--disallow', extra], wf);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).extraFolders, []);
@@ -275,9 +334,9 @@ test('aw persona: add (dry-run / --yes) → list / show / remove through the wor
     assert.match(r.stdout, /Would write:/);
     assert.equal(fs.existsSync(path.join(wf, 'persona', 'kanom.md')), false);
     const env = { ...process.env, OFFICE_SESSION_ID: 'chat_abcd1234', OFFICE_AGENT_ID: 'angpao-claude-x', OFFICE_WORKSPACE: wf };
-    // r19: a new workspace is in viewer mode → an office env acts like outside the office (no card nobody could approve)
+    // v1.9.0: config.json no longer has a 'mode' key; default = viewer, so office env acts like outside the office.
     const cfgFile = path.join(wf, 'office', 'config.json');
-    assert.equal(JSON.parse(fs.readFileSync(cfgFile, 'utf8')).mode, 'viewer');
+    assert.ok(!('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8'))), 'mode key absent (v1.9.0 — viewer is the implicit default)');
     r = spawnSync(process.execPath, [CLI, ...add, '--dry-run'], { cwd: wf, encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Would write:/);
@@ -334,6 +393,84 @@ test('aw init / upgrade: .claude/agents names and CLAUDE.md examples follow --la
     for (const [f, n] of Object.entries(EN)) assert.equal(nameOf(th, f), n);
     assert.equal(aw(['upgrade', th, '--yes', '--lang', 'th', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent).status, 0);
     for (const [f, n] of Object.entries(TH)) assert.equal(nameOf(th, f), n);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('aw upgrade removes obsolete v1.9.0 console files and migrates office/config.json', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    // plant stale console files from v1.8.x
+    const stale = ['office/web/console.js', 'office/web/proposals.js', 'office/web/chatscroll.js', 'office/lib/chat.mjs'];
+    for (const f of stale) {
+      fs.mkdirSync(path.dirname(path.join(wf, f)), { recursive: true });
+      fs.writeFileSync(path.join(wf, f), '// stale v1.8.x console file');
+    }
+    // add legacy mode key to config.json
+    const cfgFile = path.join(wf, 'office', 'config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, mode: 'viewer' }, null, 2));
+    assert.ok('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8')));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    for (const f of stale) assert.ok(!fs.existsSync(path.join(wf, f)), `${f} should be deleted`);
+    assert.ok(!('mode' in JSON.parse(fs.readFileSync(cfgFile, 'utf8'))), 'mode key removed from office/config.json');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('aw upgrade removes the 1.x cross-CLI bridge files and keeps its data; `aw ask` explains the removal', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'demo', parent, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-demo', 'agents-workflow');
+    const removed = ['scripts/agent_bridge.py', 'context/agent-task.template.json', 'office/lib/bridge.mjs', 'office/bin/ask.mjs', 'office/bin/git-guard.mjs'];
+    const data = ['context/agent-bridge-ledger.jsonl', 'context/agent-bridge-runs/T-1.stdout.txt', 'context/agent-bridge-packets/T-1.json', 'context/agent-bridge.lock'];
+    for (const f of [...removed, ...data]) {
+      fs.mkdirSync(path.dirname(path.join(wf, f)), { recursive: true });
+      fs.writeFileSync(path.join(wf, f), '{"synthetic":true}\n');
+    }
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    for (const f of removed) assert.ok(!fs.existsSync(path.join(wf, f)), `${f} should be deleted`);
+    for (const f of data) assert.ok(fs.existsSync(path.join(wf, f)), `${f} is user data and stays`);
+    const ask = aw(['ask', '--to', 'phayu', '--task', 'x'], wf);
+    assert.equal(ask.status, 2);
+    assert.match(ask.stderr, /removed in 2\.0\.0/);
+    assert.match(ask.stderr, /aw spawn/);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('aw models: prints the resolved table, --sync applies a local override, aw upgrade keeps it applied', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const parent = tmp();
+  try {
+    assert.equal(aw(['init', 'mt', parent, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills'], parent).status, 0);
+    const wf = path.join(parent, 'workspace-mt', 'agents-workflow');
+    const agent = (f) => fs.readFileSync(path.join(wf, '.claude', 'agents', f), 'utf8');
+    assert.match(agent('researcher.md'), /\r?\nmodel: sonnet\r?\neffort: low\r?\n---/, 'English agent files carry the table too');
+    assert.match(agent('dev-lead.md'), /\r?\nmodel: sonnet\r?\neffort: medium\r?\n---/);
+    assert.ok(fs.existsSync(path.join(wf, '.codex', 'agents', 'phayu.toml')));
+    let r = aw(['models', '--json'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).taskModels.architecture.codex.model, 'gpt-6.2-astra');
+    fs.writeFileSync(path.join(wf, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ taskModels: { research: { claude: { model: 'haiku' } } } }));
+    r = aw(['models', '--sync'], wf);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /haiku \/ low/);
+    assert.match(r.stdout, /synced: \.claude\/agents\/researcher\.md/);
+    assert.match(agent('researcher.md'), /\r?\nmodel: haiku\r?\neffort: low\r?\n/);
+    fs.writeFileSync(path.join(wf, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ taskModels: { research: { claude: { model: 'haiku' } } }, profiles: { codex: { economy: { model: 'old' } } } }));
+    const up = aw(['upgrade', wf, '--yes', '--lang', 'en', '--tool', 'both', '--no-office', '--no-skills', '--no-self-update'], parent);
+    assert.equal(up.status, 0, up.stderr);
+    assert.match(agent('researcher.md'), /\r?\nmodel: haiku\r?\neffort: low\r?\n/, 'the local override survives the template copy');
+    assert.match(up.stdout, /sets `profiles`, which is no longer read/, 'aw upgrade warns about a legacy local profiles block');
+    assert.match(fs.readFileSync(path.join(wf, '.codex', 'config.toml'), 'utf8'), /\r?\nmodel = "gpt-6.2-sol"\r?\nmodel_reasoning_effort = "medium"/, 'Angpao session = orchestration row');
   } finally {
     fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

@@ -75,16 +75,23 @@ export const summarize = (input, max = 140) => {
 // r21 (r21 QA): absolute paths out of free text — the rule the transcript reader and the feed use.
 // roots: [[absPath, label], …] (workflow root → ".", a project root → its folder name), then home → "~",
 // then any other absolute path → "…/<basename>". Pure string work: callers pass the roots they know.
+// Windows (v2.0.0): roots / text with drive paths (`C:\Users\x\proj`, `C:/Users/x/proj`, mixed separators, any drive
+// case) are handled the same way — backslashes inside drive paths become "/" first, so the result is "/"-separated.
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WIN_DRIVE = /^[A-Za-z]:\//;
+const slashed = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '');
 export const scrubPaths = (input, { roots = [], home = null } = {}) => {
   let t = String(input ?? '');
+  // C:\a\b → C:/a/b (only runs that start with a drive letter; stops at whitespace and quotes)
+  t = t.replace(/(^|[^\w])([A-Za-z]:[\\/][^\s"'`<>|*?]*)/g, (m, pre, p) => pre + p.replace(/\\/g, '/'));
   if (!t.includes('/')) return t;
   const pairs = roots
-    .filter((r) => Array.isArray(r) && typeof r[0] === 'string' && r[0].length > 1 && r[0].startsWith('/'))
-    .map(([p, label]) => [p.replace(/\/+$/, ''), label]);
-  if (typeof home === 'string' && home.length > 1) pairs.push([home.replace(/\/+$/, ''), '~']);
+    .filter((r) => Array.isArray(r) && typeof r[0] === 'string' && r[0].length > 1 && (r[0].startsWith('/') || WIN_DRIVE.test(r[0].replace(/\\/g, '/'))))
+    .map(([p, label]) => [slashed(p), label]);
+  if (typeof home === 'string' && home.length > 1) pairs.push([slashed(home), '~']);
   pairs.sort((a, b) => b[0].length - a[0].length); // the most specific root wins
-  for (const [abs, label] of pairs) t = t.replace(new RegExp(`${escRe(abs)}(?=$|[/\\s\`'"),;:\\]])`, 'g'), label);
+  for (const [abs, label] of pairs) t = t.replace(new RegExp(`${escRe(abs)}(?=$|[/\\s\`'"),;:\\]])`, WIN_DRIVE.test(abs) ? 'gi' : 'g'), label);
+  t = t.replace(/(^|[\s(`'"=])([A-Za-z]:(?:\/[\w.@+~-]+)+\/?)/g, (m, pre, p) => `${pre}…/${p.replace(/\/+$/, '').split('/').pop()}`);
   return t.replace(/(^|[\s(`'"=:])((?:\/[\w.@+-]+){2,}\/?)/g, (m, pre, p) => `${pre}…/${p.replace(/\/+$/, '').split('/').pop()}`);
 };
 

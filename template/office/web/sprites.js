@@ -408,15 +408,44 @@
       })
       .then((m) => {
         SH.manifest = m;
-        const jobs = Object.keys(m.characters || {}).map((id) =>
-          loadImage('assets/' + m.characters[id].sheet).then((im) => {
-            SH.img[id] = im;
-            SH.dim[id] = makeDim(im);
-          }));
-        if (m.fx) jobs.push(loadImage('assets/' + m.fx.sheet).then((im) => (SH.fx = im)));
+        const chars = m.characters || {};
+        const retrySheet = (id, url) =>
+          setTimeout(() => loadImage(url).then((im) => { SH.img[id] = im; SH.dim[id] = makeDim(im); }).catch(() => {}), 10000);
+        const jobs = Object.keys(chars).map((id) => {
+          const url = 'assets/' + chars[id].sheet;
+          return loadImage(url).then((im) => { SH.img[id] = im; SH.dim[id] = makeDim(im); })
+            .catch(() => { if (window.console) console.warn('[office] character sheet unavailable, retrying:', id); retrySheet(id, url); });
+        });
+        // v1.9.2: extra animations on their own small strips (characters.<id>.extras.<name>.sheet) — e.g. อั่งเปา's
+        // front-facing boss-desk typing loop (the approved v1.8 row), added without touching the approved sheet rows
+        for (const id of Object.keys(chars)) {
+          for (const [name, a] of Object.entries(chars[id].extras || {})) {
+            if (!a || !a.sheet) continue;
+            const key = id + '/' + name;
+            jobs.push(loadImage('assets/' + a.sheet).then((im) => { SH.animImg[key] = im; SH.animDim[key] = makeDim(im); }).catch(() => null));
+          }
+        }
+        if (m.fx) {
+          const fxUrl = 'assets/' + m.fx.sheet;
+          jobs.push(loadImage(fxUrl).then((im) => (SH.fx = im))
+            .catch(() => setTimeout(() => loadImage(fxUrl).then((im) => (SH.fx = im)).catch(() => {}), 10000)));
+        }
         // r20: the office-world furniture atlas (web/worldart.js draws from it; optional — the v2 world falls back
         // to its flat blockout when it is missing)
         if (m.world) jobs.push(loadImage('assets/' + m.world.sheet).then((im) => (SH.world = im)).catch(() => null));
+        // v1.10.2: "cool pose" portraits for the roster lists (assets/sprites/extras/extras.json; optional)
+        jobs.push(fetch('assets/sprites/extras/extras.json', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((x) => {
+            if (!x) return null;
+            const all = Object.assign({}, x.characters || {}, x.pool || {});
+            return Promise.all(Object.entries(all).map(([id, e]) => {
+              const a = e && e.portrait;
+              if (!a || !a.sheet) return null;
+              return loadImage('assets/' + a.sheet).then((im) => { SH.portrait[id] = { img: im, a }; }).catch(() => null);
+            }));
+          })
+          .catch(() => null));
         // pool cats for user-made personas (contract I): optional — a missing sheet only narrows the pool
         for (const id of Object.keys(m.pool || {})) {
           jobs.push(loadImage('assets/' + m.pool[id].sheet).then((im) => (SH.base[id] = im)).catch(() => null));
@@ -437,9 +466,43 @@
     return SH._p;
   };
   SH.has = (role) => SH.ready && !!SH.img[role];
+  SH.portrait = SH.portrait || {};
+  const portraitRole = {}; // role → recoloured portrait canvas (generated / palette helpers), cached per spec
+  /** v1.10.2: the cat's cool-pose portrait { img, a } — built-ins and plain pool cats use their own strip; recoloured
+   *  helpers recolour the orange pool cat's portrait the same way their sheet is recoloured; custom sheets: none */
+  SH.portraitFor = function (role) {
+    if (SH.portrait[role] && SH.manifest && SH.manifest.characters[role]) return SH.portrait[role];
+    const spec = SH.specs[role];
+    if (!spec) return null;
+    const sprite = spec.sprite || {};
+    if (sprite.kind === 'custom') return null;
+    const pal = sprite.palette && hexOk(sprite.palette.fur) ? sprite.palette : null;
+    if (sprite.kind !== 'generated' && !pal && sprite.id && SH.portrait[sprite.id]) return SH.portrait[sprite.id];
+    const base = SH.portrait['pool-orange'];
+    if (!base) return null;
+    const fur = (pal && pal.fur) || SH.paletteFor(role).fur;
+    const hit = portraitRole[role];
+    if (hit && hit.fur === fur) return hit.p;
+    const cv = document.createElement('canvas');
+    cv.width = base.img.width;
+    cv.height = base.img.height;
+    cv.getContext('2d').drawImage(base.img, 0, 0);
+    try { recolor(cv, fur); } catch (e) { /* tainted canvas (file://): plain portrait */ }
+    const p = { img: cv, a: base.a };
+    portraitRole[role] = { fur, p };
+    return p;
+  };
+  SH.animImg = SH.animImg || {};
+  SH.animDim = SH.animDim || {};
+  /** v1.9.2: does this cat's sheet carry `name` itself (no idle fallback), with its own strip loaded when it has one? */
+  SH.hasAnim = function (role, name) {
+    const c = SH.manifest && (SH.manifest.characters[role] || SH.chars[role]);
+    const a = c && ((c.anims && c.anims[name]) || (c.extras && c.extras[name]));
+    return !!a && (!a.sheet || !!SH.animImg[role + '/' + name]);
+  };
   SH.anim = function (role, name) {
     const c = SH.manifest && (SH.manifest.characters[role] || SH.chars[role]);
-    return (c && (c.anims[name] || c.anims.idle)) || null;
+    return (c && (c.anims[name] || (c.extras && c.extras[name]) || c.anims.idle)) || null;
   };
   SH.fxAnim = (name) => (SH.manifest && SH.manifest.fx && SH.manifest.fx.anims[name]) || null;
   /** frame index for an animation started at t0 (ms). Non-looping anims hold their last frame. */
@@ -456,10 +519,13 @@
     if (!a) return false;
     const fw = SH.manifest.frame.w;
     const fh = SH.manifest.frame.h;
-    let src = SH.img[role];
+    const own = a.sheet ? role + '/' + name : null; // v1.9.2: an animation on its own strip
+    let src = own ? SH.animImg[own] : SH.img[role];
+    if (!src) return false;
     let alpha = 1;
     if (dim) {
-      if (SH.dim[role]) src = SH.dim[role];
+      const d = own ? SH.animDim[own] : SH.dim[role];
+      if (d) src = d;
       else alpha = 0.55;
     }
     const sx = (frame % a.frames) * fw;
@@ -711,12 +777,35 @@
     if (SH.ready) buildRole(role);
   };
 
+  /** unassigned helpers keyed by agentId — stable pool cat via FNV hash (same id → same cat across renders) */
+  SH.ensureHelper = function (agentId) {
+    if (!agentId) return;
+    SH.ensureRole(agentId, { sprite: { kind: 'generated', id: POOL_IDS[hash(agentId) % POOL_IDS.length] } });
+  };
+
   /** Draw a cat avatar into a canvas (used by panel cards). */
   S.drawAvatar = function (canvas, role, opts) {
     const g = canvas.getContext('2d');
     g.clearRect(0, 0, canvas.width, canvas.height);
     g.imageSmoothingEnabled = false;
-    const anim = (opts && opts.anim) || (opts && opts.dim ? 'exhausted' : 'idle');
+    if (!SH.ready && !SH.failed) return;
+    let anim = (opts && opts.anim) || (opts && opts.dim ? 'exhausted' : 'idle');
+    if (anim === 'portrait') {
+      const p = SH.ready && SH.portraitFor(role);
+      if (p) {
+        const { a } = p;
+        const w = a.w || 32;
+        const h = a.h || 32;
+        const k = Math.max(1, Math.floor(Math.min(canvas.width / w, canvas.height / h)));
+        const f = (opts && opts.frame) != null ? opts.frame % a.frames : 0;
+        g.save();
+        if (opts && opts.dim) g.globalAlpha = 0.55;
+        g.drawImage(p.img, f * w, a.row * h, w, h, Math.floor((canvas.width - w * k) / 2), canvas.height - h * k, w * k, h * k);
+        g.restore();
+        return;
+      }
+      anim = 'idle';
+    }
     if (SH.has(role)) {
       const a = SH.anim(role, anim);
       const k = Math.max(1, Math.floor(Math.min(canvas.width, canvas.height) / 32));

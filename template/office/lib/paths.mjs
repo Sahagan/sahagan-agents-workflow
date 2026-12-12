@@ -11,8 +11,8 @@ import { parseJsonc } from './jsonc.mjs';
 export const CODE_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const DEFAULT_ROOT = path.resolve(CODE_DIR, '..');
 
-// The five roles of WORKFLOW.md. `packetRole` is the persona file stem, which is what the bridge
-// task packet carries in `role`; `access` mirrors coordination.md (QA never writes).
+// The five roles of WORKFLOW.md. `packetRole` is the persona file stem (an accepted alias of the role id,
+// e.g. dev-lead → phayu); `access` mirrors coordination.md (QA never writes).
 export const ROLE_INFO = {
   angpao: { name: 'อั่งเปา', en: 'Angpao', job: 'Orchestrator', persona: 'persona/orchestrator.md', packetRole: 'orchestrator', access: 'write' },
   phayu: { name: 'พายุ', en: 'Phayu', job: 'Dev Lead', persona: 'persona/dev-lead.md', packetRole: 'dev-lead', access: 'write' },
@@ -39,33 +39,24 @@ export const officePaths = (root = workspaceRoot()) => {
     notes: path.join(dir, 'context', 'notes.md'),
     logs: path.join(dir, 'logs'),
     cache: path.join(dir, 'cache'),
-    // agents-workflow files the office reads (never writes, except packets written by `aw ask`)
+    // agents-workflow files the office reads (never writes)
     ledger: path.join(root, 'context', 'agent-bridge-ledger.jsonl'),
-    lock: path.join(root, 'context', 'agent-bridge.lock'),
-    runs: path.join(root, 'context', 'agent-bridge-runs'),
-    packets: path.join(root, 'context', 'agent-bridge-packets'),
     sessionState: path.join(root, 'context', 'session-state.json'),
     taskLog: path.join(root, 'projects', 'task-log.jsonl'),
     policy: path.join(root, 'interconnect', 'model-budget-policy.json'),
     policyLocal: path.join(root, 'interconnect', 'model-budget-policy.local.json'),
-    bridge: path.join(root, 'scripts', 'agent_bridge.py'),
     config: path.join(root, 'office', 'config.json'),
   };
 };
 
 // Local-only runtime data that must never be committed:
 //  .office/                          office events, raw agent logs, chats, login cache
-//  context/agent-bridge-packets/     task packets — the RAW task text as typed (aw ask / office "assign")
-//  context/agent-bridge-runs/        raw worker stdout/stderr
-//  context/agent-bridge-ledger.jsonl* and context/agent-bridge.lock*   bridge accounting + slot locks
+//  context/agent-bridge-ledger.jsonl*   dispatch accounting (spawn.mjs; the 1.x file name is kept so counts survive)
 export const LOCAL_ONLY_PATTERNS = [
   '.office/',
-  'context/agent-bridge-packets/',
-  'context/agent-bridge-runs/',
   'context/agent-bridge-ledger.jsonl*',
-  'context/agent-bridge.lock*',
 ];
-const GITIGNORE_HEADER = '# agents-workflow runtime data (local only: raw prompts, worker output, ledger, locks)';
+export const GITIGNORE_HEADER = '# agents-workflow runtime data (local only: raw prompts, worker output, ledger)';
 const norm = (l) => l.trim().replace(/^\//, '').replace(/\/$/, '');
 
 // Missing patterns for this .gitignore text (a pattern counts as present with or without leading/trailing "/").
@@ -100,13 +91,13 @@ export const hasCodeWorkspace = (root) => {
   }
 };
 // Round 12 (r11 QA ❌2) — inside an office context (an office-launched agent: OFFICE_SESSION_ID or OFFICE_AGENT_ID)
-// the workspace is pinned. Otherwise `aw ask --workspace <ws>/fake/inner` (a folder the agent wrote, with a
-// .code-workspace listing outside folders and its own scripts/agent_bridge.py) widened the --project/--source
-// confinement and ran agent-written bridge code. The pinned root:
+// the workspace is pinned. Otherwise `--workspace <ws>/fake/inner` (a folder the agent wrote, with a
+// .code-workspace listing outside folders and its own office/ code) widened the folder confinement and ran
+// agent-written office code. The pinned root:
 //   - the office copy this code runs from (<root>/office/…, an installed workspace) → that root; an
 //     OFFICE_WORKSPACE that is not the same folder (realpath) is refused
-//   - the package's bundled copy (`aw ask` without office/ installed) → OFFICE_WORKSPACE, set by bin/spawn.mjs
-//     for every office-launched agent (a Claude agent cannot change its env: Bash is limited to `aw ask …`; a Codex
+//   - the package's bundled copy (`aw spawn` / `aw handoff` without office/ installed) → OFFICE_WORKSPACE, set by bin/spawn.mjs
+//     for every office-launched agent (a Claude agent cannot change its env: Bash is limited to the `aw persona|workspace|handoff` front-ends; a Codex
 //     shell can, but runs inside its write sandbox, which every child inherits)
 // --workspace whose realpath differs from the pinned root is refused.
 export const isOfficeContext = (env = process.env) => Boolean(env.OFFICE_SESSION_ID || env.OFFICE_AGENT_ID);
@@ -237,11 +228,9 @@ export const officeMode = (root) => {
 };
 export const isViewer = (root) => officeMode(root) === 'viewer';
 // r19: does `aw persona` / `aw workspace` / `aw handoff continue` turn into a proposal card here? Only for an agent the
-// office CONSOLE launched (or a bridge worker) — in viewer mode an office-launched env is just the user's own session
-// tree (nobody could approve a card), so it acts exactly like outside the office. Bridge workers always propose.
+// office CONSOLE launched — in viewer mode an office-launched env is just the user's own session
+// tree (nobody could approve a card), so it acts exactly like outside the office.
 export const proposesHere = (root, env = process.env) => {
-  const bridge = Boolean(env.OFFICE_BRIDGE_ROLE) || Number(env.AGENT_BRIDGE_DELEGATION_DEPTH || 0) > 0;
-  if (bridge) return true;
   return isOfficeContext(env) && !isViewer(root);
 };
 

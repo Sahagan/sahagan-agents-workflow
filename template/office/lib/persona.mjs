@@ -5,7 +5,7 @@
 //   .claude/agents/<id>.md  Claude subagent definition: name "<name> <role>", description, tools from the permission
 //                           kind — never hooks / mcpServers / permissionMode / model (fixed template)
 // Codex has no per-agent definition files (codex-cli 0.172.0: `codex agents` is a session browser); Codex reaches a
-// persona through the bridge (`aw ask --to <id>@codex`), whose task packet names persona/<id>.md — so nothing is
+// persona through a spawned Codex worker (`aw spawn --role <id> --engine codex`), whose prompt names persona/<id>.md — so nothing is
 // written under .agents/.
 //
 // Validation is strict and allow-list based (see validateSpec / parseDraft). Inside an office session the CLI never
@@ -31,11 +31,11 @@ const TOOLS_FOR_KIND = {
   qa: 'Read, Glob, Grep',
   research: 'Read, Glob, Grep, Edit, Write, WebSearch, WebFetch',
 };
-// ids that already mean something to the office, the bridge or the CLIs
+// ids that already mean something to the office or the CLIs
 const RESERVED = new Set([
   ...Object.keys(ROLE_INFO), ...Object.values(ROLE_INFO).map((r) => r.packetRole),
   'user', 'office', 'console', 'system', 'claude', 'codex', 'readme', 'all', 'none', 'admin', 'root', 'unknown',
-  'handoff', 'bridge', 'orchestrator', 'agent', 'agents', 'persona', 'default', 'new',
+  'handoff', 'orchestrator', 'agent', 'agents', 'persona', 'default', 'new',
 ]);
 // display names: letters (any script), marks, digits, space and . ' ( ) / & + - — no quotes, colons, #, backticks,
 // $, <, >, braces, brackets, commas, pipes or backslashes (they break YAML / shell / markdown / the match list)

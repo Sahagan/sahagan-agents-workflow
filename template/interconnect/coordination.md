@@ -30,7 +30,7 @@
 
 ก่อนมอบหมาย ประกาศ role map, scope, ownership และ dependency ให้ผู้ใช้เห็น งานที่ได้รับอนุญาตแล้วเริ่มได้โดยไม่ขออนุมัติแผนซ้ำ ถ้าต้องตัดสินเรื่องนอก scope ให้ทำส่วนที่อนุญาตก่อนแล้วถามเฉพาะจุดที่ยังขาด
 
-ทุก agent ต้องรู้ว่ามีคนอื่นอยู่ใน workspace ห้าม revert งานของผู้อื่น ใช้ native agents เมื่อมี ถ้าไม่มีให้เลือก CLI bridge หรือส่ง task packet ไป chat แยกตาม capability จริง ไม่ใช้ชื่อ tool ของอีก runtime
+ทุก agent ต้องรู้ว่ามีคนอื่นอยู่ใน workspace ห้าม revert งานของผู้อื่น ใช้ native agents เมื่อมี ถ้าไม่มีให้เลือก `aw spawn` หรือส่ง brief ไป chat แยกตาม capability จริง ไม่ใช้ชื่อ tool ของอีก runtime
 
 ## Task Packet
 
@@ -39,7 +39,7 @@ Task ID / goal:
 Role / persona (absolute path หรือแนบเนื้อหา):
 Workflow root / project root:
 Shared rules / skill / source files และ version:
-Model / reasoning ชัดเจนตาม budget policy; ไม่ inherit จากตัวหลัก:
+Category (หมวดงานในตารางโมเดล) / model / reasoning จากตาราง; ไม่ inherit จากตัวหลัก; override ต้องมีเหตุผล:
 Budget: task เดิม / dispatch ที่ใช้แล้ว / premium reason / billing basis / stop condition:
 Work mode: write / revise / expand / deterministic / review
 Access mode: readonly / write (คุม filesystem และ tools ของ runtime; review ต้อง readonly, write/revise/expand ต้อง write, deterministic ใช้ได้ทั้งสองแบบ)
@@ -54,7 +54,7 @@ Output: concise report + JSON ตาม WORKFLOW.md
 
 ## Parallel และ review
 
-ค่าเริ่มต้นเปิดลูกหนึ่งตัวต่อครั้งรวม native และ cross-CLI ผู้ควบคุมทั้งสองค่ายเรียก `scripts/agent_bridge.py` เดียวกันเมื่อส่งข้าม CLI; ห้ามสร้างสายเรียกซ้อนกลับมาที่ค่ายเดิม ข้ามค่ายได้โดยลูกคืนผลให้ผู้ควบคุมก่อนเท่านั้น งานค้นเล็กที่เครื่องมือทำได้ไม่ต้องเปิด agent เพิ่ม
+ค่าเริ่มต้นเปิดลูกหนึ่งตัวต่อครั้งรวม native และ cross-CLI ผู้ควบคุมทั้งสองค่ายเรียก `aw spawn` เดียวกันเมื่อส่งข้าม CLI; ห้ามสร้างสายเรียกซ้อนกลับมาที่ค่ายเดิม ข้ามค่ายได้โดยลูกคืนผลให้ผู้ควบคุมก่อนเท่านั้น งานค้นเล็กที่เครื่องมือทำได้ไม่ต้องเปิด agent เพิ่ม
 
 แบ่งไฟล์ก่อนเริ่ม shared และ derived files มี writer เดียว อย่า merge หรือ regenerate ก่อนผู้เขียนทุก batch เสร็จจริง งานที่ชนไฟล์ให้เรียงลำดับหรือใช้ worktree เมื่อเหมาะสม และตรวจ absolute paths กัน agent หลุดไปแก้ repo หลัก
 
@@ -65,3 +65,7 @@ QA รับ diff หรือไฟล์รุ่นล่าสุดพร�
 ใช้ schema ที่ [state template](../context/session-state.template.json) และผล JSON ตาม WORKFLOW.md task log เป็น append-only; เลือก record ล่าสุดต่อ taskId ก่อนนับงานค้าง snapshot เก่าต้องเทียบ timestamp, log และไฟล์จริง
 
 เมื่อทีมเห็นต่าง ให้แยกหลักฐานออกจากความเห็น ยึด requirement และคำตัดสินของผู้ใช้ บันทึกเหตุผลไว้ใน handoff หรือ memory ถ้าคำตัดสินนั้นกระทบงานต่อไป
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

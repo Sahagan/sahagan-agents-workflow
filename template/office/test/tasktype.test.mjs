@@ -7,9 +7,8 @@ import path from 'node:path';
 import { classifyTask, scoreTask, liveHint, newTaskState, retype, RESEAT_MS, LIVE_MIN } from '../lib/tasktype.mjs';
 import { reduce } from '../lib/reducer.mjs';
 import { assignSeats, VISITORS, ROOMS, MEETING_ORDER } from '../lib/seats.mjs';
-import { ledgerEvents } from '../lib/bridge.mjs';
 import { loadRoster } from '../lib/roster.mjs';
-import { ev, tmpWorkspace } from './helpers.mjs';
+import { ev, tmpWorkspace, OFFICE_DIR } from './helpers.mjs';
 
 const T0 = Date.parse('2026-12-01T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -46,11 +45,6 @@ test('classifyTask: whole words only, ties and nothing → null (home room)', ()
   assert.equal(classifyTask('test and implement'), null, 'qa 2 = dev 2 → tie → home');
   assert.equal(classifyTask('review the code'), 'qa', 'verb (2) beats noun (1)');
   assert.deepEqual(Object.keys(scoreTask('x')).sort(), ['design', 'dev', 'qa', 'research']);
-});
-
-test('classifyTask: bridge workMode review → qa regardless of the goal text', () => {
-  assert.equal(classifyTask('implement everything', { workMode: 'review' }), 'qa');
-  assert.equal(classifyTask('implement everything', { workMode: 'write' }), 'dev');
 });
 
 // ---- live hint + hysteresis ----------------------------------------------------------------------
@@ -94,14 +88,9 @@ test('reducer: subagent brief → taskType; the "<type> เริ่มงาน
   assert.equal(by.s3.taskType, null);
 });
 
-test('reducer: bridge ledger carries workMode → qa; spawn brief → type', () => {
-  const view = { requests: [{ reqId: 'r1', taskId: 'T1', fromRole: 'angpao', toRole: 'phayu', toEngine: 'codex', summary: 'implement x', workMode: 'review', status: 'running', createdAt: at(0) }] };
-  const led = ledgerEvents(null, view);
-  const spawn = led.find((e) => e.kind === 'subagent_spawn');
-  assert.equal(spawn.detail.workMode, 'review');
-  const evs = [...led, ev('subagent_spawn', { ts: at(1), agentId: 'p1', role: 'timsum', summary: 'x', detail: { via: 'spawn', brief: 'ออกแบบหน้าจอ settings' } })];
+test('reducer: spawn brief → type', () => {
+  const evs = [ev('subagent_spawn', { ts: at(1), agentId: 'p1', role: 'timsum', summary: 'x', detail: { via: 'spawn', brief: 'ออกแบบหน้าจอ settings' } })];
   const by = Object.fromEntries(reduce(evs, { now: T0 + 2000 }).agents.map((a) => [a.agentId, a]));
-  assert.equal(by['bridge-r1'].taskType, 'qa');
   assert.equal(by.p1.taskType, 'design');
 });
 
@@ -183,7 +172,7 @@ test('roster: office.roam false pins personas and built-ins; default roams', () 
 // Round 12 (r11 QA ⚠️): idle owners are never displaced by visitors; the server remembers seats like web/seats.js.
 const loadWebSeats = () => {
   const window = {};
-  new Function('window', fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'web', 'seats.js'), 'utf8'))(window);
+  new Function('window', fs.readFileSync(path.join(OFFICE_DIR, 'web', 'seats.js'), 'utf8'))(window);
   return window.Office.assignSeats;
 };
 

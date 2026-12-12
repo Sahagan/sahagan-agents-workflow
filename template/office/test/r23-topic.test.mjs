@@ -70,12 +70,12 @@ test('reducer: explicit --task beats a later wrapper prompt; first prompt stays;
   assert.equal(reduce(ev2, { now: T0 + 5000 }).agents[0].topic, cutGraphemes('Profile the synthetic cache layer'));
   assert.equal(reduce(ev2, { now: T0 + 5000 }).agents[0].topicFull, 'Profile the synthetic cache layer');
 
-  // bridge: a legacy spawn event (brief only) is explicit; a registry entry whose packet had no goal (topic '') is none
-  const b = { v: 1, engine: 'codex', role: 'bonus', agentId: 'bridge-run1', sessionId: null, officeSessionId: null };
-  const ev3 = [{ ...b, ts: at(0), kind: 'subagent_spawn', summary: 'survey synthetic vendors', detail: { via: 'bridge', brief: 'survey synthetic vendors' } }];
+  // spawn: a legacy spawn event (brief only) is explicit; a registry entry with no goal (topic '') is none
+  const b = { v: 1, engine: 'codex', role: 'bonus', agentId: 'spawn-run1', sessionId: null, officeSessionId: null };
+  const ev3 = [{ ...b, ts: at(0), kind: 'subagent_spawn', summary: 'survey synthetic vendors', detail: { via: 'spawn', brief: 'survey synthetic vendors' } }];
   assert.equal(reduce(ev3, { now: T0 + 5000 }).agents[0].topic, 'survey synthetic vendors');
-  const ev4 = [{ ...b, agentId: 'bridge-run2', ts: at(0), kind: 'status', summary: 'x', detail: {} }];
-  const reg = { 'bridge-run2': { status: 'running', alive: true, task: 'TASK-77', topic: '', via: 'bridge', parentAgentId: S1 } };
+  const ev4 = [{ ...b, agentId: 'spawn-run2', ts: at(0), kind: 'status', summary: 'x', detail: {} }];
+  const reg = { 'spawn-run2': { status: 'running', alive: true, task: 'TASK-77', topic: '', via: 'spawn', parentAgentId: S1 } };
   assert.equal(reduce(ev4, { now: T0 + 5000, registry: reg }).agents[0].topic, '');
 });
 

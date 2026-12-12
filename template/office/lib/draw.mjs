@@ -1,6 +1,6 @@
 // Round 12 — "ให้ Codex วาดใหม่" / `aw office --draw <id>`: a custom sprite sheet for a persona.
 //
-// Since round 12 office/ is a protected path: a bridge worker (timsum@codex) can no longer write
+// Since round 12 office/ is a protected path: a spawned worker (timsum@codex) can no longer write
 // office/web/assets/sprites/custom/<id>.png. So the worker draws into .office/sprites/<id>.png (writable, gitignored)
 // and the CALLER — the user's own `aw office --draw` in a terminal, or the office server after the user pressed the
 // button — checks it (real PNG by magic bytes, 32-px grid, ≤ 2048 px, ≤ 2 MB) and installs it (temp + rename).

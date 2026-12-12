@@ -7,7 +7,7 @@
 //  - codex-cli 0.172.0 rollout (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl):
 //    {type:"event_msg", payload:{type:"token_count", rate_limits:{primary,secondary:{used_percent,
 //    window_minutes, resets_at(epoch s)}, rate_limit_reached_type}}}
-//  - Claude Code 2.1.333 stream-json (console chat, spawn, bridge): {type:"rate_limit_event", rate_limit_info:{status,
+//  - Claude Code 2.1.333 stream-json (console chat, spawn): {type:"rate_limit_event", rate_limit_info:{status,
 //    resetsAt, rateLimitType, unifiedWindows:{five_hour:{utilization 0..1, resetsAt(epoch s), status}, seven_day:{…}},
 //    overageStatus, isUsingOverage}} — sent on every turn, also when the statusline is not installed (final2 ❌2).
 // Every source fills `windows: { fiveHour, sevenDay }` ({ usedPercent, resetAt ISO }) when it has them; the newest

@@ -96,7 +96,7 @@ const confirmed = async (args, m) => {
 const byFromEnv = (env) => ({
   sessionId: env.OFFICE_SESSION_ID || null,
   agentId: env.OFFICE_AGENT_ID || null,
-  role: env.OFFICE_ROLE || env.OFFICE_BRIDGE_ROLE || 'angpao',
+  role: env.OFFICE_ROLE || 'angpao',
   engine: env.OFFICE_ENGINE === 'codex' || env.CODEX_THREAD_ID || env.CODEX_SANDBOX ? 'codex' : 'claude',
 });
 
@@ -122,7 +122,7 @@ export const main = async (argv = process.argv.slice(2), env = process.env, { fu
   }
   const m = MESSAGES[lang];
   const [cmd, idArg] = args._;
-  // an office-launched agent or a bridge worker never writes directly — it proposes
+  // an office-launched agent never writes directly — it proposes
   // v1.7.0: inside a FULL-access console turn the command acts like outside the office (no card — the user chose "no
   // approvals"); the check is process ancestry vs. the server-private state, never env (lib/fullturn.mjs)
   // r19: viewer mode (office/config.json "mode") → an office-launched env acts like outside the office (lib/paths.mjs proposesHere)

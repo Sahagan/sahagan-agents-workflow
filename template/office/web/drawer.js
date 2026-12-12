@@ -103,7 +103,7 @@
     if (a.topic && kind !== 'session') h2.append(el('span', { class: 'dr-topic', text: ' · ' + a.topic }));
     if (a.topicFull && kind !== 'session') h2.title = a.topicFull;
     else h2.removeAttribute('title');
-    O.Sprites.drawAvatar($('drAvatar'), a.role, { dim: a.status === 'limited', anim: running(a) ? 'type' : a.status === 'done' ? 'celebrate' : 'idle' });
+    O.Sprites.drawAvatar($('drAvatar'), a.role, { dim: a.status === 'limited', anim: 'portrait' });
     const eng = $('drEngine');
     eng.textContent = O.engineLabel(a.engine);
     eng.dataset.engine = a.engine || '';

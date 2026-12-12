@@ -15,10 +15,11 @@ import { registerThread } from './threads.mjs';
 
 // r19 (viewer): a top-level Codex thread whose session_meta.cwd is inside the workflow root and that was started from the
 // VS Code extension (originator codex_vscode / source vscode) or the interactive CLI is admitted on its own — it is the
-// user's อั่งเปา there. `codex exec` threads (source exec: bridge workers, scripts) are admitted only when a wrapper
-// (bin/spawn.mjs) registered them in codex-thread-owners/, or through notify. Discovery is a BOUNDED index: today and
-// yesterday every tick, and every DISCOVER_MS the newest DISCOVER_DAYS day folders by file mtime, so an old thread
-// resumed today is found too.
+// user's อั่งเปา there. `codex exec` threads (source exec: spawned workers, scripts) are admitted only when a wrapper
+// (bin/spawn.mjs) registered them in codex-thread-owners/, or through notify. Unknown surfaces (source 'codex' — e.g.
+// ChatGPT desktop app) are NOT auto-admitted; they require the notify hook (external=true) or chats.json registration.
+// Discovery is a BOUNDED index: today and yesterday every tick, and every DISCOVER_MS the newest DISCOVER_DAYS day
+// folders by file mtime, so an old thread resumed today is found too.
 const DISCOVER_MS = 30_000;
 const DISCOVER_DAYS = 30;
 const ORCHESTRATOR = 'angpao';
@@ -198,7 +199,7 @@ export const createCodexWatcher = (root, { sessionsDir = codexSessionsDir(), ses
   };
 
   const spawnRole = (args) => {
-    const role = matchRoleId(root, args?.task_name) || matchRoleId(root, args?.role);
+    const role = matchRoleId(root, args?.agent_type) || matchRoleId(root, args?.task_name) || matchRoleId(root, args?.role);
     if (role) return role;
     const prompt = args?.message ?? args?.prompt;
     if (typeof prompt !== 'string') return null;

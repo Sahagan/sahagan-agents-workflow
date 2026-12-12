@@ -10,11 +10,12 @@ import { rm } from './helpers.mjs';
 import { protectedPaths, isProtectedPath, claudeDenyRules, codexNestedDeny, codexProfile, PROTECTED_GLOBS } from '../lib/protect.mjs';
 
 test('isProtectedPath: *.code-workspace at the root and at any depth (case-insensitive); look-alikes are not', () => {
-  const roots = ['/w/aw', '/w/app'];
+  const n = (p) => path.normalize(p); // native spelling (\\w\\aw on Windows), like every path the product handles
+  const roots = [n('/w/aw'), n('/w/app')];
   for (const p of ['/w/aw/x.code-workspace', '/w/app/a/b/c/evil.code-workspace', '/w/app/deep/X.CODE-WORKSPACE', '/w/app/dir.code-workspace/inside'])
-    assert.equal(isProtectedPath(p, [], roots), true, p);
+    assert.equal(isProtectedPath(n(p), [], roots), true, p);
   for (const p of ['/w/app/code-workspace.txt', '/w/app/a/code-workspace', '/w/app/x.code-workspace.bak', '/elsewhere/x.code-workspace'])
-    assert.equal(isProtectedPath(p, [], roots), false, p);
+    assert.equal(isProtectedPath(n(p), [], roots), false, p);
 });
 
 test('Claude deny rules + Codex glob deny cover *.code-workspace in every writable root', () => {

@@ -8,7 +8,7 @@
 // add: validates the folder (lib/workspace.mjs), then adds it to <name>.code-workspace (JSONC-preserving, atomic —
 //      VS Code shows it at once) and gives the team read (default) or read+write access; --no-vscode only allows it
 //      for the team (office/config.json extraFolders, like `aw office --allow`).
-// Inside an office session (OFFICE_SESSION_ID / OFFICE_AGENT_ID / a bridge worker) it NEVER writes: add becomes a
+// Inside an office session (OFFICE_SESSION_ID / OFFICE_AGENT_ID) it NEVER writes: add becomes a
 // folder proposal card the user approves in the office; remove is refused (the user removes in Settings).
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -72,7 +72,7 @@ add: adds it to the .code-workspace (VS Code shows it at once) and gives the tea
 const byFromEnv = (env) => ({
   sessionId: env.OFFICE_SESSION_ID || null,
   agentId: env.OFFICE_AGENT_ID || null,
-  role: env.OFFICE_ROLE || env.OFFICE_BRIDGE_ROLE || 'angpao',
+  role: env.OFFICE_ROLE || 'angpao',
   engine: env.OFFICE_ENGINE === 'codex' || env.CODEX_THREAD_ID || env.CODEX_SANDBOX ? 'codex' : 'claude',
 });
 

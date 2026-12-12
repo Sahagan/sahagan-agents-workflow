@@ -6,10 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { OFFICE_DIR, TEMPLATE_DIR, tmpWorkspace, rm, readJsonl, ev } from './helpers.mjs';
 import { permissionsFor, chatCommand, buildContext, DELEGATION_NOTE_HEADING, claudeAgentNames } from '../lib/engines.mjs';
-import { buildPacket, bridgeView, ledgerEvents, ledgerRegistry, findPython } from '../lib/bridge.mjs';
 import { reduce } from '../lib/reducer.mjs';
 import { makeEvent, parkBrief, claimBrief } from '../lib/events.mjs';
 import { kindOf } from '../lib/team.mjs';
+import { rulePath } from '../lib/protect.mjs';
 
 const HOOK = path.join(OFFICE_DIR, 'hooks', 'claude-hook.mjs');
 const SPAWN = path.join(OFFICE_DIR, 'bin', 'spawn.mjs');
@@ -22,7 +22,7 @@ const cleanEnv = (root, extra = {}) => {
 };
 const hook = (root, payload, env = {}) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify(payload), env: cleanEnv(root, env), encoding: 'utf8', timeout: 8000 });
 
-test('permissions: only the orchestrator in work mode may delegate (Agent + narrow Bash for aw ask); plan mode never', () => {
+test('permissions: only the orchestrator in work mode may delegate (Agent + narrow Bash for the aw front-ends); plan mode never', () => {
   const root = tmpWorkspace();
   try {
     const p = permissionsFor('angpao', 'work', kindOf(root, 'angpao'), root);
@@ -30,15 +30,20 @@ test('permissions: only the orchestrator in work mode may delegate (Agent + narr
     assert.equal(p.claudeTools, 'Read,Glob,Grep,Edit,Write,Agent,Bash');
     const allowed = p.claudeAllowed.split(',');
     assert.ok(allowed.includes('Agent'));
-    assert.ok(allowed.includes('Bash(aw ask:*)') && allowed.includes('Bash(node office/bin/ask.mjs:*)'));
-    assert.ok(allowed.includes(`Bash(node ${path.join(root, 'office', 'bin', 'ask.mjs')}:*)`));
+    assert.ok(allowed.includes('Bash(aw persona:*)') && allowed.includes('Bash(node office/bin/persona.mjs:*)'));
+    assert.ok(allowed.includes(`Bash(node ${path.join(root, 'office', 'bin', 'persona.mjs').replace(/\\/g, '/')}:*)`));
+    assert.ok(!allowed.some((r) => /\bask\b/.test(r)), 'aw ask was removed in 2.0.0');
     assert.ok(!allowed.includes('Bash'), 'never general Bash');
-    // round 12: + the persona front-end, round 14: + aw workspace, v1.7.0: + aw handoff (inside a session: write / propose only)
-    for (const rule of allowed.filter((r) => r.startsWith('Bash'))) assert.match(rule, /^Bash\((aw ask|aw persona|aw workspace|aw handoff|node \S*office\/bin\/(ask|persona|workspace|handoff)\.mjs):\*\)$/);
+    const taskLog = path.join(root, 'scripts', 'task_log.py').replace(/\\/g, '/');
+    const taskLogRules = [`Bash(python3 ${taskLog}:*)`, `Bash(python ${taskLog}:*)`];
+    for (const rule of taskLogRules) assert.ok(allowed.includes(rule));
+    for (const rule of allowed.filter((r) => r.startsWith('Bash') && !taskLogRules.includes(r))) {
+      assert.match(rule, /^Bash\((aw persona|aw workspace|aw handoff|node \S*office\/bin\/(persona|workspace|handoff)\.mjs):\*\)$/);
+    }
     const plan = permissionsFor('angpao', 'plan', 'orchestrator', root);
     assert.equal(plan.delegate, false);
     assert.equal(plan.claudeTools, 'Read,Glob,Grep');
-    assert.equal(plan.claudeAllowed, `Read(/${root}/**)`, 'round 11: reads scoped to the workspace too');
+    assert.equal(plan.claudeAllowed, `Read(${rulePath(root)}/**)`, 'round 11: reads scoped to the workspace too');
     for (const role of ['phayu', 'taifoon', 'timsum', 'bonus']) {
       const q = permissionsFor(role, 'work', kindOf(root, role), root);
       assert.equal(q.delegate, false, role);
@@ -50,8 +55,10 @@ test('permissions: only the orchestrator in work mode may delegate (Agent + narr
     assert.equal(argv[argv.indexOf('--allowedTools') + 1], p.claudeAllowed);
     assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'dontAsk');
     const codex = chatCommand({ engine: 'codex', role: 'angpao', root, cwd: root });
-    assert.ok(codex.includes('sandbox_mode="workspace-write"') && codex.includes('default_permissions="office"') && !codex.includes('--sandbox'), 'codex orchestrator: workspace-write profile, never full access');
-    assert.ok(argv[argv.indexOf('--disallowedTools') + 1].includes(`Write(/${root}/office/**)`), 'orchestrator cannot edit the office code it runs');
+    // Windows: permissions profiles are not verified there (codexWriteArgs) → the legacy workspace-write sandbox only
+    const profile = process.platform === 'win32' ? !codex.includes('default_permissions="office"') : codex.includes('default_permissions="office"');
+    assert.ok(codex.includes('sandbox_mode="workspace-write"') && profile && !codex.includes('--sandbox'), 'codex orchestrator: workspace-write profile, never full access');
+    assert.ok(argv[argv.indexOf('--disallowedTools') + 1].includes(`Write(${rulePath(root)}/office/**)`), 'orchestrator cannot edit the office code it runs');
     // subagent_type = the agents' frontmatter name (verified: the file stem is "not found")
     fs.mkdirSync(path.join(root, '.claude', 'agents'), { recursive: true });
     fs.writeFileSync(path.join(root, '.claude', 'agents', 'dev-lead.md'), '---\nname: พายุ Dev Lead\ndescription: x\n---\nbody');
@@ -145,67 +152,6 @@ test('path 2 — spawn wrapper: --session → OFFICE_SESSION_ID for the child; a
     // a bogus --session is ignored (never trusted into env / events)
     const bad = spawnSync(process.execPath, [SPAWN, '--tee', '--role', 'phayu', '--engine', 'claude', '--agent-id', 'bad-1', '--session', '../../etc', '--', process.execPath, '-e', inner], { env: cleanEnv(root), encoding: 'utf8' });
     assert.equal(JSON.parse(bad.stdout.trim()).s, null);
-  } finally {
-    rm(root);
-  }
-});
-
-test('path 3 — bridge: packet requestedBy carries session + caller; ledger view and events expose them; registry knows the bridge pid', () => {
-  const root = tmpWorkspace();
-  try {
-    const packet = buildPacket(root, { toRole: 'phayu', task: 'tiny task', from: { role: 'angpao', engine: 'claude', via: 'aw ask', sessionId: SID, agentId: 'angpao-claude-sess01abcd' } });
-    assert.deepEqual(packet.requestedBy, { role: 'angpao', engine: 'claude', via: 'aw ask', sessionId: SID, agentId: 'angpao-claude-sess01abcd' });
-    const junk = buildPacket(root, { toRole: 'phayu', task: 't', from: { sessionId: 'x; rm -rf', agentId: '../../x' } });
-    assert.equal(junk.requestedBy.sessionId, undefined);
-    assert.equal(junk.requestedBy.agentId, undefined);
-    const pfile = path.join(root, 'context', 'agent-bridge-packets', 'p.json');
-    fs.mkdirSync(path.dirname(pfile), { recursive: true });
-    fs.writeFileSync(pfile, JSON.stringify(packet));
-    const at = Math.floor(Date.now() / 1000);
-    fs.writeFileSync(path.join(root, 'context', 'agent-bridge-ledger.jsonl'), `${JSON.stringify({ event: 'started', taskId: packet.taskId, runId: 'run000000001', role: 'dev-lead', provider: 'codex', profile: 'economy', packet: pfile, pid: process.pid, sessionId: SID, at })}\n`);
-    const view = bridgeView(root);
-    const r = view.requests[0];
-    assert.equal(r.sessionId, SID);
-    assert.equal(r.fromAgentId, 'angpao-claude-sess01abcd');
-    assert.equal(r.toRole, 'phayu');
-    assert.equal(r.status, 'running');
-    const evs = ledgerEvents(root, view);
-    const sp = evs.find((e) => e.kind === 'subagent_spawn');
-    assert.equal(sp.officeSessionId, SID);
-    assert.equal(sp.detail.parentAgentId, 'angpao-claude-sess01abcd');
-    assert.equal(ledgerRegistry(view)['bridge-run000000001'].bridgePid, process.pid);
-    const { agents } = reduce(evs.map((e) => makeEvent(e)).map((e, i) => ({ ...e, ...evs[i] })), { now: Date.now(), registry: ledgerRegistry(view) });
-    const w = agents.find((a) => a.agentId === 'bridge-run000000001');
-    assert.equal(w.sessionId, SID);
-    assert.equal(w.via, 'bridge');
-    assert.equal(w.parentAgentId, 'angpao-claude-sess01abcd');
-  } finally {
-    rm(root);
-  }
-});
-
-test('bridge worker env: caller identity replaced by bridge-<runId>, session kept, parent recorded (python)', { skip: findPython() ? false : 'python 3.9+ not found' }, () => {
-  const code = `
-import json, sys
-sys.path.insert(0, ${JSON.stringify(path.join(TEMPLATE_DIR, 'scripts'))})
-import agent_bridge as b
-env = b.office_worker_env({"PATH": "/bin", "OFFICE_ROLE": "angpao", "OFFICE_AGENT_ID": "angpao-claude-x", "OFFICE_SESSION_ID": "${SID}", "OFFICE_DEPTH": "0"}, {"role": "dev-lead", "requestedBy": {"sessionId": "${SID}"}}, "run1")
-plain = b.office_worker_env({"PATH": "/bin"}, {"role": "qa-lead"}, "run2")
-print(json.dumps([env, plain]))`;
-  const r = spawnSync(findPython(), ['-c', code], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const [env, plain] = JSON.parse(r.stdout);
-  assert.deepEqual(env, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run1', OFFICE_BRIDGE_ROLE: 'dev-lead', OFFICE_PARENT_AGENT_ID: 'angpao-claude-x', OFFICE_SESSION_ID: SID });
-  assert.deepEqual(plain, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run2', OFFICE_BRIDGE_ROLE: 'qa-lead' });
-});
-
-test('bridge worker hooks: tool events land on bridge-<runId> with the packet role, not on the caller', () => {
-  const root = tmpWorkspace();
-  try {
-    const env = { OFFICE_AGENT_ID: 'bridge-run1', OFFICE_BRIDGE_ROLE: 'qa-lead', OFFICE_PARENT_AGENT_ID: 'angpao-claude-x', OFFICE_SESSION_ID: SID };
-    hook(root, { session_id: 'w1', hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: path.join(root, 'a.md') } }, env);
-    const [e] = readJsonl(path.join(root, '.office/events.jsonl'));
-    assert.deepEqual([e.agentId, e.role, e.officeSessionId], ['bridge-run1', 'taifoon', SID]);
   } finally {
     rm(root);
   }

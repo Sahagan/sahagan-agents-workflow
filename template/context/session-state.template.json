@@ -54,7 +54,7 @@
     "billingBasis": "unknown",
     "premiumReason": null,
     "nativeDispatches": [],
-    "bridgeLedger": null,
+    "dispatchLedger": null,
     "exceptions": [],
     "usageActual": null
   }

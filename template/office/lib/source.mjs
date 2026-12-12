@@ -11,7 +11,7 @@
 // The office console launches its turns through bin/spawn.mjs --console-turn, which sets OFFICE_SOURCE=office; an
 // OFFICE_SESSION_ID (an office session's delegation tree) is office too.
 // Codex: session_meta.originator "codex_vscode" or source "vscode" → vscode; exec / cli → cli; unknown → codex.
-export const SOURCES = ['office', 'vscode', 'cli', 'codex'];
+export const SOURCES = ['office', 'vscode', 'cli', 'codex', 'claude-desktop', 'chatgpt-desktop', 'desktop'];
 export const ENTRYPOINT_SOURCE = { 'claude-vscode': 'vscode', cli: 'cli', 'sdk-cli': 'cli', 'sdk-ts': 'cli', 'sdk-py': 'cli' };
 export const EDITOR_EXTENSION_RE = /[\\/]\.(vscode|vscode-insiders|vscode-server|cursor|windsurf|vscodium)[^\\/]*[\\/]extensions[\\/]/i;
 

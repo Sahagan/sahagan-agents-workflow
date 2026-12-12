@@ -42,8 +42,14 @@
   // r20: which way a sheet row is drawn (side rows face right, the painter faces its easel on the left); a seated /
   // walking cat facing the other way is mirrored. Rows not listed are front / back views (never mirrored).
   const NATIVE_FACING = { walk_side: 1, carry_side: 1, deliver: 1, paint: -1 };
-  const SHEET_FALLBACK = { sleep_bed: 'sleep', doze_desk: 'sleep', perch: 'sleep', paint: 'type', read: 'type', lab: 'type', drink: 'idle', bench_sit: 'sit_sofa', stretch: 'raise_paw', deliver: 'talk', boss_desk: 'idle' };
+  const WORK_SLOT = new Set(['type', 'paint', 'read', 'lab']);
+  const SHEET_FALLBACK = { sleep_bed: 'sleep', doze_desk: 'sleep', perch: 'sleep', paint: 'type', read: 'type', lab: 'type', drink: 'idle', bench_sit: 'sit_sofa', stretch: 'raise_paw', deliver: 'talk', boss_desk: 'idle', boss_type: 'type' };
   const now = () => performance.now();
+  // v1.9.2 entrance elevator: a leaving cat calls the door this close (units), waits this close until it is open;
+  // an arriving cat holds it open until it is this far out
+  const DOOR_CALL = 70;
+  const DOOR_WAIT = 18;
+  const DOOR_CLEAR = 46;
   const snd = (name) => O.Sound && O.Sound.play(name);
   const useSheet = (role) => SH && SH.has(role);
 
@@ -53,6 +59,8 @@
       this.id = agent.agentId;
       this.role = agent.role;
       this.sprite = S.cats[agent.role] || S.cats.phayu;
+      this.sheetKey = agent.role === 'unassigned' ? (agent.agentId || agent.role) : agent.role;
+      if (agent.role === 'unassigned' && agent.agentId && SH && SH.ensureHelper) SH.ensureHelper(agent.agentId);
       this.agent = null;
       this.x = Wd.DOOR.pos.x;
       this.y = Wd.DOOR.pos.y;
@@ -94,6 +102,8 @@
       const prev = this.agent;
       this.agent = a;
       this.role = a.role;
+      this.sheetKey = a.role === 'unassigned' ? (this.id || a.role) : a.role;
+      if (a.role === 'unassigned' && this.id && SH && SH.ensureHelper) SH.ensureHelper(this.id);
       if (!prev || prev.status !== a.status) {
         this.statusAt = now();
         if (a.status === 'idle') this.idleAt = now();
@@ -108,11 +118,25 @@
           else if (a.status === 'error') snd('error');
           else if (a.status === 'limited') snd('limit');
         }
+        if (a.status === 'error') this._scheduleExit();
       }
       if (!prev || prev.activity !== a.activity) {
         this.activityAt = now();
         if (prev && !this.quiet && /notes\.md|task-log|handoff\.md|milestone/i.test(a.activity || '')) this.eureka(O.t('bubble.noted'));
       }
+    }
+    _scheduleExit() {
+      const start = now();
+      const check = () => {
+        if (this.status() !== 'error') return;
+        if (now() - start < 8000) { setTimeout(check, 500); return; }
+        if (!this.removeOnArrive) {
+          this.removeOnArrive = true;
+          this.target = null;
+          this.setTarget(Wd.DOOR, {}, false);
+        }
+      };
+      setTimeout(check, 8000);
     }
     engine() {
       if (this.engineOverride && now() < this.engineOverride.until) return this.engineOverride.engine;
@@ -128,7 +152,7 @@
       this.bubble = { text, type, until: now() + (ms || 2500) };
     }
     play(name, ms) {
-      const a = useSheet(this.role) ? SH.anim(this.role, name) : null;
+      const a = useSheet(this.sheetKey) ? SH.anim(this.sheetKey, name) : null;
       const dur = ms || (a ? Math.max(900, SH.duration(a) + 500) : 1200);
       this.oneShot = { name, t0: now(), until: now() + dur };
     }
@@ -148,7 +172,7 @@
     }
     setTarget(spot, opts, instant) {
       this.hideOnArrive = !!(opts && opts.hideOnArrive);
-      if (this.target && this.target.key === spot.key && !this.hidden) return;
+      if (this.target && this.target.key === spot.key && (!this.hidden || this.gated)) return; // v1.9.2: still in the cab
       if (this.target && this.target.key === spot.key && this.hidden && this.hideOnArrive) return;
       this.target = spot;
       if (instant || scene.reduced || !this.loc) {
@@ -170,7 +194,7 @@
           return;
         }
       }
-      this.hidden = false;
+      if (!this.gated) this.hidden = false; // v1.9.2: a cat waiting in the entrance cab stays unseen until the doors open
       if (this.path.length) {
         this.queued = spot;
         return;
@@ -219,7 +243,8 @@
       }
     }
     step(dt) {
-      if (!this.path.length || now() < this.waitUntil) return;
+      if (!this.path.length) return;
+      if (this.doorGate() || now() < this.waitUntil) return;
       let budget = (SPEED * dt) / 1000;
       while (budget > 0 && this.path.length) budget = this.stepBy(budget);
     }
@@ -242,7 +267,56 @@
       return 0;
     }
     walking(t) {
-      return this.path.length > 0 && t >= this.waitUntil;
+      return this.path.length > 0 && t >= this.waitUntil && !this.gated;
+    }
+    /** v1.9.2: the highrise entrance is an elevator (Wd.entranceDoor). An arriving cat waits unseen in the cab until
+     *  the doors are fully open, then steps out (holding them open until it is clear); a leaving cat calls the door
+     *  on its last steps and only walks in once it is open; the doors close behind it. → true: hold still this tick */
+    doorGate() {
+      const door = Wd && Wd.entranceDoor;
+      if (!door || scene.reduced) {
+        if (this.gated) this.hidden = false; // reduced motion switched on while waiting in the cab
+        this.gated = false;
+        return false;
+      }
+      const t = now();
+      const feet = Wd.DOOR.pos;
+      const d = Math.hypot(this.x - feet.x, this.y - feet.y);
+      // leaving only on the leg that actually ends at the door (a queued door exit behind a lobby walk must not
+      // open the doors for a cat just walking past)
+      const last = this.path.length ? this.path[this.path.length - 1] : null;
+      const leaving = this.heading === Wd.DOOR ||
+        (this.target === Wd.DOOR && (!last || Math.hypot(last.x - feet.x, last.y - feet.y) < 1));
+      if (this.gated && leaving && this.removeOnArrive) {
+        scene.ents.delete(this.id); // it never stepped out of the cab: it just rides away
+        return true;
+      }
+      if (!leaving && d < 1 && this.loc === Wd.DOOR) {
+        // in the cab: call the door, stay hidden until it is open
+        door.request(this.id, t);
+        if (!door.isOpen()) {
+          this.gated = true;
+          this.hidden = true;
+          return true;
+        }
+        if (this.gated) {
+          this.gated = false;
+          this.hidden = false;
+        }
+        return false;
+      }
+      if (this.gated) {
+        this.gated = false;
+        this.hidden = false;
+      }
+      if (!leaving && d < DOOR_CLEAR) door.request(this.id, t); // still stepping out: keep the doors open
+      if (leaving && d < DOOR_CALL) {
+        door.request(this.id, t);
+        const next = this.path[0];
+        // wait at the threshold for the doors (never walk through a closed door)
+        if (!door.isOpen() && next && d < DOOR_WAIT + 0.5 && Math.hypot(next.x - feet.x, next.y - feet.y) < 1) return true;
+      }
+      return false;
     }
     /** r19: an orchestrator with nothing running dozes at its boss desk (paused sessions get pose sleep-desk anyway).
      *  VS Code / terminal sessions doze first and only walk out after the long idle timeout (server: "away"). */
@@ -258,13 +332,23 @@
       return this.seated() && this.loc.kind === 'desk';
     }
     height() {
-      return useSheet(this.role) ? (CAT_H[this.role] || 12) * CAT_K : this.sprite.bh;
+      return useSheet(this.sheetKey) ? (CAT_H[this.sheetKey] || CAT_H[this.role] || 12) * CAT_K : this.sprite.bh;
     }
     top() {
       return this.y - this.height();
     }
-    /** Which sheet animation to show right now (see README table in the final report). */
+    /** v1.9.2: at a boss desk the working cat TYPES facing the room (the v1.8 front typing loop, its own strip) —
+     *  the sheet's 'type' row is the hot-desk back view, which read as "something unclear" behind the boss desk */
     animFor(t) {
+      const name = this.animForBase(t);
+      if (name === 'type' && this.atBossDesk() && useSheet(this.sheetKey) && SH.hasAnim && SH.hasAnim(this.sheetKey, 'boss_type')) return 'boss_type';
+      return name;
+    }
+    atBossDesk() {
+      return !this.errand && this.atDesk() && this.loc.room === 'head';
+    }
+    /** Which sheet animation to show right now (see README table in the final report). */
+    animForBase(t) {
       if (this.walking(t)) {
         if (this.errand && this.errand.carry && this.dir === 'side') return 'carry_side';
         return this.dir === 'side' ? 'walk_side' : this.dir === 'down' ? 'walk_down' : 'walk_up';
@@ -307,7 +391,7 @@
     }
     /** r20: the new interaction rows (sleep_bed, paint, …) fall back to the closest classic row on an older sheet */
     sheetAnim(name) {
-      if (!useSheet(this.role) || SH.anim(this.role, name)) return name;
+      if (!useSheet(this.sheetKey) || SH.anim(this.sheetKey, name)) return name;
       return SHEET_FALLBACK[name] || 'idle';
     }
     statusBubble() {
@@ -320,12 +404,12 @@
         case 'limited':
           return { text: O.t('bubble.limit'), type: 'limit' };
         case 'waiting':
-          return useSheet(this.role) ? { text: O.truncate(O.srvText(a.activity, a) || O.t('bubble.waiting'), narrow ? 14 : 20), type: 'wait' } : { text: '!', type: 'wait', bounce: true };
+          return useSheet(this.sheetKey) ? { text: O.truncate(O.srvText(a.activity, a) || O.t('bubble.waiting'), narrow ? 14 : 20), type: 'wait' } : { text: '!', type: 'wait', bounce: true };
         case 'thinking':
-          if (useSheet(this.role)) return null; // fx thinking dots instead
+          if (useSheet(this.sheetKey)) return null; // fx thinking dots instead
           return { text: '•'.repeat(scene.reduced ? 3 : 1 + (Math.floor(scene.tick / 4) % 3)), type: 'think', minW: 30 };
         case 'error':
-          return useSheet(this.role) ? null : { text: '✕', type: 'error' };
+          return useSheet(this.sheetKey) ? null : { text: '✕', type: 'error' };
         default:
           return null;
       }
@@ -423,7 +507,7 @@
       }
       c.seat = seat;
       c.pose = seat.pose;
-      c.dimmed = dimmed;
+      c.dimmed = dimmed && a.status !== 'error';
       c.update(a);
       seen.add(seat.key);
     }
@@ -534,7 +618,9 @@
     try {
       const q = new URLSearchParams(window.location.search).get('world');
       const qp = new URLSearchParams(window.location.search);
-      const w = q === 'classic' ? { engine: 'classic' } : ['s', 'm', 'l'].includes(q) ? { engine: 'v2', size: q } : null;
+      // ?world=hs|hm|hl forces the v1.9.0 highrise world of that size (preview / QA / the headless proof)
+      const hr = /^h([sml])$/.exec(q);
+      const w = q === 'classic' ? { engine: 'classic' } : hr ? { engine: 'highrise', size: hr[1] } : ['s', 'm', 'l'].includes(q) ? { engine: 'v2', size: q } : null;
       // QA: &dozeAfter=<s> / &bedAfter=<min> shorten the orchestrator's desk doze → office bed timers
       if (w && w.engine === 'v2' && qp.get('dozeAfter')) w.dozeAfterSeconds = Number(qp.get('dozeAfter'));
       if (w && w.engine === 'v2' && qp.get('bedAfter')) w.bedAfterMinutes = Number(qp.get('bedAfter'));
@@ -546,8 +632,12 @@
   function applyWorld(w0) {
     if (!O.World2 || !WK) return;
     const w = FORCED_WORLD ? Object.assign({}, w0 || {}, FORCED_WORLD) : w0;
-    const want = w && w.engine === 'v2' ? O.World2.get(w.size) : null;
-    scene.world = w && w.engine === 'v2' ? { size: w.size, cfg: WK.worldConfig({ bedAfterMinutes: w.bedAfterMinutes, dozeAfterSeconds: w.dozeAfterSeconds }) } : null;
+    // highrise (v1.9.0 default): the baked mezzanine world; it falls back to the v2 world only if its layout / assets
+    // are missing (O.WorldHighrise.get returns null). ?world=v2 sizes keep the flat-colour S/M/L world.
+    const want =
+      w && w.engine === 'highrise' ? (O.WorldHighrise && O.WorldHighrise.get(w.size)) || O.World2.get(w.size) :
+      w && w.engine === 'v2' ? O.World2.get(w.size) : null;
+    scene.world = w && (w.engine === 'v2' || w.engine === 'highrise') ? { size: w.size, cfg: WK.worldConfig({ bedAfterMinutes: w.bedAfterMinutes, dozeAfterSeconds: w.dozeAfterSeconds }) } : null;
     const next = want || O.World;
     if (next === Wd) return;
     const prev = Wd;
@@ -556,6 +646,9 @@
     for (const c of scene.ents.values()) {
       const p = prev && prev.v2 && next.v2 ? WK.mapPoint(prev.L, next.L, { x: c.x, y: c.y }) : { x: next.DOOR.pos.x, y: next.DOOR.pos.y };
       if (!scene.initialized) Object.assign(p, { x: next.DOOR.pos.x, y: next.DOOR.pos.y });
+      // collision guard: mapPoint snaps to a walkable tile that may overlap an interior wall — never leave a
+      // cat standing inside a collider after a resize teleport (highrise world only; v2 has no colliders).
+      if (next.clampPoint) { const q = next.clampPoint(p.x, p.y); p.x = q.x; p.y = q.y; }
       c.x = p.x;
       c.y = p.y;
       c.loc = { key: 'here', room: Wd.roomAt ? Wd.roomAt(p.x, p.y) : 'corridor', pos: { x: p.x, y: p.y }, via: [], kind: 'stand' };
@@ -586,7 +679,9 @@
       const own = stationOf(c);
       if (own) {
         if (slots) slots.release(c.id);
-        return { spot: own, activity: plan.activity };
+        // v1.9.2: the station's own furniture decides the work loop (drafting table / library = read, easel = paint,
+        // QA bench = lab, hot desk = type); a slot without a work activity keeps the room's
+        return { spot: own, activity: WORK_SLOT.has(own.activity) ? own.activity : plan.activity };
       }
       return overflowSpot(c, plan.activity); // r20b: more workers than stations — never a work loop in a bed
     }
@@ -829,7 +924,7 @@
     } else if (e.kind === 'limit' && (d.level === 'hit' || d.level === 'warn')) {
       snd('limit');
     } else if (e.kind === 'media' && (d.media || 'produced') === 'produced') {
-      // an agent delivered an image (console or bridge): lightbulb + "Image ready!"
+      // an agent delivered an image (console or spawn): lightbulb + "Image ready!"
       const c = findCat(e.role, e.engine, e.agentId);
       if (c) c.eureka(O.t('bubble.media'));
     } else if ((e.kind === 'tool_start' || e.kind === 'tool_end') && d.file && /notes\.md|task-log/i.test(d.file)) {
@@ -915,27 +1010,18 @@
     }
   }
   function drawCatInner(g, c, t) {
+    if (!SH.ready && !SH.failed) return;
     const st = c.status();
     const walking = c.walking(t);
     // a floor shadow — not for a cat sitting IN furniture (bed, bench, cat-tree perch, sofa: the piece carries it)
     if (!c.atDesk() && !(v2() && c.seated() && c.loc && c.loc.activity && c.loc.activity !== 'deliver' && c.loc.activity !== 'drink')) {
       toPx(g);
       g.fillStyle = 'rgba(0,0,0,0.22)';
-      const w = (c.role === 'timsum' ? 14 : 18) * (useSheet(c.role) ? CAT_K : 1);
+      const w = (c.role === 'timsum' ? 14 : 18) * (useSheet(c.sheetKey) ? CAT_K : 1);
       g.fillRect(Math.round(c.x * PX - w / 2), Math.round(c.y * PX - 1), w, 3);
       g.fillRect(Math.round(c.x * PX - w / 2 + 2), Math.round(c.y * PX - 2), w - 4, 5);
     }
-    if (c.pose === 'laptop' && c.seated() && c.loc && (c.loc.kind === 'stand' || c.loc.kind === 'cushion') && c.loc.room !== 'lounge' && c.loc.room !== 'annex') {
-      // round 10: a visitor seat in a task room — a floor cushion under the cat
-      toUnits(g);
-      g.fillStyle = '#3a2340';
-      g.fillRect(Math.round(c.x - 9), Math.round(c.y - 3), 18, 6);
-      g.fillStyle = '#b8456e';
-      g.fillRect(Math.round(c.x - 8), Math.round(c.y - 3), 16, 5);
-      g.fillStyle = '#e06a92';
-      g.fillRect(Math.round(c.x - 8), Math.round(c.y - 3), 16, 1);
-    }
-    if (useSheet(c.role)) {
+    if (useSheet(c.sheetKey)) {
       const name = c.animFor(t);
       if (name !== c.animName) {
         c.animName = name;
@@ -945,7 +1031,7 @@
       // types; its chair back covers the legs)
       const backView = v2() && name === 'type' && c.seated() && c.loc && c.loc.facing === 'up';
       const row = backView ? 'walk_up' : name;
-      const a = SH.anim(c.role, row);
+      const a = SH.anim(c.sheetKey, row);
       let fr = backView ? (scene.reduced ? 0 : Math.floor((t - c.animT0) / 380) % 2) * 2 : SH.frameAt(a, c.animT0, t, scene.reduced && !walking);
       if (name === 'error' && !scene.reduced) fr = Math.floor((t - c.animT0) / 400) % 2; // keep the alarm readable
       const native = NATIVE_FACING[name];
@@ -954,45 +1040,10 @@
       if (c.flip && t - c.flip.t0 < 240 && !scene.reduced) {
         const ga = g.globalAlpha;
         g.globalAlpha = ga * 0.5;
-        SH.drawCat(g, c.role, row, fr, c.x * PX, c.y * PX - 2 * CAT_K, flip, st === 'limited', CAT_K);
+        SH.drawCat(g, c.sheetKey, row, fr, c.x * PX, c.y * PX - 2 * CAT_K, flip, st === 'limited', CAT_K);
         g.globalAlpha = ga;
       }
-      SH.drawCat(g, c.role, row, fr, c.x * PX, c.y * PX, flip, st === 'limited', CAT_K, c.dimmed ? 0.35 : 1);
-      if (c.pose === 'laptop' && walking) {
-        // round 10: on the way to the task room (or the living room) with a closed laptop held under an arm
-        toUnits(g);
-        const side = c.dir === 'side';
-        const w = side ? 11 : 12;
-        const lx = Math.round(side ? c.x + (c.facing < 0 ? -12 : 1) : c.x - 6);
-        const ly = Math.round(c.y - (side ? 11 : 9));
-        if (c.dir === 'up') {
-          // seen from behind: only the edge sticks out by the side
-          g.fillStyle = '#14161d';
-          g.fillRect(Math.round(c.x + 5), ly - 1, 3, 7);
-          g.fillStyle = '#8a93a8';
-          g.fillRect(Math.round(c.x + 6), ly, 1, 5);
-        } else {
-          g.fillStyle = '#14161d';
-          g.fillRect(lx - 1, ly - 1, w + 2, 6);
-          g.fillStyle = '#6c7489';
-          g.fillRect(lx, ly, w, 4);
-          g.fillStyle = '#b9c2d6';
-          g.fillRect(lx, ly, w, 1);
-          g.fillStyle = '#9fe8ff';
-          g.fillRect(lx + Math.floor(w / 2) - 1, ly + 2, 2, 1);
-        }
-      }
-      if (c.pose === 'laptop' && c.seated()) {
-        // working on a laptop: in the living room (room full) or at a visitor seat in the task's room
-        toUnits(g);
-        g.fillStyle = '#2a2e3a';
-        g.fillRect(Math.round(c.x - 6), Math.round(c.y - 7), 12, 1);
-        g.fillRect(Math.round(c.x - 5), Math.round(c.y - 14), 10, 7);
-        g.fillStyle = st === 'working' && !scene.reduced && scene.tick % 4 < 2 ? '#9fe8ff' : '#6cc6ea';
-        g.fillRect(Math.round(c.x - 4), Math.round(c.y - 13), 8, 5);
-        g.fillStyle = '#5d6478';
-        g.fillRect(Math.round(c.x - 7), Math.round(c.y - 6), 14, 2);
-      }
+      SH.drawCat(g, c.sheetKey, row, fr, c.x * PX, c.y * PX, flip, st === 'limited', CAT_K);
       return;
     }
     // fallback matrix sprite
@@ -1083,7 +1134,7 @@
       const baseAlpha = c.dimmed ? 0.35 : 1;
       g.globalAlpha = baseAlpha; // another session's cat: badges / fx fade with it
       const st = c.status();
-      const sheet = useSheet(c.role);
+      const sheet = useSheet(c.sheetKey);
       toUnits(g);
       // engine badge (+ instance index); residents have no engine yet
       const gm = tagGeom(c);
@@ -1562,6 +1613,11 @@
     const g = scene.g;
     const env = buildEnv(t);
     g.imageSmoothingEnabled = false;
+    if (Wd.drawBackdrop) {
+      // v1.9.2 highrise: the animated city goes UNDER the background — its window glass is see-through
+      toUnits(g);
+      Wd.drawBackdrop(g, env, t);
+    }
     toPx(g);
     g.drawImage(scene.bg, 0, 0);
     toUnits(g);
@@ -1640,6 +1696,7 @@
     const dt = Math.min(250, Math.max(0, t - (scene.lastUpdate || t)));
     scene.lastUpdate = t;
     for (const c of [...scene.ents.values()]) c.step(dt);
+    if (Wd.entranceDoor) Wd.entranceDoor.update(t); // v1.9.2: the entrance elevator door plays open / closed
     scene.pendingAcks = scene.pendingAcks.filter((p) => {
       if (t > p.until) return false;
       const c = findCat(p.role, p.engine);
@@ -1669,6 +1726,7 @@
   function lively(t) {
     if (scene.flights.length || scene.floaters.length || scene.drag || scene.pinch || scene.goal || scene.camDirty) return true;
     if (t - (scene.pokeAt || 0) < QUIET_AFTER_MS) return true;
+    if (Wd.entranceDoor && Wd.entranceDoor.animating()) return true; // v1.9.2: the doors are moving / held open
     for (const c of scene.ents.values()) {
       if (c.hidden) continue;
       if (c.path.length || (c.bubble && now() < c.bubble.until)) return true;
@@ -1933,7 +1991,7 @@
   function hitTest(p) {
     const list = [...scene.ents.values()].filter((c) => !c.hidden).sort((a, b) => b.y - a.y);
     for (const c of list) {
-      const hw = useSheet(c.role) ? 8 * CAT_K : c.sprite.bw / 2 + 2;
+      const hw = useSheet(c.sheetKey) ? 8 * CAT_K : c.sprite.bw / 2 + 2;
       if (p.x >= c.x - hw && p.x <= c.x + hw && p.y >= c.top() - 10 && p.y <= c.y + 1) return c;
     }
     return null;
@@ -2277,6 +2335,8 @@
       const p = Cam.worldToScreen(scene.cam, scene.view, c.x, c.y - 8);
       return { x: r.left + p.x / (scene.view.w / r.width), y: r.top + p.y / (scene.view.h / r.height) };
     },
+    /** test / QA hook (v1.9.2): the entrance elevator door { state, frame } (null: this world has none) */
+    debugDoor: () => (Wd && Wd.entranceDoor ? { state: Wd.entranceDoor.state(), frame: Wd.entranceDoor.frame() } : null),
     /** test hook: where the cats are { id: {room, index, pose, x, y, walking} } */
     debugCats() {
       const out = {};

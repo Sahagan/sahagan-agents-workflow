@@ -1,5 +1,5 @@
 // v1.7.0 — "Full access" mode + the server-private state it needs: the per-chat access mode (bound to the chat), the
-// durable mid-turn message queue, the running full turns, and one-shot bridge grants.
+// durable mid-turn message queue, and the running full turns.
 //
 // Security invariant: only the human can turn a chat to full (token + Origin + Host checked API → lib/chat.mjs
 // setAccess). A standard-mode agent must not be able to escalate itself or a sibling. So the authoritative state never
@@ -22,13 +22,6 @@
 // Children inherit the parent chat's mode:
 //  - Claude `Agent` subagents and Codex native spawn_agent run inside the parent CLI process → its permission mode
 //    (Codex: source-verified on 0.172.0 — children carry the parent's approval policy and permission profile).
-//  - `aw ask` (office/bin/ask.mjs → scripts/agent_bridge.py): ask.mjs looks for a RUNNING FULL TURN among its own process
-//    ancestors (pid + start time, recorded here by the server when the full turn starts). A standard agent's process tree
-//    never contains a full turn's process, and it cannot forge pid ancestry. Inside a standard Codex sandbox `ps` is
-//    "operation not permitted" (→ no ancestry → standard, fail closed). When the check passes, ask.mjs writes a one-shot
-//    grant (nonce, bound to the packet's sha256, 10 min) here and hands the nonce to the bridge; agent_bridge.py accepts
-//    full access only for a matching, unexpired grant and deletes it. Packet `accessMode`, env and OFFICE_* values are
-//    never read for this.
 //  - Windows (v1.7.0): one CIM process snapshot (pid, parent, creation time) from the system PowerShell at a FIXED path
 //    (never PATH / SystemRoot — both are agent-controlled env). No snapshot → standard (fail closed). Not verified on a
 //    real Windows machine yet; unit-tested with a mocked table.
@@ -40,7 +33,6 @@ import { spawnSync } from 'node:child_process';
 
 export const ACCESS_MODES = ['standard', 'full'];
 export const normalizeAccess = (a) => (a === 'full' ? 'full' : 'standard');
-const GRANT_TTL_MS = 10 * 60 * 1000;
 const MAX_ANCESTORS = 24;
 export const MAX_QUEUE = 20; // per chat
 const DONE_KEEP = 50; // delivered / cancelled ids kept per chat (exactly-once bookkeeping)
@@ -55,7 +47,7 @@ const realOr = (p) => {
 };
 export const stateKey = (root) => crypto.createHash('sha256').update(realOr(root)).digest('hex').slice(0, 16);
 // The account's home from the user database — NOT $HOME (os.homedir() reads $HOME, which a shell can forge:
-// `HOME=<workspace>/x aw ask …` would otherwise point the grant files into a writable folder).
+// `HOME=<workspace>/x aw persona …` would otherwise point the state files into a writable folder).
 export const passwdHome = () => {
   try {
     return os.userInfo().homedir || os.homedir();
@@ -64,7 +56,6 @@ export const passwdHome = () => {
   }
 };
 export const stateBaseDir = (home = passwdHome()) => path.join(home, '.agents-workflow');
-// Same formula in scripts/agent_bridge.py office_state_dir().
 export const stateDirFor = (root, home = passwdHome()) => path.join(stateBaseDir(home), 'office-state', stateKey(root));
 
 const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
@@ -155,7 +146,7 @@ export const MESSAGE_ID_RE = /^msg_[0-9a-f]{16}$/;
 
 // ---- the store ---------------------------------------------------------------------------------------------------
 export const createStateStore = (dir, { info = psInfo } = {}) => {
-  const f = { access: path.join(dir, 'access.json'), queue: path.join(dir, 'queue.json'), turns: path.join(dir, 'turns.json'), grants: path.join(dir, 'grants') };
+  const f = { access: path.join(dir, 'access.json'), queue: path.join(dir, 'queue.json'), turns: path.join(dir, 'turns.json') };
   const readQueue = () => readJsonFile(f.queue, {});
   const writeQueue = (q) => writeJsonFile(f.queue, q);
   const mutateChatQueue = (chatId, fn) => {
@@ -221,7 +212,7 @@ export const createStateStore = (dir, { info = psInfo } = {}) => {
         }
         return { ...e };
       }),
-    // ---- running full turns (pid of the spawn wrapper + its start time) — what ask.mjs matches its ancestors against
+    // ---- running full turns (pid of the spawn wrapper + its start time) — what persona.mjs / workspace.mjs / handoff.mjs match their ancestors against
     addTurn: (pid, chatId) => {
       const it = info(pid);
       if (!it) return false;
@@ -253,22 +244,6 @@ export const fullTurnOfProcess = (dir, { pid = process.pid, info = psInfo } = {}
     if (t && t.start === a.start && typeof t.chatId === 'string') return t.chatId;
   }
   return null;
-};
-
-const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-// ask.mjs (after fullTurnOfProcess) → a one-shot grant for exactly this packet file's content.
-export const mintBridgeGrant = (dir, packetFile, chatId, now = Date.now()) => {
-  const nonce = crypto.randomBytes(24).toString('hex');
-  writeJsonFile(path.join(dir, 'grants', `${nonce}.json`), { sha256: sha256File(packetFile), chatId, expiresAt: now + GRANT_TTL_MS });
-  return nonce;
-};
-// JS mirror of agent_bridge.py consume_full_grant (tests + documentation of the format).
-export const consumeBridgeGrant = (dir, nonce, packetFile, now = Date.now()) => {
-  if (typeof nonce !== 'string' || !/^[0-9a-f]{48}$/.test(nonce)) return false;
-  const file = path.join(dir, 'grants', `${nonce}.json`);
-  const g = readJsonFile(file, null);
-  fs.rmSync(file, { force: true });
-  return Boolean(g && g.expiresAt > now && g.sha256 === sha256File(packetFile));
 };
 
 // ---- v1.7.1: the office UI token survives restarts -------------------------------------------------------------

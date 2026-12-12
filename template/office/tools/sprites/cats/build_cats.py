@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+import cat_motion as motion
 
 ROOT = Path(__file__).resolve().parent
 SIZE = 32
@@ -28,19 +31,29 @@ WHITE = '#fff0de'
 SPARK = '#fff0b1'
 
 LEGACY = [
-    ('idle', 4, 4, True), ('type', 4, 9, True), ('think', 4, 3, True),
-    ('eureka', 4, 8, False), ('talk', 4, 8, True), ('walk_down', 4, 8, True),
-    ('walk_up', 4, 8, True), ('walk_side', 4, 8, True), ('carry_side', 4, 8, True),
-    ('raise_paw', 2, 3, True), ('sleep', 4, 3, True), ('celebrate', 6, 9, False),
-    ('exhausted', 4, 3, False), ('error', 2, 7, False), ('sit_sofa', 2, 2, True),
+    ('idle', 4, 4, True), ('type', 8, 9, True), ('think', 4, 3, True),
+    ('eureka', 6, 8, False), ('talk', 4, 8, True), ('walk_down', 8, 8, True),
+    ('walk_up', 8, 8, True), ('walk_side', 8, 8, True), ('carry_report_side', 8, 8, True),
+    ('raise_paw', 4, 5, True), ('sleep', 8, 4, True), ('celebrate', 6, 9, False),
+    ('exhausted', 4, 4, False), ('error', 4, 7, False), ('sit_sofa', 2, 2, True),
 ]
-NEW = [
-    ('sleep_bed', 4, 3, True), ('doze_desk', 4, 3, True), ('paint', 4, 5, True),
-    ('read', 4, 3, True), ('lab', 4, 4, True), ('drink', 4, 6, True),
-    ('perch', 4, 3, True), ('bench_sit', 4, 3, True), ('stretch', 6, 6, False),
-    ('deliver', 4, 6, False),
+INTERACTION_ROWS = [
+    ('sleep_bed', 8, 4, True), ('doze_desk', 8, 4, True), ('paint', 8, 7, True),
+    ('read', 8, 4, True), ('lab', 8, 6, True), ('drink', 8, 6, True),
+    ('perch', 4, 3, True), ('bench_sit', 8, 5, True), ('stretch', 6, 6, False),
+    ('deliver', 6, 6, False),
 ]
-ROWS = LEGACY + NEW
+ROWS = LEGACY + INTERACTION_ROWS + [
+    ('walk_left', 8, 8, True), ('carry_report_down', 8, 8, True),
+    ('carry_report_up', 8, 8, True), ('carry_report_left', 8, 8, True),
+]
+COLUMNS = max(count for _, count, _, _ in ROWS)
+ALIASES = {'carry_side': 'carry_report_side'}
+LOCOMOTION = {
+    'walk_down': 'down', 'walk_up': 'up', 'walk_side': 'right', 'walk_left': 'left',
+    'carry_report_side': 'right', 'carry_report_left': 'left',
+    'carry_report_down': 'down', 'carry_report_up': 'up',
+}
 
 GRAY = ('#51405c', '#79647f', '#a18ba4', '#c4adbb', '#e0c6c7')
 KITTEN_GRAY = (*GRAY[:3], '#b39db2')
@@ -131,8 +144,6 @@ SOURCE_GRIDS = {'poses': (4, 4), 'cast': (4, 3), 'gestures': (3, 2), 'shorthair'
 PROPS = ('#45527d', '#637bb0', BLUE, '#86543f', '#ba814f', PAPER, CREAM, '#bd86dc')
 SEAL_POINTS = (SEAL[0], SEAL[1], SEAL[2])
 BLACK_SPOTS = (BLACK[0], BLACK[1], BLACK[2])
-EYE_FIX_CATS = ('pool-siamese', 'pool-tuxedo')
-EYE_FIX_ROWS = ('idle', 'talk', 'walk_down', 'sleep_bed')
 FLUFF_CATS = ('angpao', 'taifoon', 'timsum')
 
 
@@ -408,6 +419,7 @@ def largest_shape(mask):
     return best
 
 
+@cache
 def load_source():
     sources = {}
     for name, (cols, rows) in SOURCE_GRIDS.items():
@@ -764,119 +776,65 @@ def native_art(raw, cat_id, pose, size, cast=False, blink=False):
     return out, mouth
 
 
-def render_pose(sources, cat_id, name, squeeze=0, head_shift=0, motion=0, blink=False):
+def pose_spec(cat_id, name):
     cat = CAST[cat_id]
-    is_cast = name == 'identity'
-    if is_cast:
-        cell = CAST_CELLS.index(cat_id)
+    if name == 'identity':
         width = 26 if cat_id == 'angpao' else min(cat.height + 2, 25)
-        pose = Pose('cast', cell, (width, cat.height), nudge=1)
-        w, h = width, cat.height
-    else:
-        pose = SHORTHAIR.get(name, POSES[name]) if cat.fluff == 0 else POSES[name]
-        width, height = pose.size
-        w = round(width * (0.70 + 0.30 * cat.body / 11))
-        h = round(height * cat.height / 26)
-    h += squeeze
-    out = Image.new('RGBA', (SIZE, SIZE))
-    left = (SIZE - w) // 2 + pose.nudge
-    top = ANCHOR[1] - h
-    art, local_mouth = native_art(sources[pose.source, pose.cell], cat_id, pose, (w, h), is_cast, blink)
+        return Pose('cast', CAST_CELLS.index(cat_id), (width, cat.height), nudge=1), width, cat.height
+    pose = SHORTHAIR.get(name, POSES[name]) if cat.fluff == 0 else POSES[name]
+    width, height = pose.size
+    return pose, round(width * (.70 + .30 * cat.body / 11)), round(height * cat.height / 26)
+
+
+@cache
+def base_pose(cat_id, name, blink=False):
+    pose, w, h = pose_spec(cat_id, name)
+    left = (SIZE-w)//2 + pose.nudge
+    top = ANCHOR[1]-h
+    art, local_mouth = native_art(load_source()[pose.source, pose.cell], cat_id, pose,
+                                  (w, h), name == 'identity', blink)
+    out = motion.tile()
     out.alpha_composite(art, (left, top))
-    mouth = None
-    if local_mouth:
-        mouth = (left + local_mouth[0], top + local_mouth[1])
-    if head_shift:
-        # Shear upper body by one pixel over the frame cycle while the base stays planted.
-        out = Image.frombytes('RGBA', out.size, b''.join(
-            out.crop((0, y, SIZE, y + 1)).transform((SIZE, 1), Image.Transform.AFFINE,
-                (1, 0, -head_shift if y < top + h // 2 else 0, 0, 1, 0), NEAREST).tobytes()
-            for y in range(SIZE)
-        ))
-        if mouth and mouth[1] < top + h // 2:
-            mouth = (mouth[0] + head_shift, mouth[1])
-    draw = ImageDraw.Draw(out)
-    if cat.mark == 'coon' and not is_cast and name in ('front', 'wave', 'think', 'read', 'cheer', 'type'):
-        for x in (left + w // 5, left + w * 3 // 5):
-            draw.line((x - 1, top - 1, x + 1, top + 2), INK)
-    if name in ('type', 'read'):
-        work_prop(draw, cat, name, motion, left, w, h - squeeze)
-    if name == 'report':
-        lift_report(out, left, top, w, h, motion)
-        # The moving forearm overlaps the lower face in the flattened atlas.
-        paint_features(out, cat, (), mouth, 1, False, lambda x, y: (x, y))
+    mouth = (left+local_mouth[0], top+local_mouth[1]) if local_mouth else None
     return out, mouth
 
 
-def work_prop(draw, cat, pose, phase, left, width, height):
-    if cat.mark == 'siamese':
-        shade, fur = SEAL[0:2]
-    elif cat.mark == 'tux':
-        shade, fur = BLACK[4], WHITE
-    elif cat.mark == 'ginger_white':
-        shade, fur = CREAM, WHITE
-    elif cat.mark in ('cow', 'white'):
-        shade, fur = SNOW[3], WHITE
-    elif cat.patch:
-        shade, fur = GRAY[1:3]
+@cache
+def walking_head(cat_id, profile=False, left_profile=False):
+    name = 'side' if profile else 'front'
+    pose, w, h = pose_spec(cat_id, name)
+    image, _ = base_pose(cat_id, name)
+    x = (SIZE-w)//2 + pose.nudge
+    y = ANCHOR[1]-h
+    nominal_w, nominal_h = pose.size
+    if profile:
+        box = ((16, 0, 29, 15) if pose.source == 'shorthair' else (14, 3, 29, 18))
     else:
-        shade, fur = cat.coat[2:4]
-
-    def paw(x, y):
-        polygon(draw, [(x, y), (x+2, y), (x+3, y+1), (x+2, y+3),
-                       (x, y+3), (x-1, y+2)], shade, INK)
-        draw.line((x, y+1, x+2, y+1), fur)
-
-    if pose == 'type':
-        x0 = left + 2
-        x1 = left + width - 6
-        polygon(draw, [(x0+2, 25), (x1-2, 25), (x1, 27), (x1, 29),
-                       (x0, 29), (x0, 27)], '#45527d', INK)
-        for x in range(x0+2, x1-1, 2):
-            draw.point((x, 26), '#637bb0')
-            draw.point((x+1, 27), '#637bb0')
-        draw.line((x0+5, 28, x1-5, 28), BLUE)
-        paw(left + round(width*.32), (23, 25, 24, 22)[phase])
-        paw(left + round(width*.61), (25, 22, 23, 25)[phase])
-        return
-
-    spine = left + round(width*.46)
-    x0, x1 = spine - round(width*.30), spine + round(width*.30)
-    y = ANCHOR[1] - height + round(height*.55)
-    bottom = min(28, y+8)
-    polygon(draw, [(x0, y), (spine, y+2), (x1, y), (x1, bottom-2),
-                   (spine, bottom), (x0, bottom-2)], ROSE, INK)
-    polygon(draw, [(x0+1, y+1), (spine-1, y+3), (spine-1, bottom-2),
-                   (x0+1, bottom-3)], PAPER)
-    polygon(draw, [(spine+1, y+3), (x1-1, y+1), (x1-1, bottom-3),
-                   (spine+1, bottom-2)], CREAM)
-    draw.line((x0+2, y+3, spine-2, y+4), ROSE)
-    draw.line((spine+2, y+4, x1-2, y+3), ROSE)
-    if phase in (1, 2):
-        # The loose leaf rises from the gutter and crosses it on the next beat.
-        tip = spine + (4 if phase == 1 else -4)
-        polygon(draw, [(spine, y+2), (tip, y-3), (tip, y+2),
-                       (spine, bottom-1)], WHITE, INK)
-    paw(x0, bottom-4)
-    paw(x1-2-(2 if phase in (1, 2) else 0), bottom-(5 if phase == 1 else 4))
-
-
-def lift_report(image, left, top, width, height, phase):
-    # Raise the extended forearm into the handoff. Keep the head and feet planted.
-    shoulder = left + round(width*.48)
-    hand = left + round(width*.74)
-    paper_bottom = top + round((height-1)*.60)
-    desk_top = 15  # Boss-desk top relative to the deliver frame's origin.
-    rise = paper_bottom - desk_top + (phase == 2)
-    for x in range(shoulder+1, min(SIZE, left+width)):
-        offset = round(rise * min(1, (x-shoulder)/(hand-shoulder)))
-        # The upper part of the cutout is the cat's face at these columns.
-        start = top + round((height-1)*.40) if x < left + round(width*.63) else 0
-        box = (x, start, x+1, ANCHOR[1]-4)
-        column = image.crop(box)
-        image.paste((0, 0, 0, 0), box)
-        image.alpha_composite(column, (x, start-offset))
-
+        box = (1, 0, 19, 15)
+    a, b, c, d = box
+    head = image.crop((x+round(a*w/nominal_w), y+round(b*h/nominal_h),
+                       x+round(c*w/nominal_w), y+round(d*h/nominal_h)))
+    draw = ImageDraw.Draw(head)
+    draw.point((0, head.height-1), (0, 0, 0, 0))
+    draw.point((head.width-1, head.height-1), (0, 0, 0, 0))
+    cat = CAST[cat_id]
+    recolor = {}
+    if left_profile and cat.eyes[0] != cat.eyes[1]:
+        recolor[(*rgb(cat.eyes[0]), 255)] = (*rgb(cat.eyes[1]), 255)
+    if profile and cat.patch and not left_profile:
+        # The cream mouth corner belongs to the left cheek.
+        recolor[(*rgb(WHITE), 255)] = (*rgb(cat.coat[3]), 255)
+    if recolor:
+        pixels = head.load()
+        for yy in range(head.height):
+            for xx in range(head.width):
+                color = pixels[xx, yy]
+                if color in recolor:
+                    pixels[xx, yy] = recolor[color]
+    if left_profile and cat.mark == 'cow':
+        x0 = head.width*2//5
+        draw.line((x0, 3, x0+2, 4, x0+1, 5), BLACK[1])
+    return head
 
 def expression(image, mouth, kind):
     if not mouth:
@@ -894,115 +852,84 @@ def gleam(draw, x, y, color=GOLD):
     draw.line((x, y - 1, x, y + 1), color)
 
 
-def walking(image, direction, phase):
-    # Track the leading paw from one down-contact to the next without
-    # horizontally shifting the whole cutout or moving the ground line.
-    left, top, right, _ = image.getbbox()
-    if phase == 0:
-        return image
-    start = ANCHOR[1] - 5
-    out = image.copy()
-    out.paste((0, 0, 0, 0), (0, start, SIZE, ANCHOR[1]))
-    band_image = image.crop((0, start, SIZE, ANCHOR[1]))
-    if direction in ('down', 'up') and phase in (2, 3):
-        center = (left + right) // 2
-        extent = min(center, SIZE - center, max(center - left, right - center))
-        box = (center - extent, 0, center + extent, band_image.height)
-        band_image.paste(band_image.crop(box).transpose(Image.Transpose.FLIP_LEFT_RIGHT), box[:2])
-        shift = int(phase == 3) * -1
-    else:
-        shift = (0, 1, 0, -1)[phase]
-    out.alpha_composite(band_image, (shift, start))
-    return out
+def seated_gesture(image, cat, mouth, reach, *, both=False, point=False):
+    if not reach or not mouth:
+        return
+    x, y = mouth
+    draw = ImageDraw.Draw(image)
+    motion.paw(draw, (x+4, min(26, y+8)), (x+5+int(point), y+6-reach), cat)
+    if both:
+        motion.paw(draw, (x-4, min(26, y+8)), (x-6, y+6-reach), cat)
 
 
-def frame(sources, cat_id, action, index):
-    patterns = {
-        'idle': ('identity',) * 4,
-        'type': ('type',) * 4,
-        'think': ('front', 'think', 'think', 'think'),
-        'eureka': ('think', 'wave', 'cheer', 'front'),
-        'talk': ('front', 'front', 'wave', 'front'),
-        'walk_down': ('down',) * 4,
-        'walk_up': ('up',) * 4,
-        'walk_side': ('side', 'stride', 'stride', 'side'),
-        'carry_side': ('carry',) * 4,
-        'raise_paw': ('front', 'wave'),
-        'sleep': ('curl',) * 4,
-        'celebrate': ('front', 'wave', 'cheer', 'cheer', 'wave', 'front'),
-        'exhausted': ('front', 'lab', 'tired', 'tired'),
-        'error': ('front', 'wave'),
-        'sit_sofa': ('identity',) * 2,
-        'sleep_bed': ('curl',) * 4,
-        'doze_desk': ('doze',) * 4,
-        'paint': ('paint',) * 4,
-        'read': ('read',) * 4,
-        'lab': ('lab',) * 4,
-        'drink': ('cup',) * 4,
-        'perch': ('loaf',) * 4,
-        'bench_sit': ('identity',) * 4,
-        'stretch': ('curl', 'loaf', 'stretch', 'stretch', 'lab', 'identity'),
-        'deliver': ('carry', 'report', 'report', 'side'),
-    }
-    squeeze = 0
-    head_shift = 0
-    if action in ('sleep', 'sleep_bed', 'doze_desk', 'perch', 'drink', 'lab'):
-        squeeze = (0, 1, 1, 0)[index]
-    elif action in ('idle', 'bench_sit'):
-        squeeze = (0, 1, 0, 0)[index]
-    elif action == 'stretch':
-        squeeze = (0, -1, -2, 0, 0, 0)[index]
-    elif action in ('eureka', 'celebrate', 'error', 'walk_down', 'walk_up', 'walk_side', 'carry_side'):
-        squeeze = (0, 0, 1, 0, 0, 0)[index]
+def frame(cat_id, action, index):
+    cat = CAST[cat_id]
+    if action in LOCOMOTION:
+        direction = LOCOMOTION[action]
+        head = walking_head(cat_id, profile=direction in ('right', 'left'),
+                            left_profile=direction == 'left')
+        return motion.walk(cat, head, direction, index, carry=action.startswith('carry'))
     if action == 'type':
-        squeeze = (0, -2, -1, -2)[index]
-        head_shift = (0, -1, 0, 1)[index]
-    elif action == 'read':
-        squeeze = (0, -1, -2, 0)[index]
-        head_shift = (-1, 0, 1, 0)[index]
-    elif action in ('think', 'talk', 'drink'):
-        head_shift = (0, -1, 0, 1)[index]
-    if action in ('idle', 'bench_sit', 'lab') and index == 2:
-        head_shift = 1
-    blink = action in ('idle', 'sit_sofa', 'bench_sit', 'read', 'perch') and index == (
-        1 if action == 'sit_sofa' else 3
-    )
-    out, mouth = render_pose(sources, cat_id, patterns[action][index], squeeze, head_shift, index,
-                             blink=blink)
-    if action in ('walk_down', 'walk_up', 'walk_side', 'carry_side'):
-        out = walking(out, action.rsplit('_', 1)[-1], index)
-    draw = ImageDraw.Draw(out)
-    if action in ('talk', 'celebrate', 'eureka', 'error') and index in (1, 2, 3):
-        expression(out, mouth, 'talk' if action == 'talk' else 'surprise')
-    if action == 'doze_desk':
-        x, y = (22, 9 - index * 2)
-        draw.line([(x, y), (x + 2, y), (x, y + 2), (x + 2, y + 2)], BLUE)
-        if index > 1:
-            draw.line([(x + 4, y - 2), (x + 7, y - 2), (x + 4, y + 1), (x + 7, y + 1)], CREAM)
-    if action in ('eureka', 'celebrate') and index in (1, 2, 3):
-        gleam(draw, 4 + index, 6 + (index % 2), GOLD)
-        gleam(draw, 27 - index, 7 - (index % 2), SPARK)
-    if action == 'error':
-        x, y = (26 - index, 6)
-        draw.line((x, y, x, y + 3), PINK)
-        draw.point((x, y + 5), CREAM)
-    if action == 'drink' and mouth and index in (1, 2):
-        x, y = mouth
-        draw.line((x, y + 2, x, y + 3), PINK)
-        draw.point((x + 4, y + 5 - index), BLUE)
-    if action == 'paint':
-        # Articulate the brush from the paw with a one-pixel sweep at the tip.
-        left, _, right, _ = out.getbbox()
-        pivot = left + max(3, round((right - left) * .17))
-        shift = (0, -1, -2, 1)[index]
-        for x in range(left, pivot):
-            dy = round(shift * (pivot - x) / (pivot - left))
-            if dy:
-                strip = out.crop((x, 0, x + 1, SIZE))
-                out.paste((0, 0, 0, 0), (x, 0, x + 1, SIZE))
-                out.alpha_composite(strip, (x, dy))
-    return out
+        return motion.typing(cat, index)
 
+    pose = {
+        'idle': 'identity', 'sit_sofa': 'identity', 'sleep': 'curl', 'sleep_bed': 'curl',
+        'doze_desk': 'doze', 'paint': 'paint', 'drink': 'cup', 'perch': 'loaf',
+        'stretch': 'stretch', 'deliver': 'side',
+    }.get(action, 'front')
+    blink = {
+        'idle': (3,), 'sit_sofa': (1,), 'perch': (3,), 'bench_sit': (5,),
+        'read': (3,), 'lab': (4,), 'think': (2,), 'exhausted': (2, 3),
+    }.get(action, ())
+    original, mouth = base_pose(cat_id, pose, index in blink)
+    out = original.copy()
+
+    if action == 'read':
+        return motion.book(out, cat, index)
+    if action == 'paint':
+        return motion.painting(out, index)
+    if action == 'lab':
+        return motion.inspecting(out, cat, index)
+    if action == 'bench_sit':
+        return motion.bench(cat, out, index)
+    if action == 'deliver':
+        return motion.delivery(out, cat, index)
+    if action == 'stretch':
+        return motion.stretch(out, index)
+    if action == 'exhausted':
+        return motion.slump(out, (0, 2, 5, 7)[index])
+    if action in ('sleep', 'sleep_bed', 'doze_desk', 'drink'):
+        out = motion.sleep_breath(out, index)
+
+    draw = ImageDraw.Draw(out)
+    if action == 'think':
+        seated_gesture(out, cat, mouth, (2, 3, 3, 2)[index])
+    if action == 'raise_paw':
+        seated_gesture(out, cat, mouth, (1, 3, 4, 3)[index], point=True)
+    if action == 'talk' and index in (1, 2):
+        expression(out, mouth, 'talk')
+        seated_gesture(out, cat, mouth, index)
+    if action == 'doze_desk':
+        x, y = 23, 11-index//2
+        draw.line([(x, y), (x+2, y), (x, y+2), (x+2, y+2)], BLUE)
+        if index in (3, 4, 5):
+            draw.line([(x+4, y-2), (x+7, y-2), (x+4, y+1), (x+7, y+1)], CREAM)
+    if action in ('eureka', 'celebrate'):
+        reach = (0, 2, 5, 4, 2, 0)[index]
+        seated_gesture(out, cat, mouth, reach, both=action == 'celebrate')
+        if reach and index < 3:
+            expression(out, mouth, 'surprise')
+            gleam(draw, 4+index, 6+index%2, GOLD)
+            gleam(draw, 27-index, 7-index%2, SPARK)
+    if action == 'error' and index in (1, 2):
+        x, y = 27, 6
+        expression(out, mouth, 'surprise')
+        draw.line((x, y, x, y+3), PINK)
+        draw.point((x, y+5), CREAM)
+    if action == 'drink' and mouth and index in (2, 3, 4):
+        x, y = mouth
+        draw.point((x+4, y+5-index//2), BLUE)
+    return out
 
 # Offsets measured from sheets.json's furniture anchor to the cat anchor.
 # Foreground bands cover the sprite at seat and basket edges where applicable.
@@ -1042,6 +969,7 @@ def manifest():
         name: {'row': row, 'frames': count, 'fps': fps, 'loop': loop}
         for row, (name, count, fps, loop) in enumerate(ROWS)
     }
+    anims.update({old: anims[new] for old, new in ALIASES.items()})
     data = {'frame': {'w': SIZE, 'h': SIZE}, 'scale': 3,
             'anchor': dict(zip(('x', 'y'), ANCHOR)), 'anims': anims,
             'characters': {}, 'pool': {}, 'interactions': {}}
@@ -1085,12 +1013,12 @@ def cover(draw, title, subtitle):
 
 def contact_sheet(frames):
     slot = SIZE * 3
-    columns, step_x, step_y = 4, slot * 6 + 14, slot + 8
+    columns, step_x, step_y = 4, slot * COLUMNS + 14, slot + 8
     left, section = 158, 55 + step_y * len(ROWS) + 25
     groups = (len(CAST) + columns - 1) // columns
     image = Image.new('RGB', (left + step_x * columns + 26, 111 + groups * section), NIGHT)
     draw = ImageDraw.Draw(image)
-    cover(draw, 'Agent Office   /   Cat sprite sheets', '11 cats     •     25 animations     •     32 px cells at 3×')
+    cover(draw, 'Agent Office   /   Cat sprite sheets', f'{len(CAST)} cats     •     {len(ROWS)} animations     •     32 px cells at 3×')
     for group in range(groups):
         selected = list(CAST)[group * columns:(group + 1) * columns]
         top = 111 + group * section
@@ -1174,180 +1102,78 @@ def furniture_scene(furniture, action, sprite, index, recipient=None):
 
 
 def interaction_preview(frames, furniture):
-    # Six frame slots are reserved for stretch. Other cards use four slots.
-    width, card_step, cell = 2215, 271, 208
-    image = Image.new('RGB', (width, 108 + card_step * 5 + 14), NIGHT)
+    cell, step, inset = 156, 164, 28
+    width = inset*2 + COLUMNS*step
+    image = Image.new('RGB', (width, 102+len(INTERACTION_ROWS)*180), NIGHT)
     draw = ImageDraw.Draw(image)
     cover(draw, 'Agent Office   /   Furniture interactions',
-          'Native cat and furniture sprites shown at 2×     •     Read each sequence from left to right')
-    for i, (action, count, _, _) in enumerate(NEW):
-        col, row = i % 2, i // 2
-        x, y = 28 + col * 914, 107 + row * card_step
-        if action == 'deliver':
-            x += 396
-        draw.line((x, y, x + (count * (cell + 5)) - 5, y), '#394563')
+          'Legacy furniture registration   •   Frames run left to right')
+    for i, (action, count, _, _) in enumerate(INTERACTION_ROWS):
+        y = 100+i*180
         cat_id = DEMO_CAST[action]
         item = INTERACTIONS[action][0].replace('_', ' ')
-        draw.text((x, y + 12), action, font=font(23, True), fill=CREAM)
-        draw.text((x, y + 44), f'{cat_id}   /   {item}', font=font(15), fill='#a5b3d2')
+        draw.text((inset, y), f'{action}   /   {item}   /   {cat_id}', font=font(20), fill=CREAM)
         for j, sprite in enumerate(frames[cat_id][action]):
-            recipient = frames['angpao']['idle'][j] if action == 'deliver' else None
-            tile = furniture_scene(furniture, action, sprite, j, recipient).resize((cell, 150), NEAREST)
-            tile_x = x + j * (cell + 5)
-            image.paste(tile, (tile_x, y + 80))
-            draw.text((tile_x, y + 240), f'{j + 1:02}', font=font(13), fill='#9aaac7')
+            recipient = frames['angpao']['idle'][j%4] if action == 'deliver' else None
+            scene = furniture_scene(furniture, action, sprite, j, recipient)
+            tile = scene.resize((cell, 112), NEAREST)
+            x = inset+j*step
+            image.paste(tile, (x, y+31))
+            draw.text((x, y+150), f'{j+1:02}', font=font(13), fill='#9aaac7')
     return image
 
 
-def eye_fix_preview(frames):
-    # Frozen crops from the approved sheets, before the eye recoloring fix.
-    before = Image.open(ROOT / 'source' / 'eyes-before.png').convert('RGBA')
-    slot = SIZE * 6
-    left, gap = 140, 24
-    group_width = 4 * slot
-    right = left + group_width + gap
-    row_step = slot + 12
-    section = 72 + len(EYE_FIX_ROWS) * row_step
-    image = Image.new('RGB', (right + group_width + 28, 104 + len(EYE_FIX_CATS) * section + 12), NIGHT)
-    draw = ImageDraw.Draw(image)
-    cover(draw, 'Cat eye fix', '32 px sprites at 6×   •   Frames run left to right')
-    for cat_index, cat_id in enumerate(EYE_FIX_CATS):
-        top = 104 + cat_index * section
-        draw.text((28, top), cat_id, fill=CREAM, font=font(22, True))
-        for x, label in ((left, 'Before'), (right, 'After')):
-            draw.text((x, top + 35), label, fill=CREAM, font=font(17, True))
-        for row, name in enumerate(EYE_FIX_ROWS):
-            y = top + 68 + row * row_step
-            draw.text((28, y + 18), name, fill=CREAM, font=font(16))
-            before_y = (cat_index * len(EYE_FIX_ROWS) + row) * SIZE
-            for i, after in enumerate(frames[cat_id][name]):
-                old = before.crop((i * SIZE, before_y, (i + 1) * SIZE, before_y + SIZE))
-                for start, sprite in ((left, old), (right, after)):
-                    x = start + i * slot
-                    draw.rectangle((x, y, x + slot - 2, y + slot - 1), fill=PANEL)
-                    zoom = sprite.resize((slot, slot), NEAREST)
-                    image.paste(zoom, (x, y), zoom)
-    return image
-
-
-def consistency_preview(frames):
-    # Frame one of every row from the approved pre-fix build, in sheet order.
-    before = Image.open(ROOT / 'source' / 'consistency-before.png').convert('RGBA')
-    assert before.size == (len(ROWS) * SIZE, len(CAST) * SIZE)
-    slot = SIZE * 4
-    left, pitch, pair_height = 108, slot + 4, 2 * slot + 76
-    image = Image.new('RGB', (left + len(ROWS) * pitch + 24,
-                              104 + len(CAST) * pair_height + 12), NIGHT)
-    draw = ImageDraw.Draw(image)
-    cover(draw, 'Cat coat consistency', 'First frame of every animation at 4×')
-    cat_font, row_font, label_font = font(21, True), font(14), font(14, True)
-    for cat_index, (cat_id, anims) in enumerate(frames.items()):
-        top = 104 + cat_index * pair_height
-        draw.text((28, top), cat_id, fill=CREAM, font=cat_font)
-        for row, (name, _, _, _) in enumerate(ROWS):
-            x = left + row * pitch
-            draw.text((x + 6, top + 30), name, fill=CREAM, font=row_font)
-            y0 = cat_index * SIZE
-            old = before.crop((row * SIZE, y0, (row + 1) * SIZE, y0 + SIZE))
-            for offset, sprite in enumerate((old, anims[name][0])):
-                y = top + 51 + offset * (slot + 4)
-                draw.rectangle((x, y, x + slot - 1, y + slot - 1), fill=PANEL)
-                zoom = sprite.resize((slot, slot), NEAREST)
-                image.paste(zoom, (x, y), zoom)
-        for offset, label in enumerate(('Before', 'After')):
-            draw.text((28, top + 51 + offset * (slot + 4) + 53), label,
-                      fill=CREAM, font=label_font)
-    return image
-
-
-def fluff_preview(frames):
-    original = Image.open(ROOT / 'source' / 'consistency-before.png').convert('RGBA')
-    previous = Image.open(ROOT / 'source' / 'fluff-before.png').convert('RGBA')
-    assert previous.size == (len(ROWS) * SIZE, len(FLUFF_CATS) * SIZE)
-    slot = SIZE * 4
-    left, pitch, section = 168, slot + 4, 3 * (slot + 4) + 68
-    image = Image.new('RGB', (left + len(ROWS) * pitch + 24,
-                              104 + len(FLUFF_CATS) * section + 12), NIGHT)
-    draw = ImageDraw.Draw(image)
-    cover(draw, 'Persian × Thai coat restoration', 'First frame of every animation at 4×')
-    cat_font, row_font, label_font = font(21, True), font(14), font(14, True)
-    for cat_index, cat_id in enumerate(FLUFF_CATS):
-        top = 104 + cat_index * section
-        draw.text((28, top), cat_id, fill=CREAM, font=cat_font)
-        for version, label in enumerate(('Original', 'After consistency', 'Now')):
-            y = top + 51 + version * pitch + 53
-            draw.text((28, y), label, fill=CREAM, font=label_font)
-        for row, (name, _, _, _) in enumerate(ROWS):
-            x = left + row * pitch
-            draw.text((x + 6, top + 30), name, fill=CREAM, font=row_font)
-            original_y = CAST_CELLS.index(cat_id) * SIZE
-            previous_y = cat_index * SIZE
-            sprites = (original.crop((row * SIZE, original_y, (row + 1) * SIZE, original_y + SIZE)),
-                       previous.crop((row * SIZE, previous_y, (row + 1) * SIZE, previous_y + SIZE)),
-                       frames[cat_id][name][0])
-            for version, sprite in enumerate(sprites):
-                y = top + 51 + version * pitch
-                draw.rectangle((x, y, x + slot - 1, y + slot - 1), fill=PANEL)
-                zoom = sprite.resize((slot, slot), NEAREST)
-                image.paste(zoom, (x, y), zoom)
-    return image
-
-
-def verify(frames, sheet):
-    assert sheet.size == (192, 800)
+def verify(cat_id, frames, sheet):
+    assert sheet.size == (COLUMNS*SIZE, len(ROWS)*SIZE)
     alpha = sheet.getchannel('A').histogram()
     assert alpha[0] and alpha[255] and not any(alpha[1:255])
-    assert len(sheet.getcolors(33) or range(33)) <= 32, 'Palette exceeds 32 colors'
+    assert sheet.getcolors(32) is not None, (cat_id, 'Palette exceeds 32 colors')
     for row, (action, count, _, _) in enumerate(ROWS):
         assert len(frames[action]) == count
-        for sprite in frames[action]:
-            assert sprite.getbbox() is not None
-            assert sprite.getbbox()[3] == ANCHOR[1], (action, sprite.getbbox())
-        assert sheet.crop((count * SIZE, row * SIZE, sheet.width, (row + 1) * SIZE)).getbbox() is None
+        for index, sprite in enumerate(frames[action]):
+            box = sprite.getbbox()
+            assert box and 1 <= box[0] < box[2] <= SIZE, (cat_id, action, index, box)
+            lo = ANCHOR[1]-2 if action in LOCOMOTION else ANCHOR[1]
+            assert lo <= box[3] <= ANCHOR[1], (cat_id, action, index, box)
+        assert sheet.crop((count*SIZE, row*SIZE, sheet.width, (row+1)*SIZE)).getbbox() is None
 
 
 def build(furniture_path, fluff_fix=False):
-    sources = load_source()
     frames = {}
-    sheets = {}
     for cat_id in CAST:
         if fluff_fix and cat_id not in FLUFF_CATS:
-            sheet = Image.open(ROOT / (cat_id + '.png')).convert('RGBA')
-            frames[cat_id] = {
-                name: [sheet.crop((i * SIZE, row * SIZE, (i + 1) * SIZE, (row + 1) * SIZE))
+            with Image.open(ROOT / (cat_id+'.png')) as source:
+                sheet = source.convert('RGBA')
+            rows = {
+                name: [sheet.crop((i*SIZE, row*SIZE, (i+1)*SIZE, (row+1)*SIZE))
                        for i in range(count)]
                 for row, (name, count, _, _) in enumerate(ROWS)
             }
+            verify(cat_id, rows, sheet)
+            frames[cat_id] = rows
             continue
-        rows = {name: [frame(sources, cat_id, name, i) for i in range(count)]
+        rows = {name: [frame(cat_id, name, i) for i in range(count)]
                 for name, count, _, _ in ROWS}
-        sheet = Image.new('RGBA', (6 * SIZE, SIZE * len(ROWS)))
+        sheet = Image.new('RGBA', (COLUMNS*SIZE, SIZE*len(ROWS)))
         for row, (name, _, _, _) in enumerate(ROWS):
             for col, sprite in enumerate(rows[name]):
-                sheet.alpha_composite(sprite, (col * SIZE, row * SIZE))
-        verify(rows, sheet)
-        sheets[cat_id] = sheet
+                sheet.alpha_composite(sprite, (col*SIZE, row*SIZE))
+        verify(cat_id, rows, sheet)
+        sheet.save(ROOT / (cat_id+'.png'), optimize=True)
         frames[cat_id] = rows
-    previews = {
-        'CATS-PREVIEW.png': contact_sheet(frames),
-        'INTERACT-PREVIEW.png': interaction_preview(frames, Furniture(furniture_path)),
-        'FLUFF-FIX.png': fluff_preview(frames),
-    }
     if not fluff_fix:
-        (ROOT / 'cats.json').write_text(json.dumps(manifest(), indent=2) + '\n')
-        previews['CONSISTENCY-FIX.png'] = consistency_preview(frames)
-        previews['EYES-FIX.png'] = eye_fix_preview(frames)
-    for cat_id, sheet in sheets.items():
-        sheet.save(ROOT / (cat_id + '.png'), optimize=True)
-    for name, preview in previews.items():
-        preview.save(ROOT / name, optimize=True)
+        (ROOT / 'cats.json').write_text(json.dumps(manifest(), indent=2)+'\n')
+    contact_sheet(frames).save(ROOT / 'CATS-PREVIEW.png', optimize=True)
+    interaction_preview(frames, Furniture(furniture_path)).save(ROOT / 'INTERACT-PREVIEW.png', optimize=True)
+    print(f'{len(frames)} cats · {len(ROWS)} physical rows · {sum(row[1] for row in ROWS)} frames per cat · '
+          f'{COLUMNS*SIZE}×{len(ROWS)*SIZE} sheets')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--furniture-dir', type=Path, default=ROOT.parent / 'sheets',
+    parser.add_argument('--furniture-dir', type=Path, default=ROOT.parent / 'world',
                         help='Directory with approved furniture sheets and sheets.json')
     parser.add_argument('--fluff-fix', action='store_true',
-                        help='Rebuild only the three gray cats and their current previews')
+                        help='Rebuild only the three gray cats and refresh the current previews')
     args = parser.parse_args()
     build(args.furniture_dir, fluff_fix=args.fluff_fix)

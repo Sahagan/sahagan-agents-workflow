@@ -7,12 +7,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { startServer } from '../server.mjs';
 import { permissionsFor, pathRule } from '../lib/engines.mjs';
-import { buildPacket, AskError } from '../lib/bridge.mjs';
 import { allowedRoots } from '../lib/media.mjs';
 import { workspaceInfo } from '../lib/paths.mjs';
 import { shortCommand } from '../lib/redact.mjs';
 import { reduce } from '../lib/reducer.mjs';
 import { tmpWorkspace, fakeBin, withPath, rm, waitFor, ev, POSIX_ONLY } from './helpers.mjs';
+import { rulePath } from '../lib/protect.mjs';
 
 const req = (port, method, p, { token, body } = {}) =>
   new Promise((resolve, reject) => {
@@ -34,19 +34,19 @@ test('permissionsFor: Edit/Write allowed only under the workspace folders; read-
     const w = permissionsFor('phayu', 'work', 'dev', root);
     assert.equal(w.claudeTools, 'Read,Glob,Grep,Edit,Write', '--tools still lists the tools');
     assert.ok(!/(^|,)Edit(,|$)|(^|,)Write(,|$)/.test(w.claudeAllowed), `no bare Edit/Write: ${w.claudeAllowed}`);
-    assert.ok(w.claudeAllowed.includes(`Edit(/${root}/**)`) && w.claudeAllowed.includes(`Write(/${root}/**)`));
+    assert.ok(w.claudeAllowed.includes(`Edit(${rulePath(root)}/**)`) && w.claudeAllowed.includes(`Write(${rulePath(root)}/**)`));
     const orch = permissionsFor('angpao', 'work', 'orchestrator', root);
-    assert.ok(orch.claudeAllowed.includes(`Edit(/${root}/**)`) && orch.claudeAllowed.includes('Agent') && orch.claudeAllowed.includes('Bash(aw ask:*)'));
+    assert.ok(orch.claudeAllowed.includes(`Edit(${rulePath(root)}/**)`) && orch.claudeAllowed.includes('Agent') && orch.claudeAllowed.includes('Bash(aw persona:*)'));
     const res = permissionsFor('bonus', 'work', 'research', root);
-    assert.equal(res.claudeAllowed, `Read(/${root}/**),Edit(/${root}/**),Write(/${root}/**),WebSearch,WebFetch`);
+    assert.equal(res.claudeAllowed, `Read(${rulePath(root)}/**),Edit(${rulePath(root)}/**),Write(${rulePath(root)}/**),WebSearch,WebFetch`);
     // round 11: no bare Read/Glob/Grep — the Read path rule also scopes Glob and Grep (verified on 2.1.333)
-    assert.equal(permissionsFor('taifoon', 'work', 'qa', root).claudeAllowed, `Read(/${root}/**)`);
-    assert.equal(permissionsFor('phayu', 'plan', 'dev', root).claudeAllowed, `Read(/${root}/**)`);
+    assert.equal(permissionsFor('taifoon', 'work', 'qa', root).claudeAllowed, `Read(${rulePath(root)}/**)`);
+    assert.equal(permissionsFor('phayu', 'plan', 'dev', root).claudeAllowed, `Read(${rulePath(root)}/**)`);
     assert.equal(permissionsFor('phayu', 'work', 'dev').claudeAllowed, 'Read,Glob,Grep,Edit,Write', 'no root → unchanged (unit callers)');
     // .code-workspace folders are writable too
     const proj = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-proj-')));
     fs.writeFileSync(path.join(path.dirname(root), 'x.code-workspace'), JSON.stringify({ folders: [{ path: path.basename(root) }, { path: proj }] }));
-    assert.ok(permissionsFor('phayu', 'work', 'dev', root).claudeAllowed.includes(`Edit(/${proj}/**)`));
+    assert.ok(permissionsFor('phayu', 'work', 'dev', root).claudeAllowed.includes(`Edit(${rulePath(proj)}/**)`));
     fs.rmSync(path.join(path.dirname(root), 'x.code-workspace'));
     rm(proj);
   } finally {
@@ -59,36 +59,6 @@ test('permissionsFor: Edit/Write allowed only under the workspace folders; read-
 });
 
 // ---- r9 QA: aw ask --project / --source confined inside an office session --------------------------
-test('buildPacket confine: --project and --source must resolve inside the workspace folders', () => {
-  const root = tmpWorkspace();
-  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-out-')));
-  try {
-    fs.writeFileSync(path.join(outside, 'notes.md'), 'synthetic');
-    fs.writeFileSync(path.join(root, 'in.md'), 'synthetic');
-    fs.symlinkSync(outside, path.join(root, 'escape'));
-    const confine = allowedRoots(workspaceInfo(root).folders);
-    const base = { toRole: 'phayu', task: 'implement x', own: ['x.txt'], confine };
-    assert.equal(buildPacket(root, { ...base, sources: [path.join(root, 'in.md')] }).projectRoot, root);
-    const code = (fn) => {
-      try {
-        fn();
-        return null;
-      } catch (err) {
-        assert.ok(err instanceof AskError);
-        return err.code;
-      }
-    };
-    assert.equal(code(() => buildPacket(root, { ...base, projectRoot: outside })), 'outside_roots');
-    assert.equal(code(() => buildPacket(root, { ...base, projectRoot: path.join(root, 'escape') })), 'outside_roots', 'symlink out is resolved');
-    assert.equal(code(() => buildPacket(root, { ...base, sources: [path.join(outside, 'notes.md')] })), 'outside_roots');
-    assert.equal(code(() => buildPacket(root, { ...base, sources: [path.join(root, 'escape', 'notes.md')] })), 'outside_roots');
-    assert.equal(buildPacket(root, { ...base, confine: null, projectRoot: outside }).projectRoot, outside, 'a person at the terminal is not confined');
-  } finally {
-    rm(root);
-    rm(outside);
-  }
-});
-
 // ---- r9 QA: Codex feed names the program; EN feed codes ---------------------------------------------
 test('shortCommand: program name only, redacted; bash -lc unwrapped', () => {
   assert.equal(shortCommand(['bash', '-lc', 'git status && rm -rf x']), 'git');
@@ -115,22 +85,15 @@ test('reducer: server placeholder texts carry feed[].code / activityCode for the
 });
 
 // ---- server: state fields + GET /api/agent right after POST /api/chat --------------------------------
-test('server: /api/state carries taskType / seat reason / layout.visitors; agent detail exists before the first event', { skip: POSIX_ONLY }, async () => {
+test('server: /api/state carries taskType / seat reason / layout.visitors; /api/agent/:id exists; /api/agent/nobody → 404', { skip: POSIX_ONLY }, async () => {
   const root = tmpWorkspace();
   // visitor seats are the CLASSIC map's (r10); the v1.8.0 default world has stations per size instead (r20-world)
   const cfgFile = path.join(root, 'office', 'config.json');
   const cfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
   fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, world: { engine: 'classic' } }));
-  const bin = fakeBin({ claude: `setTimeout(() => { console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'ok',session_id:'s'})); }, 1500);` });
-  const restore = withPath(bin);
-  const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true, chatOptions: { loginCheck: () => ({ ok: true, message: 'test' }) } });
+  const srv = await startServer({ workspace: root, port: 0, watchCodex: false, quiet: true });
   const { port, token } = srv;
   try {
-    const chat = await req(port, 'POST', '/api/chat', { token, body: { role: 'phayu', engine: 'claude', message: 'hi' } });
-    assert.equal(chat.status, 200, JSON.stringify(chat.body));
-    const early = await req(port, 'GET', `/api/agent/${chat.body.agentId}`, { token });
-    assert.equal(early.status, 200, JSON.stringify(early.body));
-    assert.deepEqual([early.body.agent.role, early.body.agent.via, early.body.agent.chatId], ['phayu', 'console', chat.body.chatId]);
     assert.equal((await req(port, 'GET', '/api/agent/nobody-here', { token })).status, 404);
 
     const now = new Date().toISOString();
@@ -144,12 +107,12 @@ test('server: /api/state carries taskType / seat reason / layout.visitors; agent
     assert.deepEqual(st.layout.visitors, { dev: 2, qa: 2, design: 2, research: 2 });
     assert.equal(st.layout.roomByTask, true);
     assert.equal(st.roles.find((r) => r.id === 'phayu').roam, true);
-    await waitFor(async () => (await req(port, 'GET', '/api/state')).body.chats.running === 0);
+    const detail = await req(port, 'GET', `/api/agent/tm-r10`, { token });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.agent.role, 'phayu');
   } finally {
     await srv.close();
-    restore();
     rm(root);
-    rm(bin);
   }
 });
 

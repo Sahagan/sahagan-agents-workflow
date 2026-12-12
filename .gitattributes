@@ -1,0 +1,13 @@
+# Keep text files LF on every OS: Windows runners check out CRLF by default (autocrlf), which breaks
+# shebang scripts, byte-exact fixtures and hashes of template files.
+* text=auto eol=lf
+*.png binary
+*.ttf binary
+*.otf binary
+*.ttc binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.ico binary
+*.jpg binary
+*.gif binary

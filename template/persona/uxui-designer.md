@@ -80,3 +80,7 @@ Co-authored-by: Timsum UX/UI Designer
 - ห้าม ignore accessibility requirements
 - ห้าม create component ใหม่โดยไม่ตรวจว่ามีอยู่แล้ว
 - ห้าม design โดยไม่อ่าน UI/UX Pro Max Skill ก่อน
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

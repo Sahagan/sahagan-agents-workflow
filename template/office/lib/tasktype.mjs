@@ -1,7 +1,6 @@
 // Task type (round 10): which room a teammate's CURRENT task belongs in. Pure: no I/O.
 //
-//   classifyTask(text, { workMode }) → 'research' | 'dev' | 'design' | 'qa' | null
-//     - bridge workMode "review" → qa (the packet says so; no guessing)
+//   classifyTask(text) → 'research' | 'dev' | 'design' | 'qa' | null
 //     - otherwise a TH+EN keyword score over the (already redacted) brief. Action verbs weigh 2, nouns 1.
 //       No hit, or a tie at the top → null = the teammate stays in its home room.
 //   liveHint(tools) → 'research' | null
@@ -67,8 +66,7 @@ export const scoreTask = (text) => {
   return out;
 };
 
-export const classifyTask = (text, { workMode } = {}) => {
-  if (workMode === 'review') return 'qa';
+export const classifyTask = (text) => {
   const scores = scoreTask(text);
   const ranked = TASK_TYPES.map((t) => [t, scores[t]]).sort((a, b) => b[1] - a[1]);
   if (!ranked[0][1] || ranked[0][1] === ranked[1][1]) return null; // nothing, or a tie → home room

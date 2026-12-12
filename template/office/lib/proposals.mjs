@@ -124,7 +124,7 @@ export const writeHandoffProposal = (root, { to, role, by = {} }) => {
   return pid;
 };
 
-// ---- git quarantine (server after a console turn, or office/bin/git-guard.mjs after a bridge worker) -----------------
+// ---- git quarantine (server after a console turn / spawn worker) -----------------
 // One proposal per quarantined git dir + a red warning ('error' event) in the timeline.
 export const writeGitProposal = (root, { gitdir, stamp, finding = {}, by = {}, display = null }) => {
   const pid = newProposalId();

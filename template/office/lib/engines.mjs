@@ -4,7 +4,7 @@
 //  Claude Code 2.1.333: -p/--print, --output-format stream-json (needs --verbose), -r/--resume <id>,
 //    --session-id <uuid>, --tools, --allowedTools, --permission-mode (acceptEdits|auto|bypassPermissions|
 //    manual|dontAsk|plan), --strict-mcp-config, --mcp-config. Prompt is read from stdin when -p has no
-//    positional prompt (same as scripts/agent_bridge.py).
+//    positional prompt.
 //  codex-cli 0.172.0: global -a/--ask-for-approval goes BEFORE `exec`; `exec` has --json, -s/--sandbox
 //    (read-only|workspace-write|danger-full-access), -C/--cd, --skip-git-repo-check, -c key=value, and `-`
 //    = prompt from stdin. `exec resume [SESSION_ID] [PROMPT]` has --json and -c but NO --sandbox and NO -C of its own:
@@ -18,7 +18,7 @@
 //    over CLAUDE_INLINE_MAX go by path instead: the prompt names the file and `--add-dir <its folder>` lets
 //    the Read tool (in every role's tool set) open it.
 //
-// Permission sets follow the bridge's accessMode mapping (runtime-adapters.md): write roles get
+// Permission sets follow the accessMode mapping (runtime-adapters.md): write roles get
 // Read,Glob,Grep,Edit,Write / codex workspace-write; QA (taifoon) and plan mode are read-only.
 // The role → kind (orchestrator|dev|qa|ux|research) comes from the roster (lib/team.mjs).
 // Standard mode never uses danger-full-access. v1.7.0 "Full access" (access = 'full', chosen by the human per chat —
@@ -29,10 +29,10 @@
 //  - the subagent tool is named `Agent` (input { description, prompt, subagent_type }); it has to be in
 //    BOTH --tools and --allowedTools. Subagents come from .claude/agents/*.md.
 //  - `Bash(<prefix>:*)` in --allowedTools with --permission-mode dontAsk allows only commands that start with
-//    that prefix; `a && b`, `a; b` and `$(…)` were all denied. So the orchestrator gets Bash for the bridge
-//    front-end (`aw ask …` / `node office/bin/ask.mjs …`) and nothing else.
+//    that prefix; `a && b`, `a; b` and `$(…)` were all denied. The orchestrator gets Bash for the
+//    workspace command front-ends and task-log helper.
 // Codex has no tool allowlist: the orchestrator on Codex runs in the workspace-write sandbox and may call
-// `aw ask` from its shell (the bridge then runs inside that sandbox — see office/README.md for limits).
+// `aw spawn` from its shell (the child then runs inside that sandbox — see office/README.md for limits).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -47,7 +47,7 @@ const WRITE_TOOLS = 'Read,Glob,Grep,Edit,Write';
 const BUILTIN_KIND = { angpao: 'orchestrator', phayu: 'dev', taifoon: 'qa', timsum: 'ux', bonus: 'research' };
 export const LOOPBACK_WEBFETCH_DENY = ['WebFetch(domain:localhost)', 'WebFetch(domain:127.0.0.1)', 'WebFetch(domain:[::1])', 'WebFetch(domain:0.0.0.0)'];
 
-// Allowed Bash prefixes for the orchestrator (aw = the npm CLI; ask.mjs = the office copy in the workspace).
+// Allowed Bash prefixes for the orchestrator (aw = the npm CLI; the office copy of each front-end in the workspace).
 // Round 12: + `aw persona …` / `node office/bin/persona.mjs …` — inside an office session that command only ever writes
 // a proposal (the user approves it in the office), never persona or agent files. Verified on Claude Code 2.1.333
 // (dontAsk): `… && x`, `…; x`, newline, `| tee`, `> f`, `>> f`, `2> f`, `$(…)`, backticks, `VAR= …`, `env …` and
@@ -56,8 +56,10 @@ export const delegationBashRules = (root) => {
   // round 14: + `aw workspace …` — inside an office session `add` only writes a folder proposal, `remove` is refused
   // v1.7.0: + `aw handoff …` — the session-end skill runs it (step 6). Inside an office session it only writes the handoff
   // file; `continue` / `--to` only becomes a proposal card (standard) and is refused while the session is ending.
-  const rules = ['Bash(aw ask:*)', 'Bash(node office/bin/ask.mjs:*)', 'Bash(aw persona:*)', 'Bash(node office/bin/persona.mjs:*)', 'Bash(aw workspace:*)', 'Bash(node office/bin/workspace.mjs:*)', 'Bash(aw handoff:*)', 'Bash(node office/bin/handoff.mjs:*)'];
-  if (root) rules.push(...['ask', 'persona', 'workspace', 'handoff'].map((b) => `Bash(node ${path.join(root, 'office', 'bin', `${b}.mjs`)}:*)`));
+  const rules = ['Bash(aw persona:*)', 'Bash(node office/bin/persona.mjs:*)', 'Bash(aw workspace:*)', 'Bash(node office/bin/workspace.mjs:*)', 'Bash(aw handoff:*)', 'Bash(node office/bin/handoff.mjs:*)'];
+  // forward slashes: Claude's Bash runs in a POSIX shell even on Windows (Git Bash), where `C:\x\persona.mjs` would lose its
+  // backslashes; `C:/x/persona.mjs` works there and in cmd alike (the task_log rules below do the same)
+  if (root) rules.push(...['persona', 'workspace', 'handoff'].map((b) => `Bash(node ${path.join(root, 'office', 'bin', `${b}.mjs`).replace(/\\/g, '/')}:*)`));
   return rules;
 };
 
@@ -101,7 +103,7 @@ export const scopedRules = (root, access) => {
 
 export const accessFor = (role, mode = 'work', kind = BUILTIN_KIND[role] || 'dev') => (mode === 'plan' || ACCESS_BY_KIND[kind] === 'readonly' ? 'readonly' : 'write');
 
-// kind: from the roster (team.kindOf(root, role)); defaults to the built-in mapping. root: absolute ask.mjs rule.
+// kind: from the roster (team.kindOf(root, role)); defaults to the built-in mapping. root: absolute front-end rules.
 // v1.7.0 Full access — like the Claude Code extension's bypass-permissions mode. Plan mode stays plan (read-only
 // planning wins over full). Claude: --permission-mode bypassPermissions, the default tool set (no --tools /
 // --allowedTools / --disallowedTools), user + project settings, CLAUDE.md, skills and MCP load like in a terminal.
@@ -125,7 +127,15 @@ export const permissionsFor = (role, mode = 'work', kind = BUILTIN_KIND[role] ||
   // --allowedTools: with a workspace root, Read/Glob/Grep/Edit/Write become path rules (see scopedRules); without one
   // (unit tests, old callers) the bare tool names stay
   const allowed = root ? [...scopedRules(root, access), ...web].join(',') : tools;
-  const claudeAllowed = delegate ? [allowed, 'Agent', ...delegationBashRules(root)].join(',') : allowed;
+  const orchestratorTools = delegate ? ['Agent', ...delegationBashRules(root)] : [];
+  if (delegate && root) {
+    // The console can run in a sibling repository, so allow only the installed script's absolute path.
+    const taskLog = path.join(root, 'scripts', 'task_log.py').replace(/\\/g, '/');
+    if (!/[,()*]/.test(taskLog)) {
+      orchestratorTools.push(`Bash(python3 ${taskLog}:*)`, `Bash(python ${taskLog}:*)`);
+    }
+  }
+  const claudeAllowed = [allowed, ...orchestratorTools].join(',');
   // --disallowedTools: deny beats allow, so Edit/Write never reach the protected paths (round 12). Read-only turns
   // have no Edit/Write tool at all.
   // Round 13: + every protected config name at any depth of every writable root (`//<root>/**/.claude/**` …).
@@ -183,11 +193,9 @@ export const delegationNote = (root) => {
   return [
     '---',
     '# Delegation from the Virtual Office / การสั่งงานจาก office',
-    `- Claude: use the Agent tool; subagent_type must be one of these exact names: ${names.length ? names.map((n) => `"${n}"`).join(', ') : '(none in .claude/agents/ — use aw ask)'}.`,
-    '- Claude bridge: `node office/bin/ask.mjs --to <role>[@claude|@codex] --task "…" [--own <relpath>]…` (or `aw ask …`).',
-    '  Long bridge work: add --no-wait, then `node office/bin/ask.mjs --check <taskId>`.',
+    `- Claude: use the Agent tool; subagent_type must be one of these exact names: ${names.length ? names.map((n) => `"${n}"`).join(', ') : '(none in .claude/agents/ — ask the user to add a subagent)'}.`,
     '- Codex Angpao: delegate with native `spawn_agent` and `wait_agent`. Set `task_name` to the roster role ID. Start the message with a one-line task title (e.g. `Task: …`), then the role brief, ownership and permissions. Follow the workflow model and concurrency budget.',
-    '  The CLI bridge is unsupported from inside the Codex sandbox.',
+    '- Model table (interconnect/model-budget-policy.json taskModels): every dispatch names its task category and passes that row\'s model — Agent tool `model`; spawn_agent `agent_type` = role ID (its row is locked) or `model` + `reasoning_effort` with `fork_turns: "none"` for another category; `aw spawn --category`. Never a model outside the table without the user\'s reason.',
     '- Teammates are leaves: they report back to you and never delegate again.',
     '',
     '# New teammate (persona) / เพิ่มสมาชิกใหม่',
@@ -213,9 +221,9 @@ export const fullDelegationNote = (root) => {
   return [
     '---',
     '# Delegation from the Virtual Office / การสั่งงานจาก office',
-    `- Claude: use the Agent tool; subagent_type must be one of these exact names: ${names.length ? names.map((n) => `"${n}"`).join(', ') : '(none in .claude/agents/ — use aw ask)'}.`,
-    '- Bridge: `node office/bin/ask.mjs --to <role>[@claude|@codex] --task "…" [--own <relpath>]…` (or `aw ask …`); long work: --no-wait, then --check <taskId>.',
+    `- Claude: use the Agent tool; subagent_type must be one of these exact names: ${names.length ? names.map((n) => `"${n}"`).join(', ') : '(none in .claude/agents/ — ask the user to add a subagent)'}.`,
     '- Codex Angpao: native `spawn_agent` / `wait_agent` (task_name = the roster role ID; start the message with a one-line task title (e.g. `Task: …`), then the role brief, ownership and permissions). Teammates are leaves.',
+    '- Model table (interconnect/model-budget-policy.json taskModels): pass the task category\'s model on every dispatch (Agent `model`, spawn_agent `agent_type` or `model` + `reasoning_effort`, `aw spawn --category`).',
     '- New teammate: `node office/bin/persona.mjs add … --from-file .office/proposals/drafts/<id>.md --yes` writes it directly.',
     '- Add a folder: `node office/bin/workspace.mjs add <abs path> [--read|--write]` adds it directly.',
     '- `aw handoff` only writes the handoff file. `aw handoff continue --to …` starts another engine — ONLY when the user asks for it, never while ending a session.',
@@ -249,10 +257,8 @@ export const IMAGES_NOTE = [
 // v1.7.0: told to the orchestrator (both access modes): Claude cannot draw — Codex can.
 export const IMAGE_DELEGATION_NOTE = [
   '# Making a picture / สร้างรูป',
-  '- Claude cannot create images. When the user asks for a picture, ask Codex (designer timsum, or bonus) through the bridge:',
-  '  `node office/bin/ask.mjs --to timsum@codex --task "Generate an image with your built-in image tool: <what to draw>. Reply with one short sentence."`',
-  '  Run it with the Bash timeout set to 600000 ms (image generation takes 1–3 min). The office shows the picture in THIS chat;',
-  '  ask.mjs also prints its path under "🖼️ images" — put that path in your reply as well.',
+  '- Claude cannot create images. When the user asks for a picture, say so and ask the user to request it from a Codex session',
+  '  (its built-in image tool); the office shows what Codex generates. Do not try to draw it yourself.',
 ].join('\n');
 
 const readCapped = (file) => {
@@ -448,6 +454,7 @@ export const claudeAgentsJson = (root) => {
     const def = { description: (fm.description || name).slice(0, 500), prompt: (m ? m[2] : text).trim() || name };
     if (fm.tools) def.tools = fm.tools.split(',').map((t) => t.trim()).filter(Boolean);
     if (fm.model) def.model = fm.model;
+    if (fm.effort) def.effort = fm.effort; // 1.10.0: the model table's effort (Claude Code agent definitions accept it)
     out[name] = def;
   }
   if (!Object.keys(out).length) return null;
@@ -456,7 +463,7 @@ export const claudeAgentsJson = (root) => {
 };
 // v1.7.0 (field report): EVERY standard turn — the workflow root included — loads NO settings file (`--setting-sources ""`):
 // before, a turn at the root loaded the project's .claude/settings.json and its `Bash(node:*)`, `Bash(bash:*)`,
-// `Bash(claude:*)` … allows were merged with --allowedTools, so the orchestrator's Bash (meant for `aw ask` only) could run
+// `Bash(claude:*)` … allows were merged with --allowedTools, so the orchestrator's Bash (meant for the `aw persona` / `workspace` / `handoff` front-ends only) could run
 // anything (`node office/bin/handoff.mjs --to claude` spawned a new อั่งเปา). User settings could do the same. Verified on
 // Claude Code 2.1.333: with "" the project's skill and CLAUDE.md were not loaded (= no project settings); the office passes
 // its hooks with --settings, the root's subagents with --agents, CLAUDE.md in the context (buildContext) and expands
@@ -563,7 +570,7 @@ export const scrubApiEnv = (env) => {
 
 // ---- Windows: npm installs `claude` / `codex` as .cmd shims, which Node (>= 18.20.2 / 20.12.2) refuses to
 // spawn without a shell (CVE-2024-27980). We never use a shell, so resolve the shim (via `where`) to the real
-// entrypoint behind it, the same way scripts/agent_bridge.py cli_entrypoint() does:
+// entrypoint behind it, so a shim never runs through a shell:
 //   codex  → <shim dir>/node_modules/@openai/codex/bin/codex.js (run with this Node)
 //   claude → <shim dir>/node_modules/@anthropic-ai/claude-code/bin/claude.exe (native) or cli.js (run with this Node)
 // Not verified on a real Windows machine yet; when the layout is unknown we fail with a clear message.
@@ -651,7 +658,7 @@ export const checkSubscriptionLogin = (engine, root, env = process.env) => {
   }
 };
 
-// Async check — for the HTTP server and the bridge dispatch, so a slow CLI never freezes the event loop.
+// Async check — for the HTTP server, so a slow CLI never freezes the event loop.
 export const checkSubscriptionLoginAsync = async (engine, root, env = process.env) => {
   if (!LOGIN_PROBE[engine]) return { ok: false, message: `unknown engine ${engine}` };
   const hit = cachedLogin(engine, root);

@@ -1,7 +1,7 @@
 // r21 (QA r21): /api/state never carries an ABSOLUTE path in agents[].task / agents[].report. Paths are made relative
 // at ingestion (appendEvent → workflow root ".", a project root → its folder name, home → "~", anything else
 // "…/<name>") — the rule of the transcript reader — and once more in the server snapshot for text that does not come
-// through appendEvent (spawn registry, bridge ledger, chat titles, older logs). Synthetic data only.
+// through appendEvent (spawn registry, dispatch ledger, chat titles, older logs). Synthetic data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -122,4 +122,18 @@ test('subagent agent_type → role: Thai and English frontmatter names both map 
   } finally {
     rm(root);
   }
+});
+
+// ---- Windows paths (v2.0.0): pure string work, so it is tested on every OS --------------------------------------------
+test('scrubPaths: Windows drive paths (backslashes, mixed separators, drive case, 8.3 names) are scrubbed like POSIX ones', () => {
+  const roots = [['C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\office-test-x', '.'], ['D:\\work\\app', 'app']];
+  const opts = { roots, home: 'C:\\Users\\runneradmin' };
+  assert.equal(scrubPaths('fix C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\office-test-x\\src\\a.ts now', opts), 'fix ./src/a.ts now');
+  assert.equal(scrubPaths('แก้ C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\office-test-x/src/a.ts', opts), 'แก้ ./src/a.ts', 'mixed separators');
+  assert.equal(scrubPaths('c:/users/runner~1/appdata/local/temp/office-test-x/src/a.ts', opts), './src/a.ts', 'drive + folder case');
+  assert.equal(scrubPaths('see D:\\work\\app\\lib\\b.ts', opts), 'see app/lib/b.ts');
+  assert.equal(scrubPaths('open C:\\Users\\runneradmin\\notes.md', opts), 'open ~/notes.md');
+  assert.equal(scrubPaths('read E:\\other\\deep\\secret.txt please', opts), 'read …/secret.txt please', 'unknown drive path → basename only');
+  assert.doesNotMatch(scrubPaths('x C:\\a\\b\\c', opts), /C:|\\/);
+  assert.equal(scrubPaths('no path here, 3 \\ 4', opts), 'no path here, 3 \\ 4');
 });

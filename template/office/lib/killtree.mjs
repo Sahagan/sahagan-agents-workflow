@@ -1,6 +1,6 @@
 // v1.7.0 — stop a process AND everything it started, on every platform (Stop / End / force end / timeouts).
 //
-// POSIX: console turns and bridge runs are spawned detached (their own process group), so a signal to -pid reaches the
+// POSIX: console turns and spawn runs are spawned detached (their own process group), so a signal to -pid reaches the
 //   spawn wrapper, the CLI and every tool/shell it started. A pid that is not a group leader gets the signal itself.
 // win32: there are no process groups or signals — process.kill() is TerminateProcess on that ONE process, and the CLI
 //   (and anything it started) kept running after a Stop (field report, Windows). `taskkill /T /F /PID <pid>` ends the

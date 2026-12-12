@@ -3,25 +3,25 @@
 // Round 8: every agent also carries what the teammate drawer shows (contract C) and who it belongs to (H):
 //   sessionId      the อั่งเปา session that summoned it: event.officeSessionId (sticky) → spawn registry →
 //                  console chat map → inherited from its parent (nested delegation) → null
-//   parentAgentId  who woke it (SubagentStart parent / spawn --parent / bridge requestedBy.agentId)
-//   via            subagent | spawn | bridge | console | session (the orchestrator's own chat) | null
+//   parentAgentId  who woke it (SubagentStart parent / spawn --parent)
+//   via            subagent | spawn | console | session (the orchestrator's own chat) | null
 //   feed[]         last FEED_MAX activities { ts, kind, text, tool?, ok? } — redacted summaries only
 //   files[]        files touched { path, op: read|write, ts } (≤ FILES_MAX, newest last)
 //   media[]        images it produced { path?, ext, ts } (paths only when a tool named the file)
 //   activityCode   language-neutral id when `activity` is a server placeholder (thinking|starting|done|exit|waiting|
 //                  needs_input|session_end|subagent_start|subagent_done|codex_turn_start|codex_turn_complete|compact|
 //                  stop_error|limit_log|error|process_gone) — null when activity is a tool / free text. feed[].code likewise.
-//   report         final message summary (SubagentStop / Stop / bridge reply), task = the brief
+//   report         final message summary (SubagentStop / Stop), task = the brief
 // Round 10 (task rooms):
-//   taskType       research | dev | design | qa | null — from the delegated brief (subagent / bridge / spawn:
-//                  subagent_spawn detail.brief, bridge detail.workMode "review" → qa) or the live hint (≥ 60% of the
+//   taskType       research | dev | design | qa | null — from the delegated brief (subagent / spawn:
+//                  subagent_spawn detail.brief) or the live hint (≥ 60% of the
 //                  last 8 tools are web tools → research). Changes at most once per RESEAT_MS (lib/tasktype.mjs).
 //   taskSource     'task' (the brief) | 'live' (the web-tool hint) | null
 // v1.8.2 (child topic):
 //   topic          what a spawned child works on, ≤ TOPIC_LEN graphemes (cat label · Monitor row · drawer header);
 //   topicFull      the same, ≤120 chars (tooltips). Both '' for an agent nobody spawned (an orchestrator session cat).
 //                  Strongest source wins, the first one of a rank stays (TOPIC_RANK): explicit brief (wrapper --task,
-//                  bridge goal, the parent's Agent description / spawn_agent message joined by the exact child id) →
+//                  the parent's Agent description / spawn_agent message joined by the exact child id) →
 //                  a guessed brief (Claude SubagentStart's oldest-brief-of-its-type claim) → the child's first prompt.
 export const ACTIVE_WINDOW_MS = 90 * 1000;
 const FORGET_AFTER_MS = 60 * 60 * 1000; // hide finished/idle agents after 1h of silence (unless their session is open)
@@ -29,7 +29,7 @@ export const FEED_MAX = 30;
 export const FILES_MAX = 50;
 // r20: every value an agent's `via` can take (the drawer shows O.t('dr.via.' + via); test/r20-carry.test.mjs keeps
 // this list, the emitters and both i18n dictionaries in step)
-export const AGENT_VIA = Object.freeze(['subagent', 'spawn', 'bridge', 'console', 'session', 'external']);
+export const AGENT_VIA = Object.freeze(['subagent', 'spawn', 'console', 'session', 'external']);
 const MEDIA_MAX = 20;
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
@@ -38,7 +38,7 @@ import { promptTitle, isInternalPrompt, briefTopic, promptTopic, cutGraphemes } 
 import { classifyTask, newTaskState, retype, LIVE_WINDOW } from './tasktype.mjs';
 const STOP_PLACEHOLDERS = new Set(['session end', 'หยุดรอคำสั่ง', 'codex turn complete']);
 
-// detail.topicSource → rank; 'task' = wrapper --task / bridge goal, 'join' = the parent's brief matched by exact id
+// detail.topicSource → rank; 'task' = wrapper --task, 'join' = the parent's brief matched by exact id
 export const TOPIC_RANK = Object.freeze({ prompt: 1, guess: 2, task: 3, join: 3 });
 
 const defaultLimit = () => ({ level: 'ok', usedPercent: null, resetAt: null, source: 'unknown' });
@@ -51,7 +51,7 @@ const activityOf = (ev) => {
 };
 
 // options:
-//   registry   .office/agents.json (+ bridge running entries): { [agentId]: { task, parentAgentId, sessionId, via, … } }
+//   registry   .office/agents.json : { [agentId]: { task, parentAgentId, sessionId, via, … } }
 //   chats      { [agentId]: { chatId, sessionId, kind } } — console chat agents (lib/chat.mjs)
 //   keepSessions  Set of session ids that are not ended: their agents are never forgotten (paused team naps)
 export const reduce = (events, { now = Date.now(), registry = {}, timelineSize = 50, chats = {}, keepSessions = new Set() } = {}) => {
@@ -258,7 +258,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         if (live && !internal) a.liveTitle = live;
         // the latest prompt is the task — except for a delegated teammate, whose task is the brief it got
         // v1.8.2: a wrapper child (spawn --task) keeps its brief too — its first prompt is persona + task text
-        if (ev.summary && !internal && !(a.task && ['subagent', 'bridge', 'spawn'].includes(a.via))) a.task = ev.summary;
+        if (ev.summary && !internal && !(a.task && ['subagent', 'spawn'].includes(a.via))) a.task = ev.summary;
         if (!internal) setTopic(a, typeof d.title === 'string' && d.title ? d.title : ev.summary, TOPIC_RANK.prompt, { prompt: true });
         a.activity = 'กำลังคิด…';
         a.activityCode = 'thinking';
@@ -334,12 +334,12 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         a.parentAgentId = d.parentAgentId || a.parentAgentId;
         if (d.via && !a.via) a.via = d.via;
         if (d.brief || ev.summary) a.task = d.brief || ev.summary;
-        // v1.8.2: the emitter's topic (+ source); an older event: a wrapper / bridge brief is explicit, a native one a guess
+        // v1.8.2: the emitter's topic (+ source); an older event: a wrapper brief is explicit, a native one a guess
         if (d.topic) setTopic(a, d.topic, TOPIC_RANK[d.topicSource] || TOPIC_RANK.guess);
-        else if (d.brief) setTopic(a, d.brief, ['spawn', 'bridge'].includes(d.via) ? TOPIC_RANK.task : TOPIC_RANK.guess);
+        else if (d.brief) setTopic(a, d.brief, d.via === 'spawn' ? TOPIC_RANK.task : TOPIC_RANK.guess);
         // only a real brief is classified — the "<agent_type> เริ่มงาน" placeholder would match its own role name
-        if (d.brief || d.workMode) {
-          a.tt.base = classifyTask(d.brief || '', { workMode: d.workMode });
+        if (d.brief) {
+          a.tt.base = classifyTask(d.brief);
           a.tt.tools = [];
           retype(a.tt, ev.ts);
         }
@@ -359,7 +359,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
         a.activity = ev.summary || (failed ? `exit ${d.exitCode}` : 'เสร็จแล้ว');
         a.activityCode = ev.summary ? code : failed ? 'exit' : 'done';
         // spawn.mjs says "done (exit 0)"; keep the agent's own last message (Stop) as the report then
-        if (d.report || (ev.summary && (d.via === 'subagent' || d.via === 'bridge' || !a.report))) a.report = d.report || ev.summary;
+        if (d.report || (ev.summary && (d.via === 'subagent' || !a.report))) a.report = d.report || ev.summary;
         feed(a, { ts: ev.ts, kind: 'done', text: ev.summary || '', ok: !failed });
         setStatus(a, failed ? 'error' : 'done', ev.ts);
         break;
@@ -427,10 +427,9 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
     const reg = registry[a.agentId];
     if (reg) {
       if (!a.task && reg.task) a.task = reg.task;
-      // a wrapper / bridge run's registry task is its explicit brief (the spawn event may have rolled out of the window);
-      // a bridge entry carries its own `topic` ('' when the packet had no goal — never the bare taskId)
+      // a wrapper run's registry task is its explicit brief (the spawn event may have rolled out of the window);
       const regTopic = typeof reg.topic === 'string' ? reg.topic : reg.task;
-      if (regTopic && !chats[a.agentId] && (reg.via === 'bridge' || a.via === 'spawn' || a.via === 'bridge')) setTopic(a, regTopic, TOPIC_RANK.task);
+      if (regTopic && !chats[a.agentId] && a.via === 'spawn') setTopic(a, regTopic, TOPIC_RANK.task);
       if (reg.parentAgentId && !a.parentAgentId) a.parentAgentId = reg.parentAgentId;
       if (reg.sessionId && !a.sessionId) a.sessionId = reg.sessionId;
       if (reg.via && !a.via) a.via = reg.via;
@@ -441,7 +440,6 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
       if (!a.sessionId) a.sessionId = chat.sessionId || null;
       if (chat.title) a.task = chat.title; // the first prompt carries the persona context — show the chat title
     }
-    if (!a.via && a.agentId.startsWith('bridge-')) a.via = 'bridge';
   }
   // r19: a child whose parent was given as a bare engine session id (spawn --parent-session / CLAUDE_CODE_SESSION_ID) that
   // an office cat owns → that cat
@@ -514,7 +512,7 @@ export const reduce = (events, { now = Date.now(), registry = {}, timelineSize =
     if (keep) list.push(a);
   }
 
-  const childTopic = (a) => Boolean(a.topic) && a.role !== ORCHESTRATOR && (Boolean(a.parentAgentId) || ['subagent', 'spawn', 'bridge'].includes(a.via));
+  const childTopic = (a) => Boolean(a.topic) && a.role !== ORCHESTRATOR && (Boolean(a.parentAgentId) || ['subagent', 'spawn'].includes(a.via));
   // Stable per-role index (1..n) in order of first appearance.
   list.sort((x, y) => Date.parse(x.firstTs) - Date.parse(y.firstTs));
   const counters = {};

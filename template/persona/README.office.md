@@ -30,7 +30,7 @@ aw persona list · aw persona show kanom · aw persona remove kanom --yes
 
 Office โหลดได้สูงสุด 50 บทบาท รวมอั่งเปา พายุ ใต้ฝุ่น ติ่มซำ และโบนัส โดยจำกัดไฟล์ละ 64 KB ทั้งห้าบทบาทใช้สไปรต์ประจำตัวและปรับชื่อหรือคำจับคู่ในบล็อก `office` ได้ เมื่อ persona ใหม่ใช้สไปรต์ซ้ำกัน Office จะเปลี่ยนสีตัวที่มาทีหลังตามลำดับ ID
 
-ใช้ `aw office --draw kanom --dry-run` เพื่อตรวจ task packet ด้วย bridge โดยไม่เปิด worker จากนั้นใช้ `aw office --draw kanom` เพื่อส่งงานให้ `timsum@codex` (round 12: worker วาดลง `.office/sprites/kanom.png` แล้วคำสั่งนี้ตรวจ PNG และติดตั้งให้ เพราะ `office/` เป็น protected path) เมื่อมีไฟล์ `office/web/assets/sprites/custom/kanom.png` Office จะเลือกไฟล์นี้ก่อนสไปรต์จาก pool แต่ละเฟรมมีขนาด 32×32 พิกเซล และแถวแอนิเมชันตรงกับ `office/web/assets/sprites/manifest.json`
+ใช้ `aw office --draw kanom --dry-run` เพื่อดูคำสั่งที่จะรันโดยไม่เปิด worker จากนั้นใช้ `aw office --draw kanom` เพื่อให้ `timsum@codex` วาดผ่าน `aw spawn` (round 12: worker วาดลง `.office/sprites/kanom.png` แล้วคำสั่งนี้ตรวจ PNG และติดตั้งให้ เพราะ `office/` เป็น protected path) เมื่อมีไฟล์ `office/web/assets/sprites/custom/kanom.png` Office จะเลือกไฟล์นี้ก่อนสไปรต์จาก pool แต่ละเฟรมมีขนาด 32×32 พิกเซล และแถวแอนิเมชันตรงกับ `office/web/assets/sprites/manifest.json`
 
 ## English
 
@@ -54,7 +54,7 @@ Office โหลดได้สูงสุด 50 บทบาท รวมอ�
 
 Office loads up to 50 roles, including Angpao, Phayu, Taifoon, Timsum, and Bonus, and reads up to 64 KB per file. The five built-ins keep their own sprites and accept display name and alias overrides in the `office` block. When new personas share a pool sprite, Office recolors later roles in ID order.
 
-Run `aw office --draw kanom --dry-run` to validate the task packet with the bridge without starting a worker. Run `aw office --draw kanom` to send the drawing task to `timsum@codex` (round 12: the worker draws `.office/sprites/kanom.png`; the command checks the PNG and installs it, since `office/` is protected). When `office/web/assets/sprites/custom/kanom.png` is present, Office prefers it to a pool sprite. The sheet uses 32×32 pixel frames and the animation rows in `office/web/assets/sprites/manifest.json`.
+Run `aw office --draw kanom --dry-run` to print the command without starting a worker. Run `aw office --draw kanom` to have `timsum@codex` draw it through `aw spawn` (round 12: the worker draws `.office/sprites/kanom.png`; the command checks the PNG and installs it, since `office/` is protected). When `office/web/assets/sprites/custom/kanom.png` is present, Office prefers it to a pool sprite. The sheet uses 32×32 pixel frames and the animation rows in `office/web/assets/sprites/manifest.json`.
 
 ## ตัวอย่าง / Example
 
@@ -83,3 +83,7 @@ office:
 - `pool-khaomanee`
 - `pool-siamese`
 - `pool-mainecoon`
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

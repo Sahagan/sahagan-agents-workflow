@@ -2,7 +2,7 @@
 //
 // Verified on codex-cli 0.172.0 (real generation):
 //   - `codex exec --json` stdout has NO item for the generation; only `{"type":"thread.started","thread_id":"<uuid>"}`.
-//   - plain `codex exec` (the bridge) prints the thread id in its stderr header: `session id: <uuid>`.
+//   - plain `codex exec` prints the thread id in its stderr header: `session id: <uuid>`.
 //   - the rollout records it: {"type":"event_msg","payload":{"type":"item_completed","thread_id":"<uuid>",
 //       "item":{"type":"Extension","kind":"image_gen.generation","status":"completed","savedPath":"…/<uuid>/<name>.png"}}}
 //   - the file is written to $CODEX_HOME/generated_images/<thread id>/<name>.png (outside the workspace).

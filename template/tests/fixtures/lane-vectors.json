@@ -1,0 +1,22 @@
+{
+  "_readme": "One lane rule for task_log.py (derived_lane), office/lib/tasklog.mjs (derivedLane) and office/web/taskmap-core.js (laneKey): the leading letter segments up to (not including) the first segment that starts with a digit, else a leading all-caps segment, else \"\" (Other); upper-cased. An explicit `lane` field always wins and is the only lane ever stored.",
+  "vectors": [
+    ["CORE-3QA", "CORE"],
+    ["CORE-21c", "CORE"],
+    ["CORE-22", "CORE"],
+    ["PILOT-APP-12", "PILOT-APP"],
+    ["pilot-app-9", "PILOT-APP"],
+    ["APP-8n", "APP"],
+    ["APP-deck", "APP"],
+    ["APP-tech-dep", "APP"],
+    ["T-103", "T"],
+    ["PROJ_1.2", "PROJ"],
+    ["ASK-abc1", "ASK"],
+    ["fix-sprite-race", ""],
+    ["tidy-backlog", ""],
+    ["release", ""],
+    ["solo", ""],
+    ["1-2", ""],
+    ["", ""]
+  ]
+}

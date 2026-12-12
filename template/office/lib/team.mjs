@@ -1,6 +1,6 @@
 // The office's view of the team: a thin adapter over lib/roster.mjs (persona/*.md + .claude/agents/*.md
 // + .agents/agents/*.md, cached by mtime). Everything that used to read the hardcoded 5-role list goes
-// through here, so a new persona file shows up in the reducer, the console, the bridge and the hooks.
+// through here, so a new persona file shows up in the reducer, the console and the hooks.
 // Never throws: a broken roster falls back to the 5 built-in roles.
 import { loadRoster, matchRole } from './roster.mjs';
 import { ROLE_INFO, roleFromText } from './paths.mjs';
@@ -8,7 +8,7 @@ import { ROLE_INFO, roleFromText } from './paths.mjs';
 export const ROLE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const ORCHESTRATOR = 'angpao';
 
-// permissions kind (roster) → what a console / bridge run of that role may do
+// permissions kind (roster) → what a console / spawn run of that role may do
 export const ACCESS_BY_KIND = { orchestrator: 'write', dev: 'write', qa: 'readonly', ux: 'write', research: 'write' };
 const BUILTIN_KIND = { angpao: 'orchestrator', phayu: 'dev', taifoon: 'qa', timsum: 'ux', bonus: 'research' };
 const BUILTIN_ROOM = { angpao: 'head', phayu: 'dev', taifoon: 'qa', timsum: 'design', bonus: 'research' };
@@ -48,9 +48,6 @@ export const accessOf = (root, id) => ACCESS_BY_KIND[kindOf(root, id)] || 'write
 
 // Persona file (relative to the workspace) for prompts: the roster source when it is a persona file.
 export const personaOf = (root, id) => getRole(root, id)?.source || ROLE_INFO[id]?.persona || ROLE_INFO.angpao.persona;
-
-// What the bridge packet carries in `role` (the persona stem for the built-ins, the id otherwise).
-export const packetRoleOf = (root, id) => ROLE_INFO[id]?.packetRole || id;
 
 export const displayName = (root, id, lang = 'th') => {
   const r = getRole(root, id);

@@ -10,8 +10,7 @@ export const KINDS = [
   'subagent_done', 'stop', 'limit', 'handoff', 'error', 'request', 'reply', 'media', 'proposal',
 ];
 // proposal = round 12: a persona / protected-file change waiting for (or resolved by) the user — lib/proposals.mjs
-// request / reply are synthesized from the bridge ledger (lib/bridge.mjs), never written by hooks.
-// media = an image attached / produced (console or bridge): extension + bytes only, never a file name.
+// media = an image attached / produced (console or spawn): extension + bytes only, never a file name.
 
 export const SESSION_ID_RE = /^chat_[A-Za-z0-9]{4,40}$/;
 export const validCodexId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(id) && !Object.hasOwn(Object.prototype, id);

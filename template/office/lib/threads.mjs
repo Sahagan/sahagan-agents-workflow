@@ -143,7 +143,7 @@ export const externalSessions = (agents, { now = Date.now(), idleMs = 20 * 60 * 
   const out = [];
   for (const a of agents) {
     if (a.sessionId || a.parentAgentId || a.role !== 'angpao') continue;
-    if (a.via && a.via !== 'external') continue; // console / session / spawn / bridge / subagent cats are not external
+    if (a.via && a.via !== 'external') continue; // console / session / spawn / subagent cats are not external
     const threadId = a.threadId;
     if (!threadId || !THREAD_ID_OK.test(threadId)) continue;
     const engine = engineOf(a);

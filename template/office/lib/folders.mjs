@@ -1,4 +1,4 @@
-// Round 11 — file access for agents the office launches (console chats, bridge workers, spawn):
+// Round 11 — file access for agents the office launches (console chats, spawn):
 // they may READ and WRITE only inside the allowed roots:
 //   - the workspace folders (workflow root + the folders of the sibling .code-workspace file), read + write
 //   - office/config.json "extraFolders": [{ "path": "~/Downloads", "mode": "read" | "write" }]
@@ -13,7 +13,6 @@
 //           Codex can still READ anywhere on disk — reads are not enforced there.
 //   Both:   round 12 — office/, scripts/, interconnect/, .claude/, .codex/, .agents/, .git/, .vscode/ … are never
 //           writable for an agent, even inside a writable root (lib/protect.mjs).
-//   aw ask / bridge: --project / --source must resolve inside the allowed roots inside an office session.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,12 +59,14 @@ const SYSTEM_TREES = ['/etc', '/bin', '/sbin', '/usr', '/System', '/Library', '/
 // Refused as exact folders only (their children are normal places: /tmp/x, /Volumes/disk, /opt/data…)
 const SYSTEM_EXACT = ['/', '/tmp', '/private', '/private/tmp', '/private/var', '/var', '/Volumes', '/Users', '/home', '/opt', '/root', '/mnt', '/media', '/srv'];
 const WIN_TREES = [/^[a-z]:\\windows(\\|$)/i, /^[a-z]:\\program files( \(x86\))?(\\|$)/i, /^[a-z]:\\programdata(\\|$)/i];
-const WIN_EXACT = /^[a-z]:\\?$|^[a-z]:\\users\\?$/i;
+const WIN_ROOT = /^[a-z]:\\?$/i; // a drive root (C:\) is the Windows "/"
+const WIN_EXACT = /^[a-z]:\\users\\?$/i;
 
 // Why a folder may never be allowed (null = fine). `abs` must already be a realpath.
 export const forbiddenReason = (abs, { home = homeDir() } = {}) => {
   const p = path.resolve(abs);
   if (process.platform === 'win32' || /^[a-z]:\\/i.test(p)) {
+    if (WIN_ROOT.test(p)) return 'root';
     if (WIN_EXACT.test(p) || WIN_TREES.some((re) => re.test(p))) return 'system';
   } else {
     if (SYSTEM_EXACT.includes(p)) return p === '/' ? 'root' : 'system';
@@ -82,7 +83,7 @@ export const forbiddenReason = (abs, { home = homeDir() } = {}) => {
 };
 
 const REASON_TEXT = {
-  root: 'the filesystem root "/" can never be allowed',
+  root: 'the filesystem root ("/", or a whole drive such as C:\\) can never be allowed',
   system: 'system folders can never be allowed',
   home: 'your whole home folder (or a folder above it) can never be allowed — pick a sub-folder such as ~/Downloads',
   hidden: 'hidden folders in your home (~/.ssh, ~/.aws, ~/.config…) hold credentials and can never be allowed',

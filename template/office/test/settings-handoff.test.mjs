@@ -6,8 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { mergeClaudeSettings, removeOfficeHooks, officeHooksWired } from '../lib/settings.mjs';
 import { buildHandoff, writeHandoff } from '../lib/handoff.mjs';
 import { reduce } from '../lib/reducer.mjs';
-import { OFFICE_DIR, TEMPLATE_DIR, tmpWorkspace, bridgeWorkspace, fakeBin, withPath, rm, ev, POSIX_ONLY } from './helpers.mjs';
-import { findPython } from '../lib/bridge.mjs';
+import { OFFICE_DIR, TEMPLATE_DIR, tmpWorkspace, fakeBin, withPath, rm, ev, POSIX_ONLY } from './helpers.mjs';
 
 const BLOCK = JSON.parse(fs.readFileSync(path.join(OFFICE_DIR, 'claude-settings.office.json'), 'utf8'));
 const TEMPLATE_SETTINGS = JSON.parse(fs.readFileSync(path.join(TEMPLATE_DIR, '.claude', 'settings.json'), 'utf8'));
@@ -112,31 +111,16 @@ test('handoff uses exactly the headings of context/handoff.template.md and sessi
   assert.ok(!md.includes('a@b.co.th'), 'redacted');
 });
 
-test('writeHandoff includes bridge dispatches and remaining budget; aw ask CLI front-end', { skip: (!findPython() && 'python 3.9+ missing') || POSIX_ONLY }, () => {
-  const root = bridgeWorkspace();
-  const bin = fakeBin({ codex: 'process.stdout.write("wrote hello.txt")' });
-  const restore = withPath(bin);
+test('writeHandoff lists the remaining dispatch budget from the spawn ledger (no dispatch list any more)', () => {
+  const root = tmpWorkspace();
   try {
-    const ask = path.join(OFFICE_DIR, 'bin', 'ask.mjs');
-    const env = { ...process.env, OFFICE_WORKSPACE: root, OFFICE_ENGINE: 'claude', OFFICE_ROLE: 'angpao' };
-    const r = spawnSync(process.execPath, [ask, '--to', 'phayu', '--task', 'write hello.txt', '--own', 'hello.txt', '--task-id', 'ASK-CLI-1'], { env, encoding: 'utf8', timeout: 30000 });
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout.trim(), 'wrote hello.txt');
-    assert.match(r.stderr, /ASK-CLI-1 → phayu@codex/);
-    assert.match(r.stderr, /budget 1\/4, left 3/);
-    const list = spawnSync(process.execPath, [ask, '--list'], { env, encoding: 'utf8' });
-    assert.match(list.stdout, /ASK-CLI-1 {2}phayu@codex {2}\[done\]/);
-    const check = spawnSync(process.execPath, [ask, '--check', 'ASK-CLI-1'], { env, encoding: 'utf8' });
-    assert.equal(check.status, 0);
-    assert.match(check.stdout, /wrote hello\.txt/);
-    const bad = spawnSync(process.execPath, [ask, '--to', 'taifoon', '--task', 'x', '--mode', 'write'], { env, encoding: 'utf8' });
-    assert.equal(bad.status, 2);
+    const at = Math.floor(Date.now() / 1000);
+    fs.mkdirSync(path.join(root, 'context'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'context', 'agent-bridge-ledger.jsonl'), `${JSON.stringify({ event: 'started', taskId: 'ASK-CLI-1', runId: 'r1', role: 'phayu', engine: 'codex', profile: 'economy', via: 'spawn', at })}\n`);
     const { markdown } = writeHandoff(root);
-    assert.match(markdown, /ASK-CLI-1 → phayu@codex \[done\]: wrote hello\.txt/);
     assert.match(markdown, /ASK-CLI-1: 1\/4 dispatches \(เหลือ 3\)/);
+    assert.doesNotMatch(markdown, /aw ask|agent_bridge|Bridge dispatches/);
   } finally {
-    restore();
     rm(root);
-    rm(bin);
   }
 });

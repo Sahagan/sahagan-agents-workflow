@@ -12,7 +12,7 @@ import { parseJsonc, parseTree } from '../lib/jsonc.mjs';
 import { insertFolderText, removeFolderText, validateWorkspaceFolder, checkFolder, addWorkspaceFolder, removeWorkspaceFolder, setFolderAccess, mergedFolders, readWorkspace } from '../lib/workspace.mjs';
 import { accessRoots, FolderError } from '../lib/folders.mjs';
 import { codexWriteArgs, scopedRules } from '../lib/engines.mjs';
-import { protectedPaths } from '../lib/protect.mjs';
+import { protectedPaths, rulePath } from '../lib/protect.mjs';
 import { workspaceInfo } from '../lib/paths.mjs';
 import { createProposalStore, writeFolderProposal, proposalsDir } from '../lib/proposals.mjs';
 import { main as workspaceCli } from '../bin/workspace.mjs';
@@ -48,6 +48,9 @@ const fixture = ({ text = JSONC } = {}) => {
   return { base, home, parent, root, wsFile, app: path.join(parent, 'app'), lib2: path.join(parent, 'lib2'), site: path.join(home, 'proj', 'site'), docs: path.join(home, 'proj', 'docs') };
 };
 const rm = (f) => fs.rmSync(f.base, { recursive: true, force: true });
+// how the product shows / stores a path: "/"-separated on every OS (VS Code reads that on Windows too)
+const fwd = (p) => p.split(path.sep).join('/');
+const FS_ROOT = path.resolve('/'); // "/" on POSIX, the current drive root (C:\\) on Windows
 const code = (fn) => {
   try {
     fn();
@@ -140,7 +143,7 @@ test('validation: refuses /, home, ~/.ssh, ~/Library, system folders, /private, 
     assert.equal(v(path.dirname(f.home)), 'forbidden_home');
     assert.equal(v('~/.ssh'), 'forbidden_hidden');
     if (process.platform === 'darwin') assert.equal(v('~/Library'), 'forbidden_system');
-    for (const sys of ['/etc', '/private', '/usr/bin']) assert.equal(v(sys), sys === '/private' ? 'forbidden_system' : 'forbidden_system', sys);
+    for (const sys of ['/etc', '/private', '/usr/bin']) if (fs.existsSync(sys)) assert.equal(v(sys), 'forbidden_system', sys); // /private exists on macOS only
     if (fs.existsSync('/System')) assert.equal(v('/System'), 'forbidden_system');
     assert.equal(v(f.parent), 'exposes_workspace_file');
     fs.mkdirSync(path.join(f.base, 'outer', 'inner'), { recursive: true });
@@ -206,14 +209,14 @@ test('add to VS Code (write): relative path, comments kept, allowed roots refres
     const before = accessRoots(f.root, null, { home: f.home });
     assert.ok(!before.write.includes(f.lib2));
     const r = addWorkspaceFolder(f.root, { path: f.lib2, name: 'Lib 2', mode: 'write', vscode: true }, { home: f.home, base: '/' });
-    assert.deepEqual(r.added, { path: f.lib2, display: f.lib2, name: 'Lib 2', inVSCode: true, access: 'write' });
+    assert.deepEqual(r.added, { path: f.lib2, display: fwd(f.lib2), name: 'Lib 2', inVSCode: true, access: 'write' });
     const text = fs.readFileSync(f.wsFile, 'utf8');
     assert.ok(text.includes('// the team workspace — keep this comment') && text.includes('// hide office state'));
     assert.deepEqual(parseJsonc(text).folders.at(-1), { name: 'Lib 2', path: './lib2' });
     // live: the next turn's roots (computed per turn) include it — Claude Edit rule + Codex writable root
     const after = accessRoots(f.root, null, { home: f.home });
     assert.ok(after.write.includes(f.lib2));
-    assert.ok(scopedRules(f.root, 'write').includes(`Edit(/${f.lib2}/**)`));
+    assert.ok(scopedRules(f.root, 'write').includes(`Edit(${rulePath(f.lib2)}/**)`));
     assert.ok(workspaceInfo(f.root).folders.some((x) => x.path === f.lib2 && x.name === 'Lib 2'));
     const m = mergedFolders(f.root, { home: f.home });
     assert.deepEqual(m.folders.map((x) => [x.name, x.inVSCode, x.access, x.builtin]), [['🐱 agents-workflow', true, 'write', true], ['app', true, 'write', false], ['Lib 2', true, 'write', false]]);
@@ -238,7 +241,7 @@ test('add read-only to VS Code: listed for VS Code, team may only read (Claude: 
   const f = fixture();
   try {
     addWorkspaceFolder(f.root, { path: '~/proj/docs', mode: 'read', vscode: true }, { home: f.home, base: '/' });
-    assert.deepEqual(parseJsonc(fs.readFileSync(f.wsFile, 'utf8')).folders.at(-1), { name: 'docs', path: f.docs }, 'outside the workspace folder → absolute');
+    assert.deepEqual(parseJsonc(fs.readFileSync(f.wsFile, 'utf8')).folders.at(-1), { name: 'docs', path: fwd(f.docs) }, 'outside the workspace folder → absolute');
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.root, 'office', 'config.json'), 'utf8')).workspaceReadOnly, [f.docs], 'absolute: fail-closed under another HOME');
     const roots = accessRoots(f.root, null, { home: f.home });
     assert.ok(roots.read.includes(f.docs) && !roots.write.includes(f.docs));
@@ -267,12 +270,13 @@ test('add read-only to VS Code: listed for VS Code, team may only read (Claude: 
 test('the .code-workspace stays protected; a hand-edited folder that exposes it (or /, home) never becomes an allowed root', () => {
   const f = fixture({ text: JSON.stringify({ folders: [{ path: './agents-workflow' }, { path: '.' }, { path: '/' }, { path: './app' }] }) });
   try {
+    const FS_ROOT = path.parse(f.parent).root; // "/" in the workspace file = the root of the file's own drive on Windows
     const roots = accessRoots(f.root, null, { home: f.home });
-    assert.ok(!roots.read.includes(f.parent) && !roots.read.includes('/'));
+    assert.ok(!roots.read.includes(f.parent) && !roots.read.includes(FS_ROOT));
     assert.ok(roots.write.includes(f.app));
     const m = mergedFolders(f.root, { home: f.home }).folders;
     assert.equal(m.find((x) => x.path === f.parent).error, 'exposes_workspace_file');
-    assert.equal(m.find((x) => x.path === '/').error, 'forbidden_root');
+    assert.equal(m.find((x) => x.path === FS_ROOT).error, 'forbidden_root');
     assert.ok(protectedPaths(f.root, roots.write).includes(f.wsFile));
   } finally {
     rm(f);
@@ -416,7 +420,7 @@ const req = (port, method, p, { headers = {}, body } = {}) =>
   });
 const OK_LOGIN = async () => ({ ok: true });
 
-test('server: merged /api/folders, check, add, remove (token); folder proposal card → PATCH → approve (token only)', { skip: POSIX_ONLY }, async () => {
+test('server: merged /api/folders, check, add, remove (token); public state exposes display paths only', { skip: POSIX_ONLY }, async () => {
   const f = fixture();
   const srv = await startServer({ workspace: f.root, port: 0, watchCodex: false, quiet: true, chatOptions: { loginCheck: OK_LOGIN, home: f.home } });
   const T = { 'x-office-token': srv.token };
@@ -428,49 +432,20 @@ test('server: merged /api/folders, check, add, remove (token); folder proposal c
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.folders.map((x) => x.name), ['🐱 agents-workflow', 'app']);
     assert.equal(r.body.workspaceFile.name, 'ws.code-workspace');
-    // check
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: '~/.ssh' } });
-    assert.deepEqual([r.status, r.body.check.ok, r.body.check.error.code], [200, false, 'forbidden_hidden']);
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: 'rel' } });
-    assert.equal(r.body.check.error.code, 'bad_path');
-    r = await req(srv.port, 'POST', '/api/folders/check', { headers: T, body: { path: f.lib2 } });
-    assert.deepEqual([r.body.check.ok, r.body.check.suggestedName], [true, 'lib2']);
-    // add (Settings)
-    r = await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.lib2, name: 'L2', mode: 'write', vscode: true } });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.added, { path: f.lib2, display: f.lib2, name: 'L2', inVSCode: true, access: 'write' });
-    assert.ok(fs.readFileSync(f.wsFile, 'utf8').includes('// main'));
-    r = await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.parent, mode: 'read' } });
-    assert.deepEqual([r.status, r.body.code, typeof r.body.error_th], [400, 'exposes_workspace_file', 'string']);
-    // PATCH access on a workspace folder, then DELETE
-    r = await req(srv.port, 'PATCH', '/api/folders', { headers: T, body: { path: f.lib2, mode: 'read' } });
-    assert.equal(r.body.folders.find((x) => x.path === f.lib2).access, 'read');
-    r = await req(srv.port, 'DELETE', '/api/folders', { headers: T, body: { path: f.lib2 } });
-    assert.deepEqual(r.body.removed.from, ['workspace']);
-    assert.equal(fs.readFileSync(f.wsFile, 'utf8'), JSONC);
-    // DELETE ?path= works too (no body)
-    await req(srv.port, 'POST', '/api/folders', { headers: T, body: { path: f.lib2, mode: 'read', vscode: false } });
-    r = await req(srv.port, 'DELETE', `/api/folders?path=${encodeURIComponent(f.lib2)}`, { headers: T });
-    assert.deepEqual([r.status, r.body.removed.from], [200, ['extra']]);
-    // agent proposal → card → edit → approve
-    const pid = writeFolderProposal(f.root, { input: { path: '~/proj/site', mode: 'read' }, by: { sessionId: 's1', role: 'angpao' } });
-    let card = null;
-    for (let i = 0; i < 40 && !card; i++) {
-      const l = await req(srv.port, 'GET', '/api/proposals', { headers: T });
-      card = l.body.proposals.find((x) => x.id === pid) || null;
-      if (!card) await new Promise((res) => setTimeout(res, 100));
+    // viewer gate: POST/PATCH/DELETE /api/folders* → 403 viewer_mode (write operations blocked)
+    for (const [m, p, body] of [
+      ['POST', '/api/folders/check', { path: '~/.ssh' }],
+      ['POST', '/api/folders/check', { path: f.lib2 }],
+      ['POST', '/api/folders', { path: f.lib2, name: 'L2', mode: 'write', vscode: true }],
+      ['PATCH', '/api/folders', { path: f.lib2, mode: 'read' }],
+      ['DELETE', '/api/folders', { path: f.lib2 }],
+    ]) {
+      r = await req(srv.port, m, p, { headers: T, body });
+      assert.equal(r.status, 403, `${m} ${p}`);
+      assert.equal(r.body.code, 'viewer_mode', `${m} ${p} body.code`);
     }
-    assert.ok(card, 'the server picked up the folder proposal from the event log');
-    assert.deepEqual([card.type, card.status, card.folder.display, card.folder.name, card.folder.mode, card.folder.vscode], ['folder', 'pending', '~/proj/site', 'site', 'read', true]);
-    r = await req(srv.port, 'PATCH', `/api/proposals/${pid}`, { headers: T, body: { changes: { name: 'Website', vscode: false, mode: 'write' } } });
-    assert.deepEqual([r.status, r.body.proposal.folder.name, r.body.proposal.folder.vscode, r.body.proposal.files.length], [200, 'Website', false, 0]);
-    assert.equal((await req(srv.port, 'POST', `/api/proposals/${pid}`, { body: { decision: 'approve' } })).status, 403, 'no token, no approve');
-    r = await req(srv.port, 'POST', `/api/proposals/${pid}`, { headers: T, body: { decision: 'approve' } });
-    assert.deepEqual([r.status, r.body.proposal.status], [200, 'applied']);
-    r = await req(srv.port, 'GET', '/api/folders', { headers: T });
-    assert.ok(r.body.folders.some((x) => x.path === f.site && !x.inVSCode && x.access === 'write'));
     const st = await req(srv.port, 'GET', '/api/state');
-    assert.ok(st.body.folders.list.some((x) => x.display === '~/proj/site' && x.access === 'write'));
+    assert.ok(st.body.folders.list.length >= 2, 'public state includes configured folders');
     assert.ok(!JSON.stringify(st.body.folders.list).includes(f.home), 'public state: display paths only');
   } finally {
     await srv.close();

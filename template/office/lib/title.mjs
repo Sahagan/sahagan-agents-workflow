@@ -108,7 +108,7 @@ export const cleanTitle = (s) => {
 
 // ---- v1.8.2: a spawned child's TOPIC (cat label · Monitor row · drawer header) -------------------------------------
 // One short line saying what the child works on. Sources, strongest first (lib/reducer.mjs TOPIC_RANK): the explicit
-// brief (wrapper --task, bridge goal, the parent's Agent description / spawn_agent message joined by its exact id) → a
+// brief (wrapper --task, the parent's Agent description / spawn_agent message joined by its exact id) → a
 // guessed brief (Claude SubagentStart claims the oldest brief of its type) → the child's own first meaningful prompt.
 // Cleaning: internal blocks out, URLs and path tokens DROPPED (not shortened to a basename), PDPA redaction, ≤120 chars
 // for the tooltip, ≤ TOPIC_LEN graphemes for the label.
@@ -136,7 +136,7 @@ export const cutGraphemes = (s, n = TOPIC_LEN) => {
 };
 
 /**
- * A topic from a brief someone wrote for the child (--task, a bridge goal, an Agent description, a spawn_agent message):
+ * A topic from a brief someone wrote for the child (--task, an Agent description, a spawn_agent message):
  * the cleaned, redacted text (≤120) or null when nothing displayable is left (a command, a bare path, internal tags).
  */
 export const briefTopic = (text) => {

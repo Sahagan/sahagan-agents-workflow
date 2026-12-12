@@ -2,7 +2,7 @@
 //
 // Uploads: .office/uploads/<24 hex>.<ext> (folder 0700, files 0600, gitignored with .office/). Only
 //   png / jpeg / webp / gif, checked by magic bytes (the extension and Content-Type are never trusted).
-//   Nothing is ever sent anywhere except to the local CLI child of a chat / bridge run.
+//   Nothing is ever sent anywhere except to the local CLI child of a chat.
 // Serving: GET /media/upload/<id> and GET /media/file?path=<rel> — images only, inside the workspace
 //   folders only (realpath), size-capped, authorised by a short-lived HMAC signature in the URL
 //   (so <img src> works without headers) or by the X-Office-Token header.
@@ -201,7 +201,7 @@ export const deleteUpload = (root, id) => {
   return true;
 };
 
-// Remove uploads (and bridge attachment copies, generated-image copies) older than olderThanMs (0 = everything). Returns the count.
+// Remove uploads (and generated-image copies) older than olderThanMs (0 = everything). Returns the count.
 export const cleanUploads = (root, { olderThanMs = 0, now = Date.now() } = {}) => {
   let removed = 0;
   const sweep = (dir, depth = 0) => {
@@ -235,7 +235,6 @@ export const cleanUploads = (root, { olderThanMs = 0, now = Date.now() } = {}) =
     }
   };
   sweep(uploadsDir(root));
-  sweep(bridgeAttachmentsDir(root));
   sweep(path.join(officePaths(root).dir, 'generated')); // v1.7.0: copies of Codex-generated images (lib/codex-images.mjs)
   return removed;
 };
@@ -247,10 +246,6 @@ export const parseDuration = (s) => {
   const unit = { '': 86400000, d: 86400000, h: 3600000, m: 60000, s: 1000 }[m[2].toLowerCase()];
   return Math.round(Number(m[1]) * unit);
 };
-
-// ---- bridge attachments ------------------------------------------------------------------------------
-// Copies for bridge workers live next to the packets (already gitignored: context/agent-bridge-packets/).
-export const bridgeAttachmentsDir = (root) => path.join(officePaths(root).packets, 'attachments');
 
 // Validate an image file on disk (regular file, size, magic). Returns { file, ext, mime, bytes }.
 export const validateImageFile = (file, { maxBytes = MEDIA_DEFAULTS.maxUploadBytes } = {}) => {
@@ -266,18 +261,6 @@ export const validateImageFile = (file, { maxBytes = MEDIA_DEFAULTS.maxUploadByt
   const type = sniffImage(head);
   if (!type) throw new MediaError(415, 'bad_type', 'only PNG, JPEG, WebP or GIF images can be attached');
   return { file: path.resolve(file), ext: type.ext, mime: type.mime, bytes: st.size };
-};
-
-// Copy validated attachments to context/agent-bridge-packets/attachments/<taskId>/<n>.<ext> (0600).
-export const copyBridgeAttachments = (root, taskId, list) => {
-  if (!list.length) return [];
-  const dir = ensurePrivateDir(path.join(ensurePrivateDir(bridgeAttachmentsDir(root)), `${taskId}-${Date.now().toString(36)}`));
-  return list.map((a, i) => {
-    const dst = path.join(dir, `${i + 1}.${a.ext}`);
-    fs.copyFileSync(a.file, dst);
-    fs.chmodSync(dst, 0o600);
-    return { path: dst, mime: a.mime, bytes: a.bytes };
-  });
 };
 
 const readHead = (file, n) => {
@@ -361,7 +344,7 @@ export const resolveMediaFile = (root, rel, allowed, { maxBytes = MEDIA_DEFAULTS
 };
 
 // ---- produced-media detection ---------------------------------------------------------------------------
-// Image paths mentioned in free text (assistant message, bridge reply): absolute, ./relative or
+// Image paths mentioned in free text (assistant message): absolute, ./relative or
 // dir/relative paths ending in an image extension, with or without `backticks` / quotes / markdown links.
 const PATH_IN_TEXT = /(?:^|[\s`'"(<\[])((?:[A-Za-z]:[\\/]|\/|\.{1,2}\/|~\/)?[\p{L}\p{M}\p{N}_.\-\\/]*?[\p{L}\p{M}\p{N}_.\-]+\.(?:png|jpe?g|webp|gif))(?=$|[\s`'")>\],:;!?])/giu;
 

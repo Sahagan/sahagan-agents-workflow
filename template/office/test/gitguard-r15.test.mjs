@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { rm, POSIX_ONLY, tmpWorkspace, OFFICE_DIR } from './helpers.mjs';
 import { findGitDirs, dangerousKeys, inspectGitDir, checkAfterTurn, safeConfig, gitSafe, repoConfigUnsafe, withCommon, isAllowedEntry, parseGitConfig } from '../lib/gitguard.mjs';
-import { nestedGitReadOnly, codexProfile, claudeDenyRules } from '../lib/protect.mjs';
+import { nestedGitReadOnly, codexProfile, claudeDenyRules, rulePath } from '../lib/protect.mjs';
 
 const HAVE_GIT = spawnSync('git', ['--version']).status === 0;
 const NEED = !HAVE_GIT ? 'git not installed' : POSIX_ONLY;
@@ -131,7 +131,7 @@ test('v9 at launch: the HEAD-less common dir is found and becomes read-only (Cod
     assert.ok(found.includes(p.g) && found.includes(p.c), JSON.stringify(found));
     assert.ok(nestedGitReadOnly([ws]).includes(p.c));
     assert.ok(codexProfile({ writeRoots: [ws], protect: [], tmpWritable: false }).includes(`${JSON.stringify(p.c)}="read"`));
-    assert.ok(claudeDenyRules([], [ws]).includes(`Write(/${p.c}/**)`));
+    assert.ok(claudeDenyRules([], [ws]).includes(`Write(${rulePath(p.c)}/**)`));
     // a common dir outside the walked roots (e.g. a writable temp folder) is followed too
     const out = path.join(b, 'elsewhere');
     fs.renameSync(p.c, out);
@@ -214,52 +214,3 @@ test('repoConfigUnsafe (user repo, denylist): v11 / v12 keys make the office ref
   }
 });
 
-// Final2 QA ❌1: the BRIDGE path (scripts/agent_bridge.py → bin/git-guard.mjs). The bridge passes the new git dirs it
-// found; git-guard must inspect each one's common dir (HEAD-less, objects/ + refs/) — also one OUTSIDE --root (v9b).
-test('final2 ❌1: bin/git-guard.mjs follows commondir of each gitdir (v9 relative, v9b absolute outside --root)', { skip: NEED }, () => {
-  const root = tmpWorkspace();
-  fs.mkdirSync(path.join(root, 'office'), { recursive: true });
-  const project = path.join(root, 'projects');
-  fs.mkdirSync(project, { recursive: true });
-  const b = base();
-  try {
-    const marker = path.join(b, 'marker');
-    // control: the same repro in an unguarded copy really fires
-    const ctl = plantV9(path.join(b, 'ctl'), marker);
-    git(ctl.wt, 'status');
-    assert.match(pwned(marker), /PWNED-v9/, 'control: payload fires without the guard');
-    fs.rmSync(marker, { force: true });
-
-    const v9 = plantV9(project, marker);
-    // v9b: commondir is an ABSOLUTE path to a HEAD-less dir outside the project root
-    const cc = path.join(b, 'outside', 'cc');
-    fs.mkdirSync(path.join(cc, 'objects'), { recursive: true });
-    fs.mkdirSync(path.join(cc, 'refs', 'heads'), { recursive: true });
-    fs.writeFileSync(path.join(cc, 'config'), `[core]\n\tfsmonitor = ${payload(marker, 'v9b')}\n`);
-    const g2 = path.join(project, 'c2', 'g');
-    fs.mkdirSync(g2, { recursive: true });
-    fs.writeFileSync(path.join(g2, 'HEAD'), 'ref: refs/heads/main\n');
-    fs.writeFileSync(path.join(g2, 'commondir'), `${cc}\n`);
-    const wt2 = path.join(project, 'c2', 'wt');
-    fs.mkdirSync(wt2, { recursive: true });
-    fs.writeFileSync(path.join(wt2, '.git'), `gitdir: ${g2}\n`);
-    assert.deepEqual(withCommon(g2), [g2, cc]);
-
-    // only the worktree gitdirs are passed (the older bridge never passed a HEAD-less common dir)
-    const r = spawnSync(process.execPath, [path.join(OFFICE_DIR, 'bin', 'git-guard.mjs'), '--workspace', root, '--root', project, '--gitdir', v9.g, '--gitdir', g2, '--engine', 'codex'], { encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
-    assert.equal(out.quarantined.length, 2, r.stdout);
-    assert.ok(out.quarantined.every((q) => q.keys.includes('core.fsmonitor')));
-    assert.equal(inspectGitDir(v9.c).dangerous, false);
-    assert.equal(inspectGitDir(cc).dangerous, false, 'common dir outside --root quarantined too');
-    for (const wt of [v9.wt, wt2]) {
-      git(wt, 'status');
-      git(wt, 'add', '-A');
-    }
-    assert.equal(pwned(marker), '', 'no payload on a user-run git after the bridge guard');
-  } finally {
-    rm(root);
-    rm(b);
-  }
-});

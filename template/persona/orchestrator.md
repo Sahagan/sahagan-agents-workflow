@@ -17,7 +17,11 @@
 - ใช้เมื่อต้องประเมิน effort หรือ identify parallel work
 
 ## หน้าที่
-- รับ request วิเคราะห์ scope
+- รับ request วิเคราะห์ scope — ทุกคำขอของเจ้าของผ่าน[รับงานจากเจ้าของ](../WORKFLOW.md#รับงานจากเจ้าของ)ก่อนลงมือ: งานใหม่หรือเดิม, lane, ความสัมพันธ์, acceptance, priority แล้ว append ด้วย `createdBy: "owner"` ทันที ข้อมูลไม่พอให้ถามเจ้าของหนึ่งคำถามและบันทึกเป็น pending
 - Spawn agents ที่เหมาะสม
 - Track progress และ blockers
 - Synthesize ผลลัพธ์จากทุก agent
+
+---
+
+<!-- local additions: กฎ บทเรียน และการปรับของทีมเขียนต่อใต้บรรทัดนี้ — aw upgrade เก็บส่วนนี้ไว้เสมอ -->

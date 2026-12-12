@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // v1.7.1: hooks spawned by tests inherit this → no detached `handoff.mjs` refresh racing the temp-dir cleanup
@@ -11,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 // spawn (32 office tests failed). Cleared here, before anything is spawned; a test that needs one sets it explicitly.
 for (const k of Object.keys(process.env)) if (k.startsWith('OFFICE_') || k === 'CLAUDE_CODE_SESSION_ID') delete process.env[k];
 process.env.OFFICE_HOOK_HANDOFF = '0';
+// hooks hard-stop after 180 ms (a fail-safe for Claude); a loaded CI runner can exceed that on a cold import, so tests allow 5 s.
+process.env.OFFICE_HOOK_HARD_STOP_MS = '5000';
 
 export const OFFICE_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const TEMPLATE_DIR = path.resolve(OFFICE_DIR, '..');
@@ -30,17 +33,6 @@ export const tmpWorkspace = () => {
 export const viewerWorkspace = (extra = {}) => {
   const dir = tmpWorkspace();
   fs.writeFileSync(path.join(dir, 'office', 'config.json'), JSON.stringify({ mode: 'viewer', ...extra }));
-  return dir;
-};
-
-// A workspace that can run the real bridge: scripts/agent_bridge.py + interconnect/ from the template.
-export const bridgeWorkspace = (limits = {}) => {
-  const dir = tmpWorkspace();
-  fs.mkdirSync(path.join(dir, 'scripts'));
-  fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', 'agent_bridge.py'), path.join(dir, 'scripts', 'agent_bridge.py'));
-  fs.mkdirSync(path.join(dir, 'interconnect'));
-  for (const f of ['worker-contract.md', 'no-mcp.json', 'model-budget-policy.json']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'interconnect', f), path.join(dir, 'interconnect', f));
-  if (Object.keys(limits).length) fs.writeFileSync(path.join(dir, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ limits }));
   return dir;
 };
 
@@ -71,6 +63,9 @@ export const fakeBin = (scripts, { login = true } = {}) => {
   }
   return dir;
 };
+// python3 is not on PATH on Windows runners (python / py are): first interpreter that runs, or null.
+export const PYTHON = ['python3', 'python'].find((p) => !spawnSync(p, ['--version'], { stdio: 'ignore' }).error) ?? null;
+
 export const POSIX_ONLY = process.platform === 'win32' ? 'fake CLIs are POSIX shebang scripts' : false;
 
 export const withPath = (dir) => {

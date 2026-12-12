@@ -1,15 +1,15 @@
 // Round 12 (r11 QA ❌1) — paths an office-launched agent may never modify, even inside a writable root.
 //
-// Why: the office and the bridge EXECUTE code and config that live inside the workspace. An agent allowed to
+// Why: the office and `aw spawn` EXECUTE code and config that live inside the workspace. An agent allowed to
 // Edit/Write the whole workspace could change office/hooks/claude-hook.mjs (run by every later Claude tool call),
-// office/bin/ask.mjs or scripts/agent_bridge.py (run through the allowed `aw ask` Bash rule), .claude/settings.json
+// office/bin/persona.mjs or office/bin/handoff.mjs (run through the allowed `aw …` Bash rules), .claude/settings.json
 // (hooks), office/config.json (extraFolders = its own folder grants), .git/hooks, .vscode/tasks.json … and so
 // run code outside its permissions without any Bash tool. Reading them stays allowed.
 //
 // Enforcement (verified 2026-12-01 on the installed CLIs, see office/README.md "Protected paths"):
 //   Claude Code 2.1.333: --disallowedTools Edit(//<abs>) Edit(//<abs>/**) Write(//<abs>) Write(//<abs>/**) — a deny rule
 //     beats the Edit/Write(//<root>/**) allow rule; applies to the console chat, its Agent-tool subagents and
-//     bridge workers (scripts/agent_bridge.py mirrors this list).
+//     spawned workers.
 //   codex-cli 0.172.0: a permissions profile (-c permissions.office.filesystem={…} -c default_permissions="office")
 //     with "<root>"="write" and "<root>/office"="read" — the more specific entry wins; shell writes, renames and
 //     apply_patch into a read entry fail ("Operation not permitted" / "patch rejected"). The CLI flag --sandbox
@@ -41,7 +41,7 @@ import path from 'node:path';
 import { findGitDirs } from './gitguard.mjs';
 import { stateBaseDir } from './fullaccess.mjs';
 
-// Inside the agents-workflow root only (the code and config the office / bridge run). `persona/` (round 13, r12 ⚠️):
+// Inside the agents-workflow root only (the code and config the office runs). `persona/` (round 13, r12 ⚠️):
 // a persona body becomes the system prompt of that teammate, so a direct write becomes a proposal card (aw persona add
 // still works — it never writes there itself; the server applies the approved proposal).
 export const PROTECTED_IN_WORKFLOW = ['office', 'scripts', 'interconnect', 'persona', 'package.json', 'node_modules'];
@@ -84,7 +84,7 @@ export const protectedPaths = (root, writeRoots = []) => {
   for (const r of [root, ...writeRoots].filter(Boolean)) for (const n of PROTECTED_IN_EVERY_ROOT) add(path.join(r, n));
   // round 15: the existing .code-workspace files next to the workflow root (the one that defines the writable folders)
   if (root) for (const f of siblingWorkspaceFiles(root)) add(f);
-  // v1.7.0: the server-private state (full-access records, the human's queued messages, bridge grants — lib/fullaccess.mjs).
+  // v1.7.0: the server-private state (full-access records, the human's queued messages — lib/fullaccess.mjs).
   // Normally outside every writable root anyway; this keeps it unwritable if the user ever allows a folder above it.
   if (root) add(stateBaseDir());
   return out;
@@ -161,7 +161,7 @@ export const codexProfile = ({ writeRoots, protect, tmpWritable, nested = true }
   if (nested) entries.push(...nestedGitReadOnly(writeRoots).map((p) => [p, 'read']), ...codexNestedDeny(writeRoots));
   const tmp = tmpWritable ? 'write' : 'read'; // 'none' would also hide them from reads
   entries.push([':slash_tmp', tmp], [':tmpdir', tmp]);
-  // r16 QA ⚠️2: the server-private state (full-access records, the human's queued messages, bridge grant nonces) is not
+  // r16 QA ⚠️2: the server-private state (full-access records, the human's queued messages) is not
   // even readable by a standard Codex turn (was "read" via the protected list)
   entries.push([stateBaseDir(), 'none']);
   const seen = new Map();

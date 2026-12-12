@@ -152,7 +152,7 @@
     const el = O.el;
     const av = el('canvas', { class: 'mon-av', width: '32', height: '32', 'aria-hidden': 'true' });
     try {
-      O.Sprites.drawAvatar(av, r.role, { anim: r.paused || (r.orchestrator && r.bucket === 'idle') ? 'sleep' : r.bucket === 'working' ? 'type' : 'idle' });
+      O.Sprites.drawAvatar(av, r.role, { anim: r.paused || (r.orchestrator && r.bucket === 'idle') ? 'sleep' : 'portrait' });
     } catch (e) { /* sheets not ready yet: next render */ }
     const job = (O.ROLES[r.role] || {}).job || '';
     const engine = r.engine ? el('span', { class: 'engine-chip sm', dataset: { engine: r.engine }, text: O.engineLabel(r.engine) }) : null;
@@ -196,6 +196,28 @@
     if (r.orchestrator && r.sessionId) O.Drawer.openSession(r.sessionId, from, a || null, { id: r.catId, sessionId: r.sessionId });
     else if (a) O.Drawer.open(a, { id: r.catId }, from);
   }
+  function renderBudget(budget) {
+    let box = $('monBudget');
+    if (!box) {
+      box = O.el('div', { id: 'monBudget', class: 'mon-budget' });
+      const list = $('monList');
+      if (list && list.parentNode) list.parentNode.insertBefore(box, list);
+    }
+    const tasks = (budget && budget.tasks || []).filter((t) => t.used > 0);
+    if (!tasks.length) { box.hidden = true; return; }
+    box.hidden = false;
+    O.clear(box);
+    const el = O.el;
+    for (const t of tasks) {
+      const atCap = t.remaining <= 0;
+      const short = t.taskId.length > 24 ? '…' + t.taskId.slice(-24) : t.taskId;
+      box.append(el('div', { class: 'mon-bgt-row', dataset: { cap: String(atCap) } },
+        el('span', { class: 'mon-bgt-task mono muted', title: t.taskId, text: short }),
+        el('span', { class: 'mon-bgt-val mono', text: `${t.used}/${t.max}` }),
+        atCap ? el('span', { class: 'tag mon-bgt-cap', text: 'cap' }) : null));
+    }
+  }
+
   function render() {
     const list = $('monList');
     if (!list) return;
@@ -246,6 +268,7 @@
     setState(s) {
       state = s;
       render();
+      renderBudget(s && s.budget);
     },
     /** live: a tool / prompt / status event updates that row's action line at once (the state refresh follows) */
     onEvent(e) {

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { OFFICE_DIR, rm } from './helpers.mjs';
-import { protectedPaths, isProtectedPath, claudeDenyRules, codexNestedDeny, nestedGitReadOnly, codexProfile, PROTECTED_IN_WORKFLOW, PROTECTED_IN_EVERY_ROOT } from '../lib/protect.mjs';
+import { protectedPaths, isProtectedPath, rulePath, claudeDenyRules, codexNestedDeny, nestedGitReadOnly, codexProfile, PROTECTED_IN_WORKFLOW, PROTECTED_IN_EVERY_ROOT } from '../lib/protect.mjs';
 import { chatCommand, claudeIsolationArgs, officeHookSettings, claudeAgentsJson, permissionsFor } from '../lib/engines.mjs';
 import { createProposalStore, assessRisk } from '../lib/proposals.mjs';
 
@@ -31,17 +31,20 @@ const fixture = () => {
 
 test('persona/ is a protected workflow path; config names are protected at any depth of a writable root', () => {
   assert.ok(PROTECTED_IN_WORKFLOW.includes('persona'));
-  const list = protectedPaths('/w/aw', ['/w/aw', '/w/app']);
-  assert.ok(isProtectedPath('/w/aw/persona/sneaky.md', list, ['/w/aw']));
-  for (const n of PROTECTED_IN_EVERY_ROOT) {
-    assert.ok(isProtectedPath(`/w/aw/projects/app/${n}`, list, ['/w/aw', '/w/app']), n);
-    assert.ok(isProtectedPath(`/w/aw/projects/app/${n}/x`, list, ['/w/aw', '/w/app']), `${n}/x`);
-    assert.ok(isProtectedPath(`/w/app/a/b/c/${n}/x`, list, ['/w/aw', '/w/app']), `deep ${n}`);
+  // native spelling (path.normalize): on Windows these literals become \\w\\aw\\… like every path the product handles
+  const n = (p) => path.normalize(p);
+  const [aw, app] = [n('/w/aw'), n('/w/app')];
+  const list = protectedPaths(aw, [aw, app]);
+  assert.ok(isProtectedPath(n('/w/aw/persona/sneaky.md'), list, [aw]));
+  for (const name of PROTECTED_IN_EVERY_ROOT) {
+    assert.ok(isProtectedPath(n(`/w/aw/projects/app/${name}`), list, [aw, app]), name);
+    assert.ok(isProtectedPath(n(`/w/aw/projects/app/${name}/x`), list, [aw, app]), `${name}/x`);
+    assert.ok(isProtectedPath(n(`/w/app/a/b/c/${name}/x`), list, [aw, app]), `deep ${name}`);
   }
-  assert.ok(!isProtectedPath('/w/aw/projects/app/src/a.ts', list, ['/w/aw']));
-  assert.ok(!isProtectedPath('/w/aw/projects/app/scripts/build.sh', list, ['/w/aw']), 'scripts/ is protected in the workflow root only');
-  assert.ok(!isProtectedPath('/w/aw/projects/app/.claudex/a', list, ['/w/aw']), 'whole segment match only');
-  assert.ok(!isProtectedPath('/elsewhere/.claude/x', list, ['/w/aw']), 'outside every root: not ours to judge');
+  assert.ok(!isProtectedPath(n('/w/aw/projects/app/src/a.ts'), list, [aw]));
+  assert.ok(!isProtectedPath(n('/w/aw/projects/app/scripts/build.sh'), list, [aw]), 'scripts/ is protected in the workflow root only');
+  assert.ok(!isProtectedPath(n('/w/aw/projects/app/.claudex/a'), list, [aw]), 'whole segment match only');
+  assert.ok(!isProtectedPath(n('/elsewhere/.claude/x'), list, [aw]), 'outside every root: not ours to judge');
 });
 
 test('Claude deny rules: `<root>/**/<name>` (+ /**) for every config name and writable root', () => {
@@ -54,21 +57,22 @@ test('Claude deny rules: `<root>/**/<name>` (+ /**) for every config name and wr
   const f = fixture();
   try {
     const deny = permissionsFor('phayu', 'work', 'dev', f.root).claudeDisallowed.split(',');
-    assert.ok(deny.includes(`Write(/${f.root}/**/.claude/**)`) && deny.includes(`Edit(/${f.root}/**/.mcp.json)`));
-    assert.ok(deny.includes(`Write(/${path.join(f.root, 'persona')}/**)`));
+    assert.ok(deny.includes(`Write(${rulePath(f.root)}/**/.claude/**)`) && deny.includes(`Edit(${rulePath(f.root)}/**/.mcp.json)`));
+    assert.ok(deny.includes(`Write(${rulePath(path.join(f.root, 'persona'))}/**)`));
   } finally {
     rm(f.base);
   }
 });
 
 test('Codex profile: nested config names glob-denied, nested git dirs read-only as a whole (round 14)', () => {
-  const d = Object.fromEntries(codexNestedDeny(['/w/aw']));
+  const aw = path.normalize('/w/aw');
+  const d = Object.fromEntries(codexNestedDeny([aw]));
   for (const n of ['.claude', '.codex', '.agents', '.vscode', '.mcp.json']) {
-    assert.equal(d[`/w/aw/*/**/${n}`], 'deny');
-    assert.equal(d[`/w/aw/*/**/${n}/**`], 'deny');
+    assert.equal(d[path.join(aw, '*', '**', n)], 'deny');
+    assert.equal(d[`${path.join(aw, '*', '**', n)}/**`], 'deny');
   }
-  assert.equal(d['/w/aw/*/**/.git/hooks'], 'deny');
-  assert.ok(!('/w/aw/*/**/.git' in d), 'nested .git itself is not denied (git would break)');
+  assert.equal(d[path.join(aw, '*', '**', '.git', 'hooks')], 'deny');
+  assert.ok(!(path.join(aw, '*', '**', '.git') in d), 'nested .git itself is not denied (git would break)');
   const f = fixture();
   try {
     const ro = nestedGitReadOnly([f.root]);
@@ -76,10 +80,11 @@ test('Codex profile: nested config names glob-denied, nested git dirs read-only 
     assert.ok(ro.includes(path.join(f.root, 'projects', 'lib', 'deep', 'repo', '.git')));
     const prof = codexProfile({ writeRoots: [f.root], protect: protectedPaths(f.root, [f.root]), tmpWritable: false });
     assert.ok(prof.includes(`${JSON.stringify(path.join(f.app, '.git'))}="read"`));
-    assert.ok(prof.includes(`${JSON.stringify(`${f.root}/*/**/.claude/**`)}="deny"`));
+    assert.ok(prof.includes(`${JSON.stringify(`${path.join(f.root, '*', '**', '.claude')}/**`)}="deny"`));
     assert.ok(prof.includes(`${JSON.stringify(path.join(f.root, 'persona'))}="read"`));
     const argv = chatCommand({ engine: 'codex', role: 'phayu', root: f.root, cwd: f.app });
-    assert.ok(argv.some((a) => a.includes('*/**/.claude/**')), 'codex write turn carries the nested denies');
+    // Windows: no permissions profile (not verified there, see codexWriteArgs) → legacy workspace-write sandbox only
+    assert.equal(argv.some((a) => a.includes('*/**/.claude/**')), process.platform !== 'win32', 'codex write turn carries the nested denies');
   } finally {
     rm(f.base);
   }
@@ -96,7 +101,8 @@ test('Claude isolation (v1.7.0): EVERY standard turn — the root included — l
     const events = Object.keys(JSON.parse(fs.readFileSync(path.join(OFFICE_DIR, 'claude-settings.office.json'), 'utf8')).hooks);
     assert.deepEqual(Object.keys(s.hooks), events, 'every office hook event');
     const cmd = s.hooks.PreToolUse[0].hooks[0].command;
-    assert.equal(cmd, `node "${path.join(f.root, 'office', 'hooks', 'claude-hook.mjs')}"`, 'absolute path, not CLAUDE_PROJECT_DIR');
+    // absolute path (forward slashes: the same string works in the Windows shell hooks run through), not CLAUDE_PROJECT_DIR
+    assert.equal(cmd, `node "${path.join(f.root, 'office', 'hooks', 'claude-hook.mjs').replace(/\\/g, '/')}"`);
     assert.equal(s.hooks.PreToolUse[0].matcher, '*');
     assert.ok(!iso.includes('--agents'), 'no subagents for a non-delegating turn');
     // orchestrator: the root's subagents come along, without frontmatter hooks

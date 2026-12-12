@@ -2,7 +2,7 @@
 // layout as context/handoff.template.md (the workflow's handoff format), filled from:
 //   context/session-state.json (taskId, goal, paths, agents, shared_context, validation, nextAction, budget)
 //   projects/task-log.jsonl (latest record per taskId), git status (names only), office events,
-//   the bridge ledger (dispatches + remaining budget) and .office/context/notes.md.
+//   the dispatch ledger (remaining budget) and .office/context/notes.md.
 // Everything free-text passes the redactor; file contents are never copied in.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { getRole } from './team.mjs';
 import { readEvents } from './events.mjs';
 import { reduce } from './reducer.mjs';
 import { redact, summarize } from './redact.mjs';
-import { bridgeView, ledgerEvents, ledgerRegistry } from './bridge.mjs';
+import { ledgerView } from './ledger.mjs';
 
 const MAX_NOTES = 12000;
 const ACTIVE = ['working', 'thinking', 'waiting', 'limited'];
@@ -75,7 +75,7 @@ export const continueCommands = (role) => ({
 const list = (items, empty = '-') => (items.length ? items.map((x) => `- ${x}`) : [`- ${empty}`]);
 const s = (v, n = 140) => summarize(typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v), n);
 
-export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], notes = '', sessionState = {}, bridge = { requests: [], budget: { tasks: [] } }, role, engine, now = new Date(), root = '', baseline = '' }) => {
+export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], notes = '', sessionState = {}, budget = { tasks: [] }, role, engine, now = new Date(), root = '', baseline = '' }) => {
   const st = state || reduce(events, { now: now.getTime() });
   const ss = sessionState && typeof sessionState === 'object' ? sessionState : {};
   const continueRole = role || pickContinueRole(st.agents);
@@ -92,7 +92,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     return `${e}: ${l.level}${typeof l.usedPercent === 'number' ? ` ${l.usedPercent}%` : ''}${l.resetAt ? ` (reset ${l.resetAt})` : ''}`;
   };
 
-  // Ownership: who is on what right now (office agents + running bridge workers + session-state agents).
+  // Ownership: who is on what right now (office agents + session-state agents).
   const owners = [];
   for (const a of st.agents.filter((x) => ACTIVE.includes(x.status))) owners.push(`${a.role}#${a.index}@${a.engine} — ${a.status}${a.activity ? `: ${s(a.activity, 80)}` : ''}${a.task ? ` · ${s(a.task, 80)}` : ''}`);
   for (const [r, a] of Object.entries(ss.agents || {})) {
@@ -118,8 +118,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     ...(Array.isArray(shared.blockers) ? shared.blockers.map((b) => `blocker: ${s(b)}`) : []),
   ];
   const checks = Array.isArray(ss.validation?.checks) ? ss.validation.checks.map((c) => s(c)) : [];
-  const dispatches = (bridge.requests || []).slice(0, 8).map((r) => `${r.taskId} → ${r.toRole}@${r.toEngine} [${r.status}]${r.replySummary ? `: ${r.replySummary}` : ''}`);
-  const budgets = (bridge.budget?.tasks || []).slice(0, 5).map((b) => `${b.taskId}: ${b.used}/${b.max} dispatches (เหลือ ${b.remaining}), premium ${b.premiumUsed}/${b.premiumMax}`);
+  const budgets = (budget?.tasks || []).slice(0, 5).map((b) => `${b.taskId}: ${b.used}/${b.max} dispatches (เหลือ ${b.remaining}), premium ${b.premiumUsed}/${b.premiumMax}`);
   const cmds = continueCommands(continueRole);
 
   return [
@@ -163,9 +162,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     '',
     `- Checks ที่รันแล้วพร้อมผลจริง: ${checks.join(' · ') || '-'}`,
     `- Independent QA: ${s(ss.validation?.independentQa || 'pending', 40)}`,
-    '- ข้อจำกัดที่ยังยืนยันไม่ได้: bridge `process_succeeded` ไม่ใช่ QA ผ่าน (taskStatus: unverified)',
-    '- Bridge dispatches ล่าสุด:',
-    ...list(dispatches, '(ไม่มี)').map((l) => `  ${l}`),
+    '- ข้อจำกัดที่ยังยืนยันไม่ได้: worker ที่ exit 0 ไม่ใช่ QA ผ่าน (ใต้ฝุ่นเป็นคนตัดสิน)',
     '- งบที่เหลือต่อ work package (model-budget-policy):',
     ...list(budgets, '(ยังไม่มี dispatch)').map((l) => `  ${l}`),
     '',
@@ -173,7 +170,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     '',
     `- ${ss.nextAction ? s(ss.nextAction) : 'อ่าน notes.md และ git status แล้วทำต่อจาก "สิ่งที่ยังไม่ได้ทำ" — อย่าเริ่มใหม่จากศูนย์'}`,
     `- ส่งต่ออีก engine **เฉพาะเมื่อผู้ใช้สั่ง** (ห้ามรันเองและห้ามรันตอนปิด session): Codex \`${cmds.codex}\` · Claude \`${cmds.claude}\` (หรือผู้ใช้กดปุ่มใน office)`,
-    '- ขอให้ role อื่นช่วยจาก Claude หรือ terminal: `aw ask --to <role>[@engine] --task "…"` (ผ่าน scripts/agent_bridge.py นับงบเดียวกัน)',
+    '- ขอให้ role อื่นช่วย: Agent tool (Claude) / spawn_agent (Codex) หรือ `aw spawn --role <role> --engine <e> --task-id <id> -- <command>` (นับงบเดียวกัน)',
     '',
     '### Agent notes (.office/context/notes.md)',
     '',
@@ -186,9 +183,9 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
 export const writeHandoff = (root, { role, engine, events, registry } = {}) => {
   const p = officePaths(root);
   const evsOwn = events || readEvents(root, { limit: 3000 });
-  const view = bridgeView(root, { limit: 50 });
-  const evs = [...evsOwn, ...ledgerEvents(root, view)].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
-  const reg = { ...(registry || readJson(p.agents, {})), ...ledgerRegistry(view) };
+  const view = ledgerView(root);
+  const evs = [...evsOwn].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const reg = registry || readJson(p.agents, {});
   const now = new Date();
   const state = reduce(evs, { now: now.getTime(), registry: reg });
   const sha = git(root, ['rev-parse', '--short', 'HEAD']);
@@ -199,7 +196,7 @@ export const writeHandoff = (root, { role, engine, events, registry } = {}) => {
     tasks: latestTasks(root),
     notes: readNotes(root),
     sessionState: readJson(p.sessionState, {}),
-    bridge: view,
+    budget: view.budget,
     role,
     engine,
     now,

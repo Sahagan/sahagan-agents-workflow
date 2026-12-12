@@ -50,7 +50,7 @@
       else swap();
     });
     if (!m.url) {
-      // only a path so far (bridge request media): sign it now
+      // only a path so far (request media): sign it now
       retried = true;
       img.removeAttribute('src');
       resign(m).then((url) => {

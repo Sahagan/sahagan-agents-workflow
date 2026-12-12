@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code hook → redacted office event. Wired by `aw office --install` (merges
 // office/claude-settings.office.json into .claude/settings.json). The command is guarded with a
-// `node -e` file-existence check (cross-platform: sh/bash/cmd/PowerShell), so a session whose project dir has no office/ (e.g. a bridge worker in a project repo)
+// `node -e` file-existence check (cross-platform: sh/bash/cmd/PowerShell), so a session whose project dir has no office/ (e.g. a spawned worker in a project repo)
 // runs nothing instead of failing.
 //
 // Payload fields verified against Claude Code 2.1.333 (hook input schemas in the installed binary + real runs):
@@ -22,7 +22,6 @@
 //                                       remembered per agent_id in .office/cache/subagent-roles/ for its later events
 //   Stop + SessionEnd                 → one `stop` per turn: `claude -p` fires both, SessionEnd only adds one when no
 //                                       Stop came since the last prompt (marker in .office/cache/stopped/)
-//   bridge worker (OFFICE_BRIDGE_ROLE) → role = roster match of the packet role; agentId = bridge-<runId> (set by the bridge)
 //   console / spawn child             → OFFICE_ROLE / OFFICE_AGENT_ID from bin/spawn.mjs
 //   office session (all of the above) → OFFICE_SESSION_ID, inherited through every delegation path
 //
@@ -39,13 +38,20 @@
 //   SessionEnd    of a VS Code / interactive terminal session → a `status` (code session_end, ended) so the cat leaves at
 //                 once. `claude -p` fires SessionEnd (reason "other") after every run: there it ends a turn, not the
 //                 session (it may be resumed), so the cat walks out by the idle rule instead.
-// Fail-safe: never blocks Claude — prints nothing, always exits 0, hard-stops after 180ms.
+// task log v2 (lib/tasklog.mjs): an Agent call whose description (or prompt first line / `Task:` line) starts with
+//   `[TASK-ID]` → PreToolUse appends `assign` {actor: role of subagent_type, engine claude, runId = tool_use_id} to
+//   projects/task-log.jsonl (+ `handover` when another role/engine held the unfinished task) and parks the run in
+//   .office/cache/task-runs/tool-<id>.json; SubagentStart moves it to agent-<agent_id>.json (via the claimed brief's
+//   tool_use_id; PostToolUse's exact child id corrects it); SubagentStop appends `agent_result` {durationMs}. Only for a
+//   taskId Angpao already created; never changes the status; quiet best-effort like everything else here.
+// Fail-safe: never blocks Claude — prints nothing, always exits 0, hard-stops after 180ms
+// (OFFICE_HOOK_HARD_STOP_MS overrides the limit; only the test suite sets it, for slow CI runners).
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 
-const HARD_STOP = setTimeout(() => process.exit(0), 180);
+const HARD_STOP = setTimeout(() => process.exit(0), Number(process.env.OFFICE_HOOK_HARD_STOP_MS) || 180);
 HARD_STOP.unref?.();
 
 const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead']);
@@ -59,6 +65,7 @@ const run = async () => {
   const { claudeSource } = await import('../lib/source.mjs');
   const { registerThread } = await import('../lib/threads.mjs');
   const { promptTitle, isInternalPrompt, briefTopic } = await import('../lib/title.mjs');
+  const { tryTaskEvent, taskIdOfAgentCall, stripTaskPrefix } = await import('../lib/tasklog.mjs');
 
   let raw = '';
   for await (const chunk of process.stdin) {
@@ -77,7 +84,6 @@ const run = async () => {
   const env = process.env;
   const name = p.hook_event_name || process.argv[2];
   const inSubagent = Boolean(p.agent_id);
-  const bridgeRole = env.OFFICE_BRIDGE_ROLE ? matchRoleId(root, env.OFFICE_BRIDGE_ROLE) : null;
   const agentId = p.agent_id || env.OFFICE_AGENT_ID || p.session_id || 'claude-main';
   const cacheDir = officePaths(root).cache;
   const safeName = (x) => (typeof x === 'string' && /^[A-Za-z0-9._:-]{1,120}$/.test(x) ? x.replace(/:/g, '_') : null);
@@ -94,7 +100,7 @@ const run = async () => {
   const remembered = inSubagent ? rememberedRole() : null;
   // r19: empty agent_type = not an Agent-tool subagent (internal helper) → invisible, unless a brief named it earlier
   if (inSubagent && !String(p.agent_type || '').trim() && !remembered) return;
-  let role = inSubagent ? typedRole || remembered || 'unassigned' : bridgeRole || normalizeRole(env.OFFICE_ROLE);
+  let role = inSubagent ? typedRole || remembered || 'unassigned' : normalizeRole(env.OFFICE_ROLE);
   const spawned = Boolean(env.OFFICE_AGENT_ID) || inSubagent;
   const officeSessionId = env.OFFICE_SESSION_ID || null;
   // r19: source — cached per session in the thread index (computed once: one `ps` walk at SessionStart / first prompt)
@@ -120,7 +126,7 @@ const run = async () => {
   const relFile = (f) => {
     if (!f || typeof f !== 'string') return undefined;
     const rel = path.relative(root, f);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep).join('/'); // events/feed are "/"-separated on every OS
     // r20 (r19 QA): never an absolute path in the feed — under home → "~/…", anywhere else → "…/<name>"
     const home = os.homedir();
     if (home && path.isAbsolute(f)) {
@@ -178,6 +184,44 @@ const run = async () => {
     }
   };
 
+  // ---- task log v2: Agent calls that name a task ([TASK-ID] prefix) --------------------------------------------
+  const runKey = (s) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+  const runsDir = path.join(cacheDir, 'task-runs');
+  const runFile = (kind, id) => (runKey(id) ? path.join(runsDir, `${kind}-${runKey(id)}.json`) : null);
+  const readRun = (file) => {
+    try {
+      return file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    } catch {
+      return null;
+    }
+  };
+  const moveRun = (from, to) => {
+    try {
+      if (from && to && fs.existsSync(from)) fs.renameSync(from, to);
+    } catch {
+      /* a lost mapping only loses the agent_result row */
+    }
+  };
+  const taskAssign = (input) => {
+    const taskId = taskIdOfAgentCall(input);
+    if (!taskId) return;
+    const desc = stripTaskPrefix(String(input.description || '')) || String(input.description || '');
+    const agentRole = matchRoleId(root, input.subagent_type) || matchRoleId(root, desc) || runKey(input.subagent_type).toLowerCase() || 'unassigned';
+    const runId = runKey(p.tool_use_id) || undefined;
+    const model = typeof input.model === 'string' && /^[A-Za-z0-9._:\[\]-]{1,80}$/.test(input.model) ? input.model : undefined;
+    const summary = briefTopic(desc) || undefined;
+    const res = tryTaskEvent(root, { taskId, event: 'assign', actor: { role: agentRole, engine: 'claude', ...(model ? { model } : {}), ...(runId ? { runId } : {}) }, ...(summary ? { summary } : {}) }, { quiet: true, env });
+    const file = runFile('tool', p.tool_use_id);
+    if (res.ok && file) {
+      try {
+        fs.mkdirSync(runsDir, { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ taskId, role: agentRole, runId: runId || null, startedAt: Date.now() }));
+      } catch {
+        /* no agent_result for this run */
+      }
+    }
+  };
+
   switch (name) {
     case 'SessionStart':
       if (topLevel) indexThread({ engine: 'claude', threadId: p.session_id, agentId, transcriptPath: p.transcript_path, cwd: p.cwd, source, officeSessionId, role });
@@ -197,6 +241,7 @@ const run = async () => {
         } catch {
           /* the brief is a nicety */
         }
+        taskAssign(p.tool_input);
       }
       appendEvent({ ...base, kind: 'tool_start', summary: toolSummary(), detail: toolDetail() }, root);
       break;
@@ -218,6 +263,8 @@ const run = async () => {
         const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
         const topic = briefTopic(input.description) || briefTopic(String(input.prompt || '').slice(0, 400));
         if (typeof child === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(child) && topic) join = { childAgentId: child, topic, topicSource: 'join' };
+        // task log v2: the exact child id → its task run (SubagentStart did not claim it, e.g. it fired first elsewhere)
+        if (typeof child === 'string') moveRun(runFile('tool', p.tool_use_id), runFile('agent', child));
       }
       appendEvent(
         { ...base, kind: 'tool_end', summary: toolSummary(), detail: { ...toolDetail(), ok: name === 'PostToolUse', durationMs: p.duration_ms, ...join } },
@@ -263,6 +310,7 @@ const run = async () => {
         brief = null;
       }
       const task = brief ? [brief.description, brief.prompt].filter(Boolean).join(' — ') : '';
+      if (brief && brief.toolUseId && p.agent_id) moveRun(runFile('tool', brief.toolUseId), runFile('agent', p.agent_id));
       // v1.8.2: a GUESS — the oldest brief of this type may belong to a sibling started out of order; the parent's
       // PostToolUse(Agent) result (exact agent id) corrects it
       const topic = brief ? briefTopic(brief.description) || briefTopic(brief.prompt) : null;
@@ -308,14 +356,26 @@ const run = async () => {
       );
       break;
     }
-    case 'SubagentStop':
+    case 'SubagentStop': {
       try {
         if (roleFile) fs.rmSync(roleFile, { force: true });
       } catch {
         /* stale role files are tiny */
       }
+      const runPath = runFile('agent', p.agent_id);
+      const taskRun = readRun(runPath);
+      if (taskRun && typeof taskRun.taskId === 'string') {
+        try {
+          fs.rmSync(runPath, { force: true });
+        } catch {
+          /* ignore */
+        }
+        const durationMs = Number.isFinite(taskRun.startedAt) ? Math.max(0, Date.now() - taskRun.startedAt) : undefined;
+        tryTaskEvent(root, { taskId: taskRun.taskId, event: 'agent_result', actor: { role: taskRun.role || role, engine: 'claude', ...(taskRun.runId ? { runId: taskRun.runId } : {}) }, summary: 'subagent stopped', result: { exitCode: null, ...(durationMs !== undefined ? { durationMs } : {}), status: 'stopped' } }, { quiet: true, env });
+      }
       appendEvent({ ...base, kind: 'subagent_done', summary: p.last_assistant_message || `${p.agent_type || 'subagent'} เสร็จ`, detail: { agentType: p.agent_type, via: 'subagent', report: p.last_assistant_message ? summarize(p.last_assistant_message, 400) : undefined, code: p.last_assistant_message ? undefined : 'subagent_done' } }, root);
       break;
+    }
     case 'PreCompact':
       appendEvent({ ...base, kind: 'status', summary: `compact context (${p.trigger || 'auto'})`, detail: { code: 'compact', trigger: p.trigger || 'auto' } }, root);
       if (!spawned) regenHandoff();

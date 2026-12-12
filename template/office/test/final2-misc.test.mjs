@@ -12,7 +12,7 @@ import { matchRoleId } from '../lib/team.mjs';
 const HOOK = path.join(OFFICE_DIR, 'hooks', 'claude-hook.mjs');
 const hook = (p, root) => {
   const env = { ...process.env, OFFICE_WORKSPACE: root };
-  for (const k of ['OFFICE_AGENT_ID', 'OFFICE_ROLE', 'OFFICE_SESSION_ID', 'OFFICE_BRIDGE_ROLE']) delete env[k];
+  for (const k of ['OFFICE_AGENT_ID', 'OFFICE_ROLE', 'OFFICE_SESSION_ID']) delete env[k];
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(p), env, encoding: 'utf8', timeout: 5000 });
   assert.equal(r.status, 0, r.stderr);
 };

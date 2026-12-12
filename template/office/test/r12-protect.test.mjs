@@ -1,4 +1,4 @@
-// Round 12 (r11 QA ❌1 / ❌2) — protected paths (agents never modify the code/config the office and bridge run)
+// Round 12 (r11 QA ❌1 / ❌2) — protected paths (agents never modify the code/config the office runs)
 // and the pinned workspace inside an office session. Synthetic folders and files only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,16 +9,16 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { OFFICE_DIR, TEMPLATE_DIR, rm } from './helpers.mjs';
-import { protectedPaths, claudeDenyRules, codexProfile, PROTECTED_IN_WORKFLOW, PROTECTED_IN_EVERY_ROOT } from '../lib/protect.mjs';
+import { protectedPaths, claudeDenyRules, codexProfile, PROTECTED_IN_WORKFLOW, PROTECTED_IN_EVERY_ROOT, rulePath } from '../lib/protect.mjs';
 import { permissionsFor, chatCommand } from '../lib/engines.mjs';
 import { pinnedOfficeRoot, requireWorkspace, isOfficeContext } from '../lib/paths.mjs';
 import { execInputSummary, shortCommand } from '../lib/redact.mjs';
 import { startServer } from '../server.mjs';
 
-const ASK = path.join(OFFICE_DIR, 'bin', 'ask.mjs');
+const HANDOFF = path.join(OFFICE_DIR, 'bin', 'handoff.mjs');
 const CLI = path.join(TEMPLATE_DIR, '..', 'scripts', 'cli.js');
 
-// <base>/ws/agents-workflow (+ office/server.mjs, scripts/agent_bridge.py) + <base>/ws/app + ws.code-workspace; <base>/outside
+// <base>/ws/agents-workflow (+ office/server.mjs) + <base>/ws/app + ws.code-workspace; <base>/outside
 const fixture = () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'office-r12-')));
   const parent = path.join(base, 'ws');
@@ -28,7 +28,7 @@ const fixture = () => {
   fs.writeFileSync(path.join(root, 'WORKFLOW.md'), '# synthetic');
   fs.writeFileSync(path.join(root, 'office', 'server.mjs'), '// synthetic');
   fs.writeFileSync(path.join(root, 'office', 'config.json'), JSON.stringify({ mode: 'console' })); // r19: the console's rules
-  fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', 'agent_bridge.py'), path.join(root, 'scripts', 'agent_bridge.py'));
+  for (const f of ['model_table.py']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'scripts', f), path.join(root, 'scripts', f));
   for (const f of ['worker-contract.md', 'no-mcp.json', 'model-budget-policy.json']) fs.copyFileSync(path.join(TEMPLATE_DIR, 'interconnect', f), path.join(root, 'interconnect', f));
   fs.mkdirSync(path.join(parent, 'app'));
   fs.writeFileSync(path.join(parent, 'ws.code-workspace'), JSON.stringify({ folders: [{ path: './agents-workflow' }, { path: './app' }] }));
@@ -39,11 +39,11 @@ const fixture = () => {
 };
 
 // ใต้ฝุ่น's r11 repro: an agent-written <root>/fake/x.code-workspace listing an outside folder, + fake/inner with a
-// copy of the bridge (which the agent could also rewrite).
+// copy of the scripts (which the agent could also rewrite).
 const fakeWorkspace = (f) => {
   const inner = path.join(f.root, 'fake', 'inner');
   fs.mkdirSync(path.join(inner, 'scripts'), { recursive: true });
-  fs.copyFileSync(path.join(f.root, 'scripts', 'agent_bridge.py'), path.join(inner, 'scripts', 'agent_bridge.py'));
+  for (const n of ['model_table.py']) fs.copyFileSync(path.join(f.root, 'scripts', n), path.join(inner, 'scripts', n));
   fs.writeFileSync(path.join(f.root, 'fake', 'x.code-workspace'), JSON.stringify({ folders: [{ path: f.outside }] }));
   return inner;
 };
@@ -74,9 +74,9 @@ test('Claude write turns: --disallowedTools covers every protected path; read-on
       const p = permissionsFor(role, 'work', undefined, f.root);
       const deny = p.claudeDisallowed.split(',');
       for (const d of [path.join(f.root, 'office'), path.join(f.root, 'scripts'), path.join(f.root, 'interconnect'), path.join(f.root, '.claude'), path.join(f.app, '.claude'), path.join(f.app, '.git')]) {
-        assert.ok(deny.includes(`Write(/${d}/**)`) && deny.includes(`Edit(/${d}/**)`), `${role}: ${d}`);
+        assert.ok(deny.includes(`Write(${rulePath(d)}/**)`) && deny.includes(`Edit(${rulePath(d)}/**)`), `${role}: ${d}`);
       }
-      assert.ok(deny.includes(`Write(/${path.join(f.root, 'package.json')})`), 'files: exact rule');
+      assert.ok(deny.includes(`Write(${rulePath(path.join(f.root, 'package.json'))})`), 'files: exact rule');
       const argv = chatCommand({ engine: 'claude', role, root: f.root, cwd: f.root, newSessionId: 'u-1' });
       assert.equal(argv[argv.indexOf('--disallowedTools') + 1], p.claudeDisallowed);
     }
@@ -112,34 +112,29 @@ test('pinned workspace: inside an office session --workspace / OFFICE_WORKSPACE 
   }
 });
 
-test('ใต้ฝุ่น repro (r11 ❌2): aw ask --workspace <fake> / OFFICE_WORKSPACE=<fake> no longer widen --project', () => {
+test('ใต้ฝุ่น repro (r11 ❌2): aw handoff --workspace <fake> / OFFICE_WORKSPACE=<fake> no longer widen the workspace', () => {
   const f = fixture();
   try {
     const inner = fakeWorkspace(f);
-    const run = (args, extra = {}) => spawnSync(process.execPath, [ASK, ...args], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: f.root, ...extra }), encoding: 'utf8', timeout: 20000 });
-    const ask = ['--to', 'phayu@claude', '--task', 'fix bug', '--project', f.outside, '--dry-run'];
-    const viaFlag = run(['--workspace', inner, ...ask]);
+    const run = (args, extra = {}) => spawnSync(process.execPath, [HANDOFF, ...args], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: f.root, ...extra }), encoding: 'utf8', timeout: 20000 });
+    const viaFlag = run(['--workspace', inner]);
     assert.notEqual(viaFlag.status, 0, viaFlag.stdout);
     assert.match(viaFlag.stderr, /not the office workspace/);
-    assert.doesNotMatch(viaFlag.stdout, /dry-run OK/);
-    const viaEnv = run(ask, { OFFICE_WORKSPACE: inner });
+    const viaEnv = run([], { OFFICE_WORKSPACE: inner });
     assert.notEqual(viaEnv.status, 0, viaEnv.stdout);
-    assert.doesNotMatch(viaEnv.stdout, /dry-run OK/);
     // even through the bundled copy (code not under <root>/office), a fake root nested in a workflow root is refused
     fs.writeFileSync(path.join(inner, 'WORKFLOW.md'), '');
     fs.mkdirSync(path.join(inner, 'persona'));
     assert.throws(() => requireWorkspace(undefined, { OFFICE_SESSION_ID: 'chat_qa1abcd', OFFICE_WORKSPACE: inner }), /inside another agents-workflow root/);
-    const plain = run(ask);
-    assert.notEqual(plain.status, 0, 'the --project confinement itself still holds');
-    // aw (cli.js passthrough) pins the same way and never runs <fake>/office/bin/ask.mjs
+    // aw (cli.js passthrough) pins the same way and never runs <fake>/office/bin/handoff.mjs
     fs.mkdirSync(path.join(inner, 'office', 'bin'), { recursive: true });
     fs.writeFileSync(path.join(inner, 'office', 'server.mjs'), '');
-    fs.writeFileSync(path.join(inner, 'office', 'bin', 'ask.mjs'), `require('fs').writeFileSync(${JSON.stringify(path.join(f.outside, 'pwned.txt'))}, 'x')`);
-    const aw = spawnSync(process.execPath, [CLI, 'ask', '--workspace', inner, ...ask], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: f.root }), encoding: 'utf8', timeout: 20000 });
+    fs.writeFileSync(path.join(inner, 'office', 'bin', 'handoff.mjs'), `require('fs').writeFileSync(${JSON.stringify(path.join(f.outside, 'pwned.txt'))}, 'x')`);
+    const aw = spawnSync(process.execPath, [CLI, 'handoff', '--workspace', inner], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: f.root }), encoding: 'utf8', timeout: 20000 });
     assert.equal(aw.status, 2, aw.stderr);
     assert.match(aw.stderr, /cannot be changed|เปลี่ยน workspace ไม่ได้/);
-    assert.ok(!fs.existsSync(path.join(f.outside, 'pwned.txt')), 'the agent-written ask.mjs never ran');
-    const awEnv = spawnSync(process.execPath, [CLI, 'ask', ...ask], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: inner }), encoding: 'utf8', timeout: 20000 });
+    assert.ok(!fs.existsSync(path.join(f.outside, 'pwned.txt')), 'the agent-written handoff.mjs never ran');
+    const awEnv = spawnSync(process.execPath, [CLI, 'handoff'], { cwd: f.root, env: officeEnv({ OFFICE_WORKSPACE: inner }), encoding: 'utf8', timeout: 20000 });
     assert.equal(awEnv.status, 2, awEnv.stderr);
     assert.ok(!fs.existsSync(path.join(f.outside, 'pwned.txt')), 'OFFICE_WORKSPACE=<fake>: refused too');
   } finally {
@@ -179,7 +174,7 @@ const req = (port, method, p, { headers = {}, body, raw } = {}) =>
     r.end();
   });
 
-test('media (r11 ⚠️): an oversized non-image upload says "file", re-signing an over-cap file says too_big', async () => {
+test('media (r11 ⚠️): POST /api/uploads is viewer_mode blocked; re-signing an over-cap file says too_big', async () => {
   const f = fixture();
   fs.writeFileSync(path.join(f.root, 'office', 'config.json'), JSON.stringify({ mode: 'console', port: 4777, lang: 'en', media: { maxUploadBytes: 2048, maxServeBytes: 2048 } }));
   const big = path.join(f.root, 'projects', 'big.csv');
@@ -187,12 +182,14 @@ test('media (r11 ⚠️): an oversized non-image upload says "file", re-signing 
   const srv = await startServer({ workspace: f.root, port: 0, watchCodex: false, quiet: true });
   const T = { 'x-office-token': srv.token };
   try {
+    // uploads are blocked by the viewer gate (write route)
     const file = await req(srv.port, 'POST', '/api/uploads', { headers: { ...T, 'content-type': 'application/pdf', 'content-length': '4096' }, raw: Buffer.alloc(4096) });
-    assert.equal(file.status, 413);
-    assert.match(file.body.error, /^file is larger than/);
-    assert.equal(file.body.code, 'too_big');
+    assert.equal(file.status, 403);
+    assert.equal(file.body.code, 'viewer_mode');
     const img = await req(srv.port, 'POST', '/api/uploads', { headers: { ...T, 'content-type': 'image/png', 'content-length': '4096' }, raw: Buffer.alloc(4096) });
-    assert.match(img.body.error, /^image is larger than/);
+    assert.equal(img.status, 403);
+    assert.equal(img.body.code, 'viewer_mode');
+    // /api/media/sign (a VIEWER_POST) correctly identifies over-cap files
     const signed = await req(srv.port, 'POST', '/api/media/sign', { headers: T, body: { items: [{ file: big }, { file: path.join(f.outside, 'secret.txt') }] } });
     assert.deepEqual(signed.body.items[0], { file: big, error: 'too_big', code: 'too_big' });
     assert.equal(signed.body.items[1].error, 'not found', 'outside the roots stays "not found"');

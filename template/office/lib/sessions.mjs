@@ -102,11 +102,10 @@ export const defaultTitle = (createdAt) => {
 // Can "คุยต่อ / continue" reopen this agent's engine session? (GET /api/agent/:id, round 9)
 //   agent  — reducer agent; chat — the console chat that owns it (or null); running — isRunning(agent)
 // → { resumable, resumeReason } where resumeReason (null when resumable) is one of
-//   running | subagent | bridge | session (open the session console instead) | session_ended | no_chat | no_session_key
+//   running | subagent | session (open the session console instead) | session_ended | no_chat | no_session_key
 export const resumeInfo = (agent, chat, running) => {
   const no = (resumeReason) => ({ resumable: false, resumeReason });
   if (agent.via === 'subagent') return no('subagent'); // Claude Agent-tool subagent: lives inside its parent's turn
-  if (agent.via === 'bridge') return no('bridge'); // bridge workers are one-shot packets
   if (!chat) return no('no_chat'); // spawn.mjs run without a console chat (e.g. `aw handoff`): no engine session id recorded
   if (chat.kind === 'session') return no(effectiveState(chat) === 'ended' ? 'session_ended' : 'session');
   if (running) return no('running');

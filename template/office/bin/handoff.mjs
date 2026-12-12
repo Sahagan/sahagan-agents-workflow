@@ -97,7 +97,7 @@ export const continueAction = (root, env = process.env, { fullTurn = (r) => full
 const byFromEnv = (env) => ({
   sessionId: env.OFFICE_SESSION_ID || null,
   agentId: env.OFFICE_AGENT_ID || null,
-  role: env.OFFICE_ROLE || env.OFFICE_BRIDGE_ROLE || 'angpao',
+  role: env.OFFICE_ROLE || 'angpao',
   engine: env.OFFICE_ENGINE === 'codex' || env.CODEX_THREAD_ID || env.CODEX_SANDBOX ? 'codex' : 'claude',
 });
 
