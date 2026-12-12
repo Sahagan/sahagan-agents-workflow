@@ -23,7 +23,8 @@
     "v1.9.0",
     "v1.9.1",
     "v1.9.2",
-    "v1.9.3"
+    "v1.9.3",
+    "v2.0.0"
   ],
   "files": {
     ".agents/skills/session-end/SKILL.md": [
@@ -32,10 +33,12 @@
       "3dddea10a59897c3",
       "51c5e637d4f997c2",
       "5af83fa3441ab12a",
+      "65cbe53cf0b6eb2e",
       "73dc346baaceeaa2",
       "788637e503e0c58a",
       "7a1622bbe0fa1500",
       "9b2bdc8c42e32c80",
+      "ac88e6ad75015b09",
       "b614739a64d1c422",
       "b8900e0b696d5240",
       "c4b0ba95dda556e7",
@@ -107,11 +110,13 @@
       "3ef90d5870140e3e",
       "51c5e637d4f997c2",
       "5af83fa3441ab12a",
+      "65cbe53cf0b6eb2e",
       "6ebc3bceeaf6b434",
       "73dc346baaceeaa2",
       "788637e503e0c58a",
       "7a1622bbe0fa1500",
       "9b2bdc8c42e32c80",
+      "ac88e6ad75015b09",
       "b614739a64d1c422",
       "b8900e0b696d5240",
       "c4b0ba95dda556e7",
@@ -224,8 +229,10 @@
       "d5b36c85932ef459",
       "dd52fe393feb4fda",
       "e454e05bd802f51a",
+      "e62607644e668d72",
       "e7a28293d448a592",
-      "efd275c62841e5cc"
+      "efd275c62841e5cc",
+      "f3d1d6975d4e92ff"
     ],
     "context/handoff.template.md": [
       "eb196e854dc169ef"
@@ -241,14 +248,18 @@
       "7387c5ac942ce4e1",
       "9f0f6341c6cf5f88",
       "a0727747597025cf",
-      "d9e39a3acbb6dbff"
+      "a318e1da31988ff7",
+      "d9e39a3acbb6dbff",
+      "dcf35aa77344ba43"
     ],
     "interconnect/model-budget-policy.md": [
       "0d4b49d72c0ccb9e",
+      "1ae20ec5a5af6521",
       "406740d39f201b7f",
       "a6507fbc0ed1edcc",
       "b39a28c2d43484e5",
       "b8a1008ee73fe78e",
+      "c03c86c3598b59b5",
       "e772a7fd474e1fe4",
       "fb88a1b75cd014d6",
       "fe28a052614cf668"
@@ -259,7 +270,9 @@
       "2c0d72ec1c20c229",
       "4a27c152945dcca0",
       "4dd7fe5c9c005b18",
+      "5e007c0671e70612",
       "63a5cc7979dd4031",
+      "6b04b00a9eea46ed",
       "7811a31781432b49",
       "86550447c2197db8",
       "8b19cef4dfa5a959",
@@ -272,12 +285,16 @@
     "interconnect/worker-contract.md": [
       "25d96de699bd0fa0",
       "5f8ce92fd2cd1d70",
+      "6fdb3fc881cbffd2",
       "95647cff99317bf4",
+      "a0cd842c09db8cf6",
       "a8cbf81c9cb18222"
     ],
     "persona/README.office.md": [
       "33e8c790c0a43e50",
       "80f50d200307b484",
+      "8a0ef5a97edf6371",
+      "b3e4eb3fe010b7f0",
       "d7da23e2fc2e1ae1"
     ],
     "persona/dev-lead.md": [
@@ -321,6 +338,7 @@
       "345108427f270a0e"
     ],
     "templates/project-runtime/README.md": [
+      "834e7805bebbeb1c",
       "a59e62f98c498527",
       "b7fc1ac9657d38cc"
     ]

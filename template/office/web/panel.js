@@ -374,7 +374,12 @@
       const conn = $('conn');
       conn.dataset.state = m;
       const known = ['mock', 'live', 'connecting', 'reconnecting', 'offline'];
-      const connText = known.includes(m) ? O.t('conn.' + m) : m;
+      // 'slow' = the first /api/state is taking long — shown as "connecting" (same dot) with its own text
+      // (the dictionary key conn.<mode> when it exists, else this fallback)
+      const SLOW = { th: 'เซิร์ฟเวอร์ตอบช้า — กำลังเชื่อมต่อ…', en: 'Slow server — still connecting…' };
+      const connKey = 'conn.' + m;
+      const connText = known.includes(m) || (O.has && O.has(connKey)) ? O.t(connKey) : m === 'slow' ? SLOW[O.getLang && O.getLang() === 'en' ? 'en' : 'th'] : m;
+      if (m === 'slow') conn.dataset.state = 'connecting';
       conn.querySelector('.conn-text').textContent = connText;
       conn.title = connText; // the text is visually hidden on phones (dot only)
       $('mockBanner').hidden = m !== 'mock';

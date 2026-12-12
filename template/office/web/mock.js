@@ -1102,7 +1102,7 @@
           if (mode === 'loading') return new Promise(() => {});
           if (mode === 'empty') return Promise.resolve({ ok: true, tasks: [], edges: [], malformed: 0, generatedAt: new Date().toISOString(), sig: 'mock-0' });
           const nowArg = q.get('tmNow') ? Date.parse(q.get('tmNow')) : null;
-          const payload = O.mockTaskLog({ now: nowArg || undefined, n: Number(q.get('tmN')) || 0 });
+          const payload = O.mockTaskLog({ now: nowArg || undefined, n: Number(q.get('tmN')) || 0, lanes: Number(q.get('tmLanes')) || 0 });
           if (/[?&]since=/.test(path) && decodeURIComponent(path.split('since=')[1] || '') === payload.sig) return Promise.resolve({ ok: true, unchanged: true, sig: payload.sig });
           return Promise.resolve(payload);
         }
@@ -1537,6 +1537,7 @@
     const th = O.getLang() !== 'en';
     const NOW = o.now || Date.now();
     const N = Math.max(0, Number(o.n) || 0);
+    const NL = Math.min(2000, Math.max(0, Number(o.lanes) || 0)); // tmLanes=250: spread the procedural tasks over that many lanes (a busy real workspace)
     let seed = 20261212;
     const rnd = () => {
       seed = (seed + 0x6d2b79f5) | 0;
@@ -1592,7 +1593,7 @@
         parent: s.p || null, dependsOn: s.dep || [], related: s.rel || [], lastAction: null, blockers: (s.bl || []).map((b) => b[th ? 0 : 1]),
         qaApproved: !!s.qa, verificationGate: null, updatedAt: lastAt, agents, timeline: tl,
         priority: s.pr === undefined ? (s.by === 'unknown' ? null : prioFor(s)) : s.pr,
-        lane: laneFor(id), acceptance: s.by === 'unknown' ? null : tx('งานนี้ถือว่าเสร็จเมื่อผ่าน QA และเจ้าของตรวจรับแล้ว', 'Done when QA passes and the owner has accepted it'),
+        lane: s.lane !== undefined ? s.lane : laneFor(id), acceptance: s.by === 'unknown' ? null : tx('งานนี้ถือว่าเสร็จเมื่อผ่าน QA และเจ้าของตรวจรับแล้ว', 'Done when QA passes and the owner has accepted it'),
       });
     };
 
@@ -1647,11 +1648,22 @@
     /* ---- procedural fill: scale test (tmN) + enough variety by default ---- */
     const target = Math.max(N, 0);
     const lanePrefix = ['CORE', 'PILOT-APP', 'APP', ''];
+    // many lanes: a few big ones (like a real workspace: OFFICE, WORKFLOW-UPGRADE, …) and a long tail of one-task lanes, "" = Other
+    const BIGLANES = ['OFFICE', 'WORKFLOW-UPGRADE', 'LIFT', 'UI', 'DAYBLIGHT', 'PO-ONB-B-WREN'];
+    const manyLanes = [];
+    for (let i = 0; i < NL; i++) manyLanes.push(i < BIGLANES.length ? BIGLANES[i] : i === BIGLANES.length ? '' : 'LN-' + String(i).padStart(3, '0'));
+    let tail = 0;
+    const pickLane = () => {
+      const r = rnd();
+      if (r < 0.45) return manyLanes[Math.floor(rnd() * Math.min(manyLanes.length, 6))]; // the big ones
+      if (r < 0.6) return ''; // Other
+      return manyLanes[(tail++ % (manyLanes.length - BIGLANES.length - 1)) + BIGLANES.length + 1]; // the long tail, every lane hit in turn
+    };
     const titleTh = ['รวมข้อมูลรายสัปดาห์', 'ตรวจสอบสิทธิ์ผู้ใช้', 'ปรับหน้ารายงาน', 'แก้ bug เรื่องเวลา', 'เขียนเทสต์เพิ่ม', 'ย้าย config', 'ทบทวน copy', 'เตรียมข้อมูลตัวอย่าง', 'ตรวจ log ผิดปกติ', 'อัปเดต dependency'];
     const titleEn = ['Weekly data roll-up', 'User access check', 'Report page tweaks', 'Timezone bug fix', 'More tests', 'Move config', 'Copy review', 'Prepare sample data', 'Odd-log check', 'Dependency update'];
     let counter = 100;
     while (tasks.size < Math.max(70, target)) {
-      const lane = pick(lanePrefix);
+      const lane = NL ? pickLane() : pick(lanePrefix);
       const n = counter++;
       const alpha = (x) => { let r = ''; do { r = String.fromCharCode(97 + (x % 26)) + r; x = Math.floor(x / 26); } while (x > 0); return r; };
       const rc = Math.floor(rnd() * (target > 120 ? 730 : 420)) + 1;
@@ -1661,7 +1673,8 @@
       const ti = Math.floor(rnd() * titleTh.length);
       const [role, eng] = pick(ROLES);
       const root = lane ? `${lane}-${n}` : `chore-${alpha(n)}`;
-      mk(root, { t: [titleTh[ti] + ' #' + n, titleEn[ti] + ' #' + n], st, c: rc, d: rdone, by: pick(['owner', 'angpao', 'angpao', 'unknown']), ag: [[role, eng, rc, rdone == null ? Math.max(0, rc - (long ? 90 : 5)) : rdone]], qa: rdone != null && rnd() < 0.6, bl: st === 'blocked' ? [['รอข้อมูลจากทีมอื่น', 'Waiting on another team']] : null, bAgo: Math.max(0, rc - 3) });
+      const laneName = NL ? lane : undefined; // '' = no lane (shown as Other)
+      mk(root, { t: [titleTh[ti] + ' #' + n, titleEn[ti] + ' #' + n], st, c: rc, d: rdone, by: pick(['owner', 'angpao', 'angpao', 'unknown']), lane: laneName, ag: [[role, eng, rc, rdone == null ? Math.max(0, rc - (long ? 90 : 5)) : rdone]], qa: rdone != null && rnd() < 0.6, bl: st === 'blocked' ? [['รอข้อมูลจากทีมอื่น', 'Waiting on another team']] : null, bAgo: Math.max(0, rc - 3) });
       const kids = rnd() < 0.55 ? 1 + Math.floor(rnd() * 3) : 0;
       for (let k = 0; k < kids; k++) {
         const kc = Math.max(0, rc - 1 - Math.floor(rnd() * 6));

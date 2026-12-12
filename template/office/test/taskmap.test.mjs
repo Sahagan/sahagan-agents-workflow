@@ -650,7 +650,7 @@ test('full-screen view: ONE mode — a modal dialog with focus trap, inert backg
   for (const need of ['type="search"', 'data-f="${k}"', 'data-act="date"', 'data-act="stale"', 'data-act="mine"', 'data-slot="lanes"', 'data-prio="${p}"', 'data-v="map"', 'data-v="list"', 'data-v="timeline"', 'data-mz="out"', 'data-mz="in"', 'data-slot="zoom"']) assert.ok(skel.includes(need), 'full-screen toolbar: ' + need);
   // the last view + filters + zoom are remembered
   const save = js.slice(js.indexOf('function saveState()'), js.indexOf('function loadState()'));
-  for (const f of ['v: S.view', 'z: S.zoom', 'mz: S.mz', 's: S.status', 'q: S.q', 'm: S.mine', 'st: S.stale', 'p: [...S.prio]', 'r: S.range', 'l: [...S.lanes]']) assert.ok(save.includes(f), 'persisted: ' + f);
+  for (const f of ['v: S.view', 'z: S.zoom', 'mz: S.mz', 's: S.status', 'q: S.q', 'm: S.mine', 'st: S.stale', 'p: [...S.prio]', 'rd: S.rangeSaved', 'l: [...S.lanes]']) assert.ok(save.includes(f), 'persisted: ' + f);
   assert.match(js, /function filtersChanged\(\) \{\s*saveState\(\);/);
   // opening from a task makes sure it is visible (unfold ancestors, drop a filter that hides it)
   assert.match(js, /function showTask\(id\)/);
@@ -684,4 +684,128 @@ test('mock + hooks: ?tmFull=1 opens the full-screen view and ?sel=<id> focuses a
   const shoot = fs.readFileSync(path.join(WEB, '..', 'tools', 'world', 'shoot-taskmap.mjs'), 'utf8');
   for (const name of ['compact-minimal-th-dark', 'compact-minimal-en-light', 'full-map-en-dark', 'full-map-en-light', 'full-timeline-year-en-dark', 'full-calendar-en-dark', 'full-detail-handover-th-dark']) assert.ok(shoot.includes(`'${name}'`), name);
   assert.ok((shoot.match(/world=hm/g) || []).length >= 1 && /scene=crowd&world=hm/.test(shoot));
+});
+
+
+/* ---------------------------------------------------------------- v2.0.1: one lane row, today by default */
+test('today: the range is the local calendar day of `now` (00:00 → 23:59:59.999) and recognises itself', () => {
+  const t = C.todayRange(NOW);
+  assert.equal(t.from, L(2026, 12, 12, 0, 0));
+  assert.equal(t.to, L(2026, 12, 12, 23, 59) + 59999);
+  assert.ok(C.rangeIsToday(t, NOW));
+  assert.ok(!C.rangeIsToday(t, NOW + DAY), 'tomorrow it is no longer "today"');
+  assert.ok(!C.rangeIsToday({ from: t.from, to: null }, NOW) && !C.rangeIsToday(null, NOW));
+});
+test('today: a task is active today when its span OVERLAPS the day — an open task created months ago still shows', () => {
+  const tasks = [
+    task('A-1', { status: 'in_progress', createdAt: ago(200), updatedAt: ago(30) }), // open for months, quiet
+    task('A-2', { status: 'completed', createdAt: ago(40), completedAt: ago(30), updatedAt: ago(30) }), // finished a month ago
+    task('A-3', { status: 'completed', createdAt: ago(3), completedAt: iso(NOW - 3600000), updatedAt: iso(NOW - 3600000) }), // closed an hour ago
+    task('A-4', { status: 'blocked', createdAt: ago(90), updatedAt: ago(60) }),
+    task('A-5', { status: 'failed', createdAt: ago(20), updatedAt: ago(10) }), // failed earlier: its span ended then
+    task('A-6', { status: 'pending', createdAt: iso(NOW - 600000), updatedAt: iso(NOW - 600000) }),
+  ];
+  const f = C.buildForest(tasks);
+  const info = C.analyze(f, NOW);
+  const m = C.applyFilters(f, info, { range: C.todayRange(NOW) });
+  assert.deepEqual([...m.match].sort(), ['A-1', 'A-3', 'A-4', 'A-6']);
+  assert.ok(m.active, 'a date filter is an active filter (the summary says "showing x of y")');
+  const wk = C.applyFilters(f, info, { range: C.presetRange('d7', NOW) });
+  assert.ok(wk.match.has('A-3') && !wk.match.has('A-2') && !wk.match.has('A-5'), 'last 7 days is wider than today, not unlimited');
+});
+test('lanes: ranked by open work (open + blocked), then newest activity, then name; searchable; never mutates', () => {
+  const lanes = [
+    { key: 'B', open: 1, blocked: 0, total: 9, last: 5 },
+    { key: 'A', open: 1, blocked: 0, total: 3, last: 9 },
+    { key: 'C', open: 0, blocked: 3, total: 4, last: 1 },
+    { key: 'D', open: 7, blocked: 0, total: 7, last: 0 },
+    { key: '', open: 1, blocked: 0, total: 1, last: 5 },
+  ];
+  const copy = JSON.stringify(lanes);
+  assert.deepEqual(C.rankLanes(lanes).map((l) => l.key), ['D', 'C', 'A', '', 'B'], 'open+blocked desc → last desc → key');
+  assert.equal(JSON.stringify(lanes), copy);
+  assert.deepEqual(C.matchLanes(lanes, ' b ').map((l) => l.key), ['B']);
+  assert.equal(C.matchLanes(lanes, '').length, 5);
+  assert.deepEqual(C.matchLanes(lanes, 'other', (k) => (k ? k : 'Other')).map((l) => l.key), [''], 'the unnamed lane is found by its label');
+});
+test('mock: ?tmN=1300&tmLanes=250 reproduces a busy workspace — ~1300 tasks over ~250 lanes, a long tail, an "Other" lane', () => {
+  const p = loadMock('en')({ now: NOW, n: 1300, lanes: 250 });
+  assert.ok(p.tasks.length >= 1300 && p.tasks.length < 1400);
+  const info = C.analyze(C.buildForest(p.tasks), NOW);
+  assert.ok(info.lanes.length >= 230 && info.lanes.length <= 262, 'lanes: ' + info.lanes.length);
+  assert.ok(info.lanes.some((l) => l.key === '') && info.lanes.some((l) => l.key === 'OFFICE') && info.lanes.filter((l) => l.total <= 4).length > 150);
+  assert.equal(loadMock('en')({ now: NOW }).tasks.length >= 70 && C.analyze(C.buildForest(loadMock('en')({ now: NOW }).tasks), NOW).lanes.length, 4, 'without tmLanes the 4-lane payload is unchanged');
+  const mockSrc = read('mock.js');
+  assert.match(mockSrc, /lanes: Number\(q\.get\('tmLanes'\)\)/);
+});
+test('toolbar: lanes are ONE row — a picker button + chips that never wrap; no chip wall (full view)', () => {
+  const js = read('taskmap.js');
+  const css = read('style.css');
+  const skel = js.slice(js.indexOf('function skeleton(h)'), js.indexOf('/* ---------------- toolbar sync'));
+  assert.ok(skel.includes('data-act="lanes"') && skel.includes('data-slot="laneBtn"') && skel.includes('aria-haspopup="dialog"'), 'the picker button');
+  assert.doesNotMatch(js.slice(js.indexOf('// lanes: ONE row'), js.indexOf('// timeline-only controls')), /lanes\.map\(\(l\) =>/, 'the bar no longer renders one chip per lane');
+  assert.match(js, /INLINE_LANES = 5/);
+  assert.match(js, /function fitLaneChips\(h\)/, 'chips that do not fit are dropped, not wrapped');
+  const lanes = /\n\.tm-lanes \{([^}]*)\}/.exec(css)[1];
+  assert.match(lanes, /flex-wrap: nowrap/);
+  assert.match(lanes, /overflow: hidden/);
+  const bar = /\n\.tm-bar-lanes \{([^}]*)\}/.exec(css)[1];
+  assert.match(bar, /flex-wrap: nowrap/);
+  assert.doesNotMatch(css, /\.tm-ex-map \.tm-bar, \.tm-ex-map \.tm-lanes \{ display: contents/, 'the lane row is no longer flattened into the wrapping toolbar');
+  // the minimal tab: top N + "+K more"
+  assert.match(js, /MORE_LANES_MIN = 6/);
+  assert.match(js, /ranked\.slice\(0, MORE_LANES_MIN\)/);
+  assert.match(js, /data-act="moreLanes"/);
+});
+test('lane picker: searchable, scrollable, multi-select popover; keyboard (arrows, Esc, Tab trap) and a live status', () => {
+  const js = read('taskmap.js');
+  const css = read('style.css');
+  const pk = js.slice(js.indexOf('function openLanePicker('), js.indexOf('/* ---------------- summary + legend'));
+  for (const need of ['role', 'dialog', 'type="search"', 'type="checkbox"', 'data-lp="all"', 'data-lp="clear"', 'aria-live="polite"', "'ArrowDown'", "'Escape'", "'Tab'", 'C.matchLanes', 'MAXROWS', 'tabindex']) assert.ok(pk.includes(need), 'picker: ' + need);
+  assert.match(pk, /e\.stopPropagation\(\);[\s\S]{0,80}closeLanePicker\(true\)/, 'Esc closes the popover only, not the whole full-screen view');
+  assert.match(js, /if \(lanePickerOpen\(\)\) return closeLanePicker\(true\)/);
+  assert.match(/\.tm-lp-list \{([^}]*)\}/.exec(css)[1], /overflow-y: auto/);
+  assert.match(/\.tm-lanepop \{([^}]*)\}/.exec(css)[1], /position: fixed/);
+  assert.match(js, /document\.addEventListener\('pointerdown', off, true\)/, 'a click outside closes it');
+  const { DICT } = require(path.join(WEB, 'i18n.js'));
+  for (const lang of ['th', 'en']) for (const k of ['tm.lanes.btn.all', 'tm.lanes.btn.n', 'tm.lanes.btn.one', 'tm.lanes.search', 'tm.lanes.selShown', 'tm.lanes.clear', 'tm.lanes.status', 'tm.lanes.moreSum', 'tm.range.today', 'tm.range.last7', 'tm.range.any', 'tm.empty.today']) assert.ok(DICT[lang][k], `${lang}:${k}`);
+  assert.equal(DICT.en['tm.lanes.btn.all'], 'All lanes');
+});
+test('date: the default is TODAY; a saved choice (today / any time / a custom range) wins; cards override only for the visit', () => {
+  const js = read('taskmap.js');
+  assert.match(js, /rangeMode: 'today'/, 'the default mode');
+  assert.match(js, /rangeSaved: null/);
+  // today is a MODE, re-resolved against the clock on every refilter (so it rolls over at midnight), never a stored day
+  assert.match(js.slice(js.indexOf('function resolveRange()'), js.indexOf('function refilter()')), /C\.todayRange\(now\(\)\)/);
+  assert.match(js.slice(js.indexOf('function refilter()'), js.indexOf('function refilter()') + 200), /resolveRange\(\)/);
+  // persistence: only an explicit choice is saved; `rd` = 'today' | 'any' | {from,to}; an old `r: null` is not a choice
+  const load = js.slice(js.indexOf('function loadState()'), js.indexOf('/* ================================================================ model'));
+  assert.match(load, /rd === 'today' \|\| rd === 'any'/);
+  assert.match(load, /f\.rd !== undefined \? f\.rd : f\.r/);
+  const save = js.slice(js.indexOf('function saveState()'), js.indexOf('function loadState()'));
+  assert.match(save, /rd: S\.rangeSaved \?/);
+  // every visit to the full view starts from the saved choice, else today; the blocked card shows the whole log, done = 7 days
+  const open = js.slice(js.indexOf('function openFull('), js.indexOf('function setExpanded('));
+  assert.match(open, /const sv = S\.rangeSaved;[\s\S]{0,200}setRangeMode\('today', null, false\)/);
+  assert.match(js, /blocked: \{ status: 'blocked', range: 'all' \}/);
+  assert.match(js, /done: \{ status: 'done', range: 'd7' \}/);
+  // the chip says "Today" and one click clears to Any time
+  assert.match(js, /S\.rangeMode === 'today' \? T\('tm\.range\.today'\)/);
+  assert.match(js, /if \(!ok\) setRangeMode\('any', null, true\)/);
+  assert.match(js, /if \(a === 'dateClear'\) return setRange\(null\)/);
+  assert.match(js, /C\.rangeIsToday\(r, now\(\)\)/, 'picking today in the calendar is the same as the default');
+});
+test('empty today: a friendly state with "last 7 days" / "any time" (and clear, when other filters are on)', () => {
+  const js = read('taskmap.js');
+  assert.match(js, /return S\.rangeMode === 'today' \? 'nomatchToday' : 'nomatch'/);
+  const st = js.slice(js.indexOf("if (kind === 'nomatchToday')"), js.indexOf("return `<div class=\"tm-state empty\"><b>${esc(T('tm.noMatch'))}"));
+  for (const need of ['data-act="range7"', 'data-act="dateClear"', 'data-act="clear"', 'tm.empty.today', 'tm.range.last7', 'tm.range.any']) assert.ok(st.includes(need), need);
+  assert.match(js, /if \(a === 'range7'\) return setRange\(C\.presetRange\('d7', now\(\)\)\)/);
+  // the hint "nothing today" is not shown as an error: no role=alert
+  assert.doesNotMatch(st, /role="alert"/);
+});
+test('one click = one action: the host, the overlay and the side sheet all listen, so onClick de-duplicates per event (a toggle must not cancel itself)', () => {
+  const js = read('taskmap.js');
+  assert.match(js.slice(js.indexOf('function onClick(e)'), js.indexOf('function onClick(e)') + 400), /if \(e\.__tmDone\) return;\s*e\.__tmDone = true;/);
+  assert.ok((js.match(/addEventListener\('click', onClick\)/g) || []).length >= 3, 'the nested listeners are still there');
 });

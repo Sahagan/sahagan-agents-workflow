@@ -2083,7 +2083,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tm-btn:hover { background: var(--surface-3); }
 .tm-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.3); }
 .tm-btn[aria-pressed="true"], .tm-btn[aria-expanded="true"] { background: var(--surface-3); box-shadow: inset 0 -3px 0 var(--gold); }
-.tm-btn:focus-visible, .tm-lchip:focus-visible, .tm-chip-x:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.tm-btn:focus-visible, .tm-lchip:focus-visible, .tm-lchip-more:focus-visible, .tm-chip-x:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tm-btn-sm { min-height: 24px; font-size: 0.7rem; }
 .tm-btn[hidden], .mon-seg[hidden] { display: none; }
 .tm-chk { width: 12px; height: 12px; border: 2px solid currentColor; display: inline-block; position: relative; }
@@ -2093,11 +2093,40 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tm-chip-t { font-family: var(--mono); font-size: 0.72rem; }
 .tm-chip-x { display: inline-grid; place-items: center; width: 30px; min-height: 28px; padding: 0; margin: 0; color: var(--text); background: transparent; border: 0; border-left: 2px solid var(--gold); cursor: pointer; }
 .tm-chip-x:hover { background: var(--gold); color: #1b1400; }
-.tm-lanes { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
-.tm-lchip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; font: inherit; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; color: var(--text); background: var(--surface); border: 2px solid var(--border-strong); border-radius: 2px; cursor: pointer; }
-.tm-lchip:hover { background: var(--surface-2); }
+.tm-bar-lanes { flex-wrap: nowrap; flex: 1 1 260px; min-width: 0; max-width: 100%; }
+.tm-bar-lanes[hidden] { display: none; }
+/* lanes are ONE row: the picker button + the few chips that fit (JS hides the rest); never a wall of chips */
+.tm-lanes { display: flex; flex-wrap: nowrap; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.tm-lanes .tm-lchip { max-width: 170px; }
+.tm-lanes .tm-lchip[hidden] { display: none; }
+.tm-lchip-k { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-lane-btn { flex: none; }
+.tm-lane-btn.on { box-shadow: inset 0 -3px 0 var(--gold); }
+.tm-lane-btn .count { font-variant-numeric: tabular-nums; }
+.tm-lmore { border-style: dashed; }
+.tm-state-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: center; }
+.tm-chip[data-range="today"] { border-color: var(--gold); }
+/* the lane picker popover: search + select shown / clear + a scrollable checklist (roving tabindex, arrow keys) */
+.tm-lanepop { position: fixed; z-index: 95; display: flex; flex-direction: column; gap: var(--space-2); padding: 10px; background: var(--surface); color: var(--text); border: 2px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); font-size: 0.8rem; min-height: 0; }
+.tm-lp-search { max-width: none; flex: none; }
+.tm-lp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tm-lp-st { margin-left: auto; font-size: 0.7rem; color: var(--text-muted); }
+.tm-lp-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 1 1 auto; border: 2px solid var(--border-strong); background: var(--bg-2); scrollbar-width: thin; }
+.tm-lp-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 2px 8px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.tm-lp-row:hover { background: var(--surface-2); }
+.tm-lp-row:has(input:checked) { background: var(--surface-3); box-shadow: inset 4px 0 0 var(--gold); }
+.tm-lp-row:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+.tm-lp-row input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--gold); }
+.tm-lp-k { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 800 0.74rem var(--mono); letter-spacing: 0.04em; }
+.tm-lp-blk { flex: none; width: 7px; height: 7px; background: var(--st-waiting); }
+.tm-lp-n { flex: none; font: 600 0.7rem var(--mono); color: var(--text-muted); }
+.tm-lp-n b { color: var(--text); }
+.tm-lp-empty { padding: 10px; color: var(--text-muted); text-align: center; }
+@media (pointer: coarse) { .tm-lp-row { min-height: 44px; } }
+.tm-lchip, .tm-lchip-more { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; font: inherit; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; color: var(--text); background: var(--surface); border: 2px solid var(--border-strong); border-radius: 2px; cursor: pointer; }
+.tm-lchip:hover, .tm-lchip-more:hover { background: var(--surface-2); }
 .tm-lchip[aria-pressed="true"] { background: var(--surface-3); box-shadow: inset 0 -3px 0 var(--gold); }
-@media (pointer: coarse) { .tm-btn, .tm-search, .tm-chip, .tm-lchip { min-height: 44px; } .tm-chip-x { min-height: 40px; } }
+@media (pointer: coarse) { .tm-btn, .tm-search, .tm-chip, .tm-lchip, .tm-lchip-more { min-height: 44px; } .tm-chip-x { min-height: 40px; } }
 .tm-sum { margin: 0; font-size: 0.76rem; color: var(--text-muted); display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
 .tm-sum b { color: var(--text); font-family: var(--mono); }
 .tm-sum-stale { display: inline-flex; gap: 4px; align-items: center; color: var(--tm-zz); font-weight: 700; }
@@ -2292,7 +2321,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tm-ex-map { padding: var(--space-3); min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-top: var(--space-2); }
 .tm-ex-map .tm-main { flex: 1 1 auto; }
 .tm-ex-map .tm-bars { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
-.tm-ex-map .tm-bar, .tm-ex-map .tm-lanes { display: contents; }
+.tm-ex-map .tm-bar { display: contents; }
+.tm-ex-map .tm-bar.tm-bar-lanes { display: flex; }
 .tm-ex-map .tm-search { flex: 1 1 200px; max-width: 320px; }
 .tm-ex-map .tm-hint { display: none; }
 .tm-ex-map .tm-hint:has(.tm-warn) { display: block; }

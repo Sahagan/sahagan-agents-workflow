@@ -51,6 +51,7 @@
     caret_r: ['0100000', '0110000', '0111000', '0111100', '0111000', '0110000', '0100000'],
     caret_d: ['0000000', '1111111', '0111110', '0011100', '0001000', '0000000', '0000000'],
     today: ['0001000', '0001000', '0011100', '1111111', '0011100', '0001000', '0001000'],
+    lanes: ['1111111', '0000000', '1111100', '0000000', '1111111', '0000000', '1110000'],
   };
   const bmCache = new Map();
   /** HTML of a pixel icon; `px` = size of one bitmap pixel (2 → 14px) */
@@ -119,7 +120,9 @@
     q: '',
     mine: false,
     stale: false,
-    range: null,
+    range: null, // the resolved { from, to } (or null = any time); recomputed from rangeMode on every refilter
+    rangeMode: 'today', // 'today' (the default: the local day, re-resolved at midnight) | 'any' | 'custom'
+    rangeSaved: null, // { mode, range } once the user picked the date themselves (only that is persisted); a card link may override it for one visit
     lanes: new Set(),
     view: qs.get('tmview') || 'map',
     zoom: qs.get('tmzoom') || null, // null = auto
@@ -145,7 +148,7 @@
     try {
       root.localStorage.setItem(STORE_KEY, JSON.stringify({
         c: [...S.collapsed], lc: [...S.laneCollapsed], v: S.view, z: S.zoom, mz: S.mz,
-        f: { s: S.status, q: S.q, m: S.mine, st: S.stale, p: [...S.prio], r: S.range, l: [...S.lanes] },
+        f: { s: S.status, q: S.q, m: S.mine, st: S.stale, p: [...S.prio], rd: S.rangeSaved ? (S.rangeSaved.mode === 'custom' ? S.rangeSaved.range : S.rangeSaved.mode) : undefined, l: [...S.lanes] },
       }));
     } catch (e) { /* private mode */ }
   }
@@ -165,7 +168,12 @@
         S.mine = f.m === true;
         S.stale = f.st === true;
         if (Array.isArray(f.p)) S.prio = new Set(f.p.filter((x) => ['P0', 'P1', 'P2', 'P3', '-'].includes(x)));
-        if (f.r && typeof f.r === 'object' && (Number.isFinite(f.r.from) || Number.isFinite(f.r.to))) S.range = { from: Number.isFinite(f.r.from) ? f.r.from : null, to: Number.isFinite(f.r.to) ? f.r.to : null };
+        // the date: a saved choice wins over the default (today). `rd` = 'today' | 'any' | { from, to }; the pre-2.0.1 `r` object is a custom range
+        // (an old `r: null` was never a choice, so it is ignored and the default applies)
+        const rd = f.rd !== undefined ? f.rd : f.r;
+        const okR = (r) => r && typeof r === 'object' && (Number.isFinite(r.from) || Number.isFinite(r.to));
+        if (rd === 'today' || rd === 'any') setRangeMode(rd, null, true);
+        else if (okR(rd)) setRangeMode('custom', { from: Number.isFinite(rd.from) ? rd.from : null, to: Number.isFinite(rd.to) ? rd.to : null }, true);
         if (Array.isArray(f.l)) S.lanes = new Set(f.l.filter((x) => typeof x === 'string').slice(0, 200));
       }
     } catch (e) { /* ignore */ }
@@ -179,8 +187,21 @@
     M.edges = S.data ? S.data.edges || [] : [];
     refilter();
   }
+  /** resolve the date mode against the clock: "today" follows the local day (it is a mode, not a stored day) */
+  function resolveRange() {
+    if (S.rangeMode === 'today') S.range = C.todayRange(now());
+    else if (S.rangeMode === 'any') S.range = null;
+    else if (!S.range) S.rangeMode = 'any';
+  }
+  function setRangeMode(mode, range, byUser) {
+    S.rangeMode = mode;
+    S.range = mode === 'custom' ? range : null;
+    if (byUser) S.rangeSaved = { mode, range: mode === 'custom' && range ? { from: range.from, to: range.to } : null };
+    resolveRange();
+  }
   function refilter() {
     if (!M.forest) return;
+    resolveRange();
     const f = { status: S.status, q: S.q, mine: S.mine, stale: S.stale, prio: S.prio, range: S.range, lanes: S.lanes };
     M.filt = C.applyFilters(M.forest, M.info, f);
     M.visible = C.buildVisible(M.forest, M.info, M.filt, { collapsed: S.collapsed, laneCollapsed: S.laneCollapsed, showOld: S.showOld, now: now() });
@@ -309,7 +330,10 @@
           <button type="button" class="tm-btn" data-act="stale" aria-pressed="false" title="${esc(T('tm.staleOnlyHelp'))}">${px('zz', 2)}<span>${esc(T('tm.staleOnly'))}</span> <span class="count" data-cnt="stale">0</span></button>
           <button type="button" class="tm-btn" data-act="mine" aria-pressed="false"><span class="tm-chk" aria-hidden="true"></span><span>${esc(T('tm.mine'))}</span></button>
         </div>
-        <div class="tm-lanes" data-slot="lanes" role="group" aria-label="${esc(T('tm.lane.filter'))}"></div>
+        <div class="tm-bar tm-bar-lanes" data-slot="lanebar" role="group" aria-label="${esc(T('tm.lane.filter'))}">
+          <button type="button" class="tm-btn tm-lane-btn" data-act="lanes" data-slot="laneBtn" aria-haspopup="dialog" aria-expanded="false">${px('lanes', 2)}<span data-slot="laneLabel"></span><span class="count" data-slot="laneCount"></span>${px('caret_d', 1.5)}</button>
+          <div class="tm-lanes" data-slot="lanes"></div>
+        </div>
         <div class="tm-bar tm-prios" data-slot="prios" role="group" aria-label="${esc(T('tm.prio.filter'))}">${['P0', 'P1', 'P2', 'P3', '-'].map((p) => `<button type="button" class="tm-lchip tm-pchip" data-prio="${p}" aria-pressed="false">${prioBadge(p === '-' ? null : p)}</button>`).join('')}</div>
         <div class="tm-bar tm-bar-view">${viewSeg}<button type="button" class="tm-btn" data-act="collapseAll" data-slot="collapseAll"><span aria-hidden="true">−</span><span data-slot="collapseLabel">${esc(T('tm.collapseAll'))}</span></button>${zoomSeg}${mzSeg}</div>
       </div>
@@ -339,24 +363,33 @@
     set('[data-act="mine"]', S.mine);
     const dateBtn = h.el.querySelector('[data-act="date"]');
     if (dateBtn) dateBtn.setAttribute('aria-expanded', String(!!(O.TaskCal && O.TaskCal.isOpen() && h.calOpen)));
-    const chipSig = S.range ? `${S.range.from}|${S.range.to}|${lang()}` : '';
+    const chipSig = S.range ? `${S.rangeMode}|${S.range.from}|${S.range.to}|${lang()}` : '';
     if (chipSig !== h.chipSig) {
       h.chipSig = chipSig;
       h.slot.dateLabel.textContent = S.range ? T('tm.date') : T('tm.dateAny');
       if (S.range) {
-        const lab = C.rangeLabel(S.range, lang(), now());
-        h.slot.chip.innerHTML = `<span class="tm-chip"><span class="tm-chip-t">${esc(lab)}</span><button type="button" class="tm-chip-x" data-act="dateClear" aria-label="${esc(T('tm.dateChipAria', { r: lab }))}" title="${esc(T('tm.dateClear'))}">${px('close', 1.5)}</button></span>`;
+        const lab = S.rangeMode === 'today' ? T('tm.range.today') : C.rangeLabel(S.range, lang(), now());
+        h.slot.chip.innerHTML = `<span class="tm-chip" data-range="${S.rangeMode}"><span class="tm-chip-t">${esc(lab)}</span><button type="button" class="tm-chip-x" data-act="dateClear" aria-label="${esc(T('tm.dateChipAria', { r: lab }))}" title="${esc(T('tm.dateClear'))}">${px('close', 1.5)}</button></span>`;
       } else h.slot.chip.innerHTML = '';
     }
     h.el.querySelectorAll('[data-prio]').forEach((b) => b.setAttribute('aria-pressed', String(S.prio.has(b.dataset.prio))));
-    // lanes
+    // lanes: ONE row — a picker button (+ at most a few chips that fit); never a wall of chips
     const lanes = M.info ? M.info.lanes : [];
-    const ls = lanes.map((l) => `${l.key}:${l.total}:${S.lanes.has(l.key)}`).join('|') + lang();
+    const ranked = rankedLanes();
+    const sel = S.lanes;
+    const top = [...ranked.filter((l) => sel.has(l.key)), ...ranked.filter((l) => !sel.has(l.key))].slice(0, INLINE_LANES);
+    const ls = top.map((l) => `${l.key}:${l.open}:${l.blocked}:${sel.has(l.key)}`).join('|') + '#' + lanes.length + '#' + sel.size + lang();
     if (ls !== h.lanesSig) {
       h.lanesSig = ls;
-      h.slot.lanes.hidden = lanes.length < 2;
-      h.slot.lanes.innerHTML = lanes.map((l) => `<button type="button" class="tm-lchip" data-lane="${esc(l.key)}" aria-pressed="${S.lanes.has(l.key)}"><span class="tm-lchip-k">${esc(laneLabel(l.key))}</span><span class="count">${l.total}</span></button>`).join('');
+      h.slot.lanebar.hidden = lanes.length < 2;
+      h.slot.laneLabel.textContent = sel.size ? T(sel.size === 1 ? 'tm.lanes.btn.one' : 'tm.lanes.btn.n', { n: sel.size }) : T('tm.lanes.btn.all');
+      h.slot.laneCount.textContent = sel.size ? `/${lanes.length}` : String(lanes.length);
+      h.slot.laneBtn.classList.toggle('on', sel.size > 0);
+      h.slot.lanes.innerHTML = top.map((l) => `<button type="button" class="tm-lchip" data-lane="${esc(l.key)}" aria-pressed="${sel.has(l.key)}" title="${esc(laneLabel(l.key))}"><span class="tm-lchip-k">${esc(laneLabel(l.key))}</span><span class="count">${l.open + l.blocked}</span></button>`).join('');
+      h.lanesFitW = -1;
     }
+    h.slot.laneBtn.setAttribute('aria-expanded', String(!!lanePop && lanePop.h === h));
+    fitLaneChips(h);
     // timeline-only controls / collapse label
     const tl = S.view === 'timeline';
     if (h.slot.zoom) h.slot.zoom.hidden = !tl;
@@ -374,6 +407,131 @@
     h.slot.collapseAll.dataset.act = anyCol ? 'expandAll' : 'collapseAll';
     h.slot.collapseAll.firstElementChild.textContent = anyCol ? '+' : '−';
     h.slot.collapseLabel.textContent = anyCol ? T('tm.expandAll') : T('tm.collapseAll');
+  }
+
+  /* ---------------- lanes: ranked list, inline chips that fit, the picker popover ---------------- */
+  const INLINE_LANES = 5; // the most chips ever shown next to the picker button (fewer when the row is narrow)
+  const MORE_LANES_MIN = 6; // minimal tab: the top N lanes as chips, the rest behind "+K more"
+  let rankSig = null;
+  let rankCache = [];
+  /** lanes ranked by open work, then newest activity (cached per data signature) */
+  function rankedLanes() {
+    const lanes = M.info ? M.info.lanes : [];
+    if (rankSig !== M.info) { rankSig = M.info; rankCache = C.rankLanes(lanes); }
+    return rankCache;
+  }
+  /** drop the chips that do not fit in the one row (the last ones first); the picker button always shows the rest */
+  function fitLaneChips(h) {
+    const box = h.slot && h.slot.lanes;
+    if (!box || !box.isConnected || !box.clientWidth) return;
+    if (h.lanesFitW === box.clientWidth) return;
+    h.lanesFitW = box.clientWidth;
+    const chips = [...box.children];
+    chips.forEach((c) => { c.hidden = false; });
+    let cut = false;
+    for (const c of chips) {
+      if (cut || c.offsetLeft + c.offsetWidth > box.clientWidth) { c.hidden = true; cut = true; }
+    }
+  }
+  let lanePop = null; // { el, h, anchor, off }
+  const lanePickerOpen = () => !!lanePop;
+  function closeLanePicker(refocus) {
+    if (!lanePop) return;
+    const { el, anchor, off, h } = lanePop;
+    lanePop = null;
+    document.removeEventListener('pointerdown', off, true);
+    el.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    if (h) h.lanesSig = '';
+    if (refocus && anchor.isConnected) anchor.focus({ preventScroll: true });
+  }
+  function openLanePicker(h, anchor) {
+    if (lanePop) return closeLanePicker(true);
+    const ex = document.getElementById('tmEx');
+    if (!ex || !M.info) return;
+    const MAXROWS = 300;
+    const el = document.createElement('div');
+    el.className = 'tm-lanepop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', T('tm.lanes.pop.title'));
+    el.innerHTML = `<label class="tm-search tm-lp-search"><span class="tm-search-ico" aria-hidden="true">${px('search', 2)}</span><input type="search" data-lp="q" placeholder="${esc(T('tm.lanes.search'))}" aria-label="${esc(T('tm.lanes.search'))}" autocomplete="off"></label>
+      <div class="tm-lp-tools"><button type="button" class="tm-btn tm-btn-sm" data-lp="all">${esc(T('tm.lanes.selShown'))}</button><button type="button" class="tm-btn tm-btn-sm" data-lp="clear">${esc(T('tm.lanes.clear'))}</button><span class="tm-lp-st" role="status" aria-live="polite" data-lp="st"></span></div>
+      <ul class="tm-lp-list" data-lp="list" role="group" aria-label="${esc(T('tm.lane.filter'))}"></ul>`;
+    ex.appendChild(el);
+    const q = el.querySelector('[data-lp="q"]');
+    const list = el.querySelector('[data-lp="list"]');
+    const st = el.querySelector('[data-lp="st"]');
+    const all = rankedLanes();
+    let shown = all;
+    let tab = null; // the checkbox that holds tabindex=0 (roving)
+    const status = () => { st.textContent = S.lanes.size ? T('tm.lanes.status', { n: S.lanes.size, t: all.length }) : T('tm.lanes.statusAll', { t: all.length }); };
+    const rows = () => [...list.querySelectorAll('input[type="checkbox"]')];
+    function paintList() {
+      shown = C.matchLanes(all, q.value, laneLabel);
+      const part = shown.slice(0, MAXROWS);
+      list.innerHTML = part.map((l, i) => `<li><label class="tm-lp-row"><input type="checkbox" data-lp-key="${esc(l.key)}" tabindex="${i === 0 ? 0 : -1}"${S.lanes.has(l.key) ? ' checked' : ''}><span class="tm-lp-k">${esc(laneLabel(l.key))}</span>${l.blocked ? '<span class="tm-lp-blk" aria-hidden="true"></span>' : ''}<span class="tm-lp-n" title="${esc(T('tm.lane.counts', { o: l.open, d: l.done, b: l.blocked }))}"><b>${l.open + l.blocked}</b>/${l.total}</span></label></li>`).join('')
+        + (!part.length ? `<li class="tm-lp-empty">${esc(T('tm.lanes.nomatch', { q: q.value.trim() }))}</li>` : shown.length > part.length ? `<li class="tm-lp-empty">${esc(T('tm.lanes.cap', { n: part.length, t: shown.length }))}</li>` : '');
+      tab = rows()[0] || null;
+      status();
+    }
+    paintList();
+    const moveTab = (n) => { if (tab) tab.tabIndex = -1; tab = n; n.tabIndex = 0; n.focus({ preventScroll: false }); };
+    el.addEventListener('input', (e) => { if (e.target === q) paintList(); });
+    el.addEventListener('change', (e) => {
+      const cb = e.target.closest('[data-lp-key]');
+      if (!cb) return;
+      if (cb.checked) S.lanes.add(cb.dataset.lpKey);
+      else S.lanes.delete(cb.dataset.lpKey);
+      if (tab && tab !== cb) tab.tabIndex = -1;
+      tab = cb;
+      cb.tabIndex = 0;
+      status();
+      filtersChanged();
+    });
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lp]');
+      if (!b) return;
+      if (b.dataset.lp === 'clear') { S.lanes = new Set(); paintList(); filtersChanged(); q.focus(); }
+      else if (b.dataset.lp === 'all') {
+        if (!q.value.trim()) S.lanes = new Set(); // "every lane" = no lane filter
+        else for (const l of shown) S.lanes.add(l.key);
+        paintList();
+        filtersChanged();
+      }
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closeLanePicker(true); }
+      if (e.key === 'Tab') {
+        e.stopPropagation(); // the popover traps Tab itself (the full-screen trap would walk the whole map toolbar)
+        const f = [q, ...el.querySelectorAll('button'), ...(tab ? [tab] : [])];
+        const i = f.indexOf(document.activeElement);
+        const n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i === f.length - 1 ? 0 : i + 1);
+        e.preventDefault();
+        return f[n].focus();
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp'].includes(e.key)) return;
+      const r = rows();
+      if (!r.length) return;
+      const cur = r.indexOf(document.activeElement);
+      if (document.activeElement === q && e.key === 'ArrowDown') { e.preventDefault(); return moveTab(tab || r[0]); }
+      if (cur < 0) return;
+      e.preventDefault();
+      const step = e.key === 'PageDown' ? 8 : e.key === 'PageUp' ? -8 : e.key === 'ArrowDown' ? 1 : -1;
+      if (e.key === 'ArrowUp' && cur === 0) return q.focus();
+      moveTab(r[e.key === 'Home' ? 0 : e.key === 'End' ? r.length - 1 : Math.max(0, Math.min(r.length - 1, cur + step))]);
+    });
+    // position under the button, kept inside the window
+    const ar = anchor.getBoundingClientRect();
+    const W = Math.min(340, window.innerWidth - 16);
+    el.style.width = W + 'px';
+    el.style.left = Math.max(8, Math.min(ar.left, window.innerWidth - W - 8)) + 'px';
+    el.style.top = Math.round(ar.bottom + 4) + 'px';
+    el.style.maxHeight = Math.max(200, window.innerHeight - ar.bottom - 16) + 'px';
+    const off = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) closeLanePicker(false); };
+    document.addEventListener('pointerdown', off, true);
+    lanePop = { el, h, anchor, off };
+    anchor.setAttribute('aria-expanded', 'true');
+    q.focus({ preventScroll: true });
   }
 
   /* ---------------- summary + legend ---------------- */
@@ -721,13 +879,17 @@
   function bodyState() {
     if (!S.data) return S.err ? 'error' : 'loading';
     if (!S.data.tasks.length) return 'empty';
-    if (M.filt && (M.filt.active || S.lanes.size) && !M.rows.length) return 'nomatch';
+    if (M.filt && (M.filt.active || S.lanes.size) && !M.rows.length) return S.rangeMode === 'today' ? 'nomatchToday' : 'nomatch';
     return null;
   }
   function stateHTML(kind) {
     if (kind === 'loading') return `<div class="tm-skel" role="status" aria-label="${esc(T('tm.loading'))}"><i></i><i></i><i></i><i></i></div>`;
     if (kind === 'empty') return `<div class="tm-state empty">${portrait('angpao', 'lg')}<b>${esc(T('tm.empty'))}</b></div>`;
     if (kind === 'error') return `<div class="tm-state empty" role="alert"><span class="tm-err-ico">${px('failed', 3, 'tm-ico')}</span><b>${esc(T('tm.err'))}</b><span class="muted">${esc(T('tm.errHelp'))}</span><button type="button" class="tm-btn" data-act="retry">${esc(T('tm.retry'))}</button></div>`;
+    if (kind === 'nomatchToday') {
+      const other = S.status !== 'all' || S.q.trim() || S.mine || S.stale || S.prio.size || S.lanes.size;
+      return `<div class="tm-state empty" data-state="today">${portrait('angpao', 'lg')}<b>${esc(T('tm.empty.today'))}</b><span class="muted">${esc(T(other ? 'tm.empty.todayFiltered' : 'tm.empty.todayHelp'))}</span><span class="tm-state-btns"><button type="button" class="tm-btn" data-act="range7">${px('cal', 2)}<span>${esc(T('tm.range.last7'))}</span></button><button type="button" class="tm-btn" data-act="dateClear">${esc(T('tm.range.any'))}</button>${other ? `<button type="button" class="tm-btn" data-act="clear">${esc(T('tm.clear'))}</button>` : ''}</span></div>`;
+    }
     return `<div class="tm-state empty"><b>${esc(T('tm.noMatch'))}</b><button type="button" class="tm-btn" data-act="clear">${esc(T('tm.clear'))}</button></div>`;
   }
   function paintView(h) {
@@ -780,8 +942,11 @@
     const list = top.ids.length
       ? `<ul class="tm-top" aria-label="${esc(T('tm.top.title'))}">${top.ids.map(topRowHTML).join('')}</ul>${top.total > top.ids.length ? `<button type="button" class="tm-btn tm-btn-sm tm-more-open" data-card="open">${esc(T('tm.top.more', { n: top.total - top.ids.length }))}</button>` : ''}`
       : `<div class="tm-state ok">${portrait('angpao', 'lg')}<b>${esc(T('tm.top.none'))}</b></div>`;
+    const ranked = C.rankLanes(sm.lanes);
+    const shownLanes = ranked.slice(0, MORE_LANES_MIN);
+    const moreLanes = ranked.length - shownLanes.length;
     const lanes = sm.lanes.length
-      ? `<div class="tm-sumlanes" role="group" aria-label="${esc(T('tm.lane.filter'))}">${sm.lanes.map((l) => `<button type="button" class="tm-lchip tm-lsum" data-sumlane="${esc(l.key)}" aria-haspopup="dialog" aria-label="${esc(`${laneLabel(l.key)}: ${T('tm.lane.counts', { o: l.open, d: l.total - l.open - l.blocked, b: l.blocked })}`)}"><span class="tm-lchip-k">${esc(laneLabel(l.key))}</span><span class="count">${l.open + l.blocked}</span>${l.blocked ? '<span class="tm-lsum-blk" aria-hidden="true"></span>' : ''}</button>`).join('')}</div>`
+      ? `<div class="tm-sumlanes" role="group" aria-label="${esc(T('tm.lane.filter'))}">${shownLanes.map((l) => `<button type="button" class="tm-lchip tm-lsum" data-sumlane="${esc(l.key)}" aria-haspopup="dialog" aria-label="${esc(`${laneLabel(l.key)}: ${T('tm.lane.counts', { o: l.open, d: l.total - l.open - l.blocked, b: l.blocked })}`)}"><span class="tm-lchip-k">${esc(laneLabel(l.key))}</span><span class="count">${l.open + l.blocked}</span>${l.blocked ? '<span class="tm-lsum-blk" aria-hidden="true"></span>' : ''}</button>`).join('')}${moreLanes > 0 ? `<button type="button" class="tm-lchip-more tm-lmore" data-act="moreLanes" aria-haspopup="dialog" aria-label="${esc(T('tm.lanes.moreAria', { n: moreLanes }))}"><span class="tm-lchip-k">${esc(T('tm.lanes.moreSum', { n: moreLanes }))}</span></button>` : ''}</div>`
       : '';
     const last = sm.last ? `<p class="tm-lastact">${px('clock', 1.4, 'tm-ico')}<span>${esc(T('tm.lastAct', { t: O.fmtAgo(new Date(sm.last.at).toISOString(), now()) }))} <span class="tm-mono">${esc(sm.last.id)}</span></span>${sm.stale ? `<span class="tm-sum-stale">${px('zz', 1.4)}${esc(T('tm.sumStale', { n: sm.stale }))}</span>` : ''}</p>` : '';
     const warn = S.err && S.data ? `<p class="tm-hint"><span class="tm-warn" role="status">${px('blocker', 1.4, 'tm-ico')}${esc(T('tm.errStale'))} <button type="button" class="tm-btn tm-btn-sm" data-act="retry">${esc(T('tm.retry'))}</button></span></p>` : '';
@@ -901,7 +1066,10 @@
     renderAll();
   }
   function setRange(r) {
-    S.range = r && (r.from != null || r.to != null) ? r : null;
+    const ok = r && (r.from != null || r.to != null);
+    if (!ok) setRangeMode('any', null, true);
+    else if (C.rangeIsToday(r, now())) setRangeMode('today', null, true);
+    else setRangeMode('custom', r, true);
     saveState();
     refilter();
     for (const h of hosts) h.tlDom = null;
@@ -914,7 +1082,7 @@
     S.mine = false;
     S.stale = false;
     S.prio = new Set();
-    S.range = null;
+    setRangeMode('any', null, true); // "clear filters" = show everything, including the date
     S.lanes = new Set();
     saveState();
     refilter();
@@ -1013,6 +1181,10 @@
       const a = document.activeElement;
       opener = opts.from || (a && a !== document.body ? a : null);
       openerSel = selectorOf(opener);
+      // every visit starts from the user's saved date choice, else TODAY (a card link below may override it for this visit)
+      const sv = S.rangeSaved;
+      if (sv) setRangeMode(sv.mode, sv.range, false);
+      else setRangeMode('today', null, false);
     }
     if (opts.status || opts.lane != null || opts.range) {
       S.status = opts.status || 'all';
@@ -1020,7 +1192,10 @@
       S.mine = false;
       S.stale = false;
       S.prio = new Set();
-      S.range = opts.range || null;
+      // the date: a card that is about a window (done this week) / the whole log (blocked) sets it for this visit only;
+      // everything else keeps the user's choice, which defaults to today
+      if (opts.range === 'any') setRangeMode('any', null, false);
+      else if (opts.range) setRangeMode('custom', opts.range, false);
       S.lanes = opts.lane != null ? new Set([opts.lane]) : new Set();
       saveState();
       refilter();
@@ -1051,6 +1226,7 @@
       (target || ex).focus({ preventScroll: true });
     } else {
       if (O.TaskCal && O.TaskCal.isOpen()) O.TaskCal.close();
+      closeLanePicker(false);
       let el = opener && opener.isConnected && !opener.closest('[hidden]') ? opener : null;
       if (!el && openerSel) el = document.querySelector(openerSel);
       if (!el || el.closest('[hidden]')) el = document.querySelector('#tmPanel [data-act="expand"]');
@@ -1202,8 +1378,11 @@
     for (const x of hosts) x.tlDom = null;
     renderAll();
   }
-  const CARD = { open: { status: 'open' }, prog: { status: 'open' }, blocked: { status: 'blocked' }, done: { status: 'done', range: 'd7' } };
+  const CARD = { open: { status: 'open' }, prog: { status: 'open' }, blocked: { status: 'blocked', range: 'all' }, done: { status: 'done', range: 'd7' } };
   function onClick(e) {
+    // the host, the overlay and the side sheet all listen (they nest): handle each click ONCE, or a toggle (stale / mine / lane / priority) runs twice and cancels itself
+    if (e.__tmDone) return;
+    e.__tmDone = true;
     const h = hostOf(e.target) || (document.getElementById('tmEx') && document.getElementById('tmEx').contains(e.target) ? hosts[1] : null);
     // the minimal tab: every control hands over to the full-screen view
     const ot = e.target.closest('[data-open-task]');
@@ -1211,7 +1390,7 @@
     const cd = e.target.closest('[data-card]');
     if (cd) {
       const c = CARD[cd.dataset.card] || CARD.open;
-      return openFull({ status: c.status, range: c.range ? C.presetRange(c.range, now()) : null, from: cd });
+      return openFull({ status: c.status, range: c.range === 'all' ? 'any' : c.range ? C.presetRange(c.range, now()) : null, from: cd });
     }
     const sl = e.target.closest('[data-sumlane]');
     if (sl) return openFull({ lane: sl.dataset.sumlane, status: 'all', from: sl });
@@ -1257,6 +1436,14 @@
       if (a === 'stale') { S.stale = !S.stale; return filtersChanged(); }
       if (a === 'date') return h && openCalendar(h, act);
       if (a === 'dateClear') return setRange(null);
+      if (a === 'range7') return setRange(C.presetRange('d7', now()));
+      if (a === 'lanes') return h && openLanePicker(h, act);
+      if (a === 'moreLanes') {
+        openFull({ from: act });
+        const eh = hosts[1];
+        const b = eh && eh.slot && eh.slot.laneBtn;
+        return b && openLanePicker(eh, b);
+      }
       if (a === 'collapseAll') {
         for (const t of M.forest.byId.values()) if ((M.forest.children.get(t.id) || []).length) S.collapsed.add(t.id);
         saveState();
@@ -1294,6 +1481,7 @@
     if (e.key === 'Tab') return trapTab(e);
     if (e.key === 'Escape') {
       if (O.TaskCal && O.TaskCal.isOpen()) return;
+      if (lanePickerOpen()) return closeLanePicker(true);
       e.preventDefault();
       return setExpanded(false);
     }
@@ -1410,6 +1598,7 @@
     }
     document.addEventListener('keydown', onKeydown);
     document.addEventListener('focusin', onFocusIn);
+    window.addEventListener('resize', () => { for (const h of hosts) if (h.slot) fitLaneChips(h); if (lanePop) closeLanePicker(false); });
     const side = document.getElementById('tmExSide');
     if (side) side.addEventListener('click', onClick);
     // first look when the tab opens (and after: the SSE ping + a slow poll)
@@ -1442,10 +1631,13 @@
       const [a, b] = r.split('..');
       const pa = Date.parse(a);
       const pb = Date.parse(b);
-      S.range = { from: Number.isNaN(pa) ? null : C.dayStart(pa), to: Number.isNaN(pb) ? null : C.dayEnd(pb) };
+      if (r === 'any') setRangeMode('any', null, true);
+      else if (r === 'today') setRangeMode('today', null, true);
+      else setRangeMode('custom', { from: Number.isNaN(pa) ? null : C.dayStart(pa), to: Number.isNaN(pb) ? null : C.dayEnd(pb) }, true);
     }
     if (qs.get('tmprio')) S.prio = new Set(qs.get('tmprio').split(','));
     if (qs.get('tmlane')) S.lanes = new Set(qs.get('tmlane').split(',').map((x) => (x === 'other' ? '' : x)));
+    if (qs.get('tmlanes') === '1') S.openLanes = true;
     if (qs.get('tmcollapse')) for (const id of qs.get('tmcollapse').split(',')) S.collapsed.add(id);
     refilter();
     if (sel && taskOf(sel)) {
@@ -1458,6 +1650,11 @@
     if (qs.get('tmfull') === '1' || qs.get('tmFull') === '1' || qs.get('tmdetail') === '1') setExpanded(true);
     if (sel) {
       for (const h of activeHosts()) if (h.slot && h.canvas && h.mounted) { revealRow(h, 'T:' + sel); paintView(h); }
+    }
+    if (S.openLanes) {
+      const eh = hosts[1];
+      const b = eh && eh.slot && eh.slot.laneBtn;
+      if (b && S.expanded) openLanePicker(eh, b);
     }
     if (qs.get('tmcal') === '1') {
       const h = activeHosts().find((x) => x.slot);
@@ -1481,6 +1678,7 @@
     /** language switched: rebuild the toolbars (strings) and repaint */
     relocalize() {
       if (!inited) return;
+      closeLanePicker(false);
       for (const h of hosts) { if (h.slot) skeleton(h); h.mounted = null; h.chipSig = null; h.legendKey = null; h.sumSig = ''; }
       if (M.forest) recompute();
       renderAll();

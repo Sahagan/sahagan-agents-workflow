@@ -41,7 +41,34 @@
   O.isStaleToken = (status, msg) => status === 403 && !!O.getToken() && /X-Office-Token/i.test(String(msg || ''));
   O.staleTokenError = (status) => Object.assign(new Error(O.t('err.staleToken')), { status: status || 403, code: 'STALE_TOKEN' });
 
-  O.createLiveSource = function () {
+  /* a slow or failed GET /api/state must never turn the live office into the demo. The first state comes from
+   * GET /api/state (15 s timeout) OR the first `state` event of the SSE stream, whichever arrives first; while neither
+   * has, the status says "connecting" / "slow" and the fetch is retried with a back-off. Only a server that is truly not
+   * an office server (the page has no /api/state: 404, or an answer that is not JSON) ends in the demo, via a rejected
+   * start(). The last good state stays on screen (nothing here ever clears it). */
+  O.STATE_FETCH = { timeoutMs: 15000, slowAfterMs: 3000, backoffMs: [1000, 2000, 4000, 8000, 15000] };
+  /** One GET /api/state → { kind: 'ok', state } | { kind: 'nosrv', error } (not an office server → demo) | { kind: 'retry', error, timeout } */
+  O.fetchState = async function (opts) {
+    const o = Object.assign({}, O.STATE_FETCH, opts || {});
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), o.timeoutMs);
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store', signal: ctl.signal, headers: { Accept: 'application/json' } });
+      const ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+      if (res.status === 404 || res.status === 405 || (res.ok && !ct.includes('json'))) return { kind: 'nosrv', error: new Error(res.ok ? 'not json' : 'HTTP ' + res.status) };
+      if (!res.ok) return { kind: 'retry', error: new Error('HTTP ' + res.status) };
+      return { kind: 'ok', state: await res.json() };
+    } catch (e) {
+      return { kind: 'retry', error: e, timeout: !!(e && e.name === 'AbortError') };
+    } finally {
+      clearTimeout(to);
+    }
+  };
+
+  O.createLiveSource = function (opts) {
+    const fo = Object.assign({}, O.STATE_FETCH, opts || {});
+    let gotState = false;
+    let stateTimer = 0;
     let h = null;
     let es = null;
     let retryTimer = 0;
@@ -64,7 +91,23 @@
     }
     function onState(ev) {
       const s = parse(ev.data);
-      if (s && h) h.onState(s);
+      if (s && h) deliver(s);
+    }
+    function deliver(s) {
+      gotState = true;
+      clearTimeout(stateTimer);
+      h.onState(s);
+    }
+    function scheduleStateRetry(i) {
+      const list = fo.backoffMs;
+      const wait = list[Math.min(i, list.length - 1)];
+      stateTimer = setTimeout(async () => {
+        if (stopped || gotState) return;
+        const r = await O.fetchState(fo);
+        if (stopped || gotState) return;
+        if (r.kind === 'ok') deliver(r.state);
+        else scheduleStateRetry(i + 1);
+      }, wait);
     }
     function onEvt(ev) {
       const e = parse(ev.data);
@@ -135,24 +178,39 @@
       mode: 'live',
       async start(handlers) {
         h = handlers;
-        const ctl = new AbortController();
-        const to = setTimeout(() => ctl.abort(), 4000);
-        try {
-          const res = await fetch('/api/state', { cache: 'no-store', signal: ctl.signal, headers: { Accept: 'application/json' } });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const ct = res.headers.get('content-type') || '';
-          if (!ct.includes('json')) throw new Error('not json');
-          h.onState(await res.json());
-        } finally {
-          clearTimeout(to);
-        }
         h.onStatus('connecting');
-        connect();
+        const slow = setTimeout(() => {
+          if (!gotState && !stopped) h.onStatus('slow');
+        }, fo.slowAfterMs);
+        let r;
+        try {
+          r = await O.fetchState(fo);
+        } finally {
+          clearTimeout(slow);
+        }
+        if (r.kind === 'nosrv') throw r.error; // not an office server: the caller shows the demo
+        if (!stopped) {
+          try {
+            if (r.kind === 'ok') {
+              if (!gotState) deliver(r.state);
+              h.onStatus('connecting');
+            } else {
+              // slow / failed: stay live — the SSE stream sends a state as soon as it opens, and the fetch is retried
+              h.onStatus(r.timeout ? 'slow' : 'reconnecting');
+              scheduleStateRetry(0);
+            }
+          } catch (e) {
+            // a render error in the first state is a bug to see in the console, not a reason to show the demo
+            if (typeof console !== 'undefined') console.error(e);
+          }
+          connect();
+        }
         window.addEventListener('pagehide', () => this.stop(), { once: true });
       },
       stop() {
         stopped = true;
         clearTimeout(retryTimer);
+        clearTimeout(stateTimer);
         teardown();
       },
       /** r19: transcript reader — this tab's SSE client id (null until the stream says hello) + listeners */

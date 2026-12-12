@@ -182,6 +182,23 @@
     if (key === 'year') return { from: new Date(d.getFullYear(), 0, 1).getTime(), to: dayEnd(new Date(d.getFullYear(), 11, 31).getTime()) };
     return null; // 'all'
   }
+  /** today = the local calendar day of `now`: { from: 00:00, to: 23:59:59.999 } */
+  function todayRange(now) {
+    return { from: dayStart(now), to: dayEnd(now) };
+  }
+  const rangeIsToday = (range, now) => !!range && range.from != null && range.to != null && range.from === dayStart(now) && range.to === dayEnd(now);
+  /** lanes in the order the picker shows them: most open work first, then the newest activity, then the name.
+   *  `open` here is everything still needing work (pending + in progress + blocked / failed). Never mutates the input. */
+  function rankLanes(lanes) {
+    const act = (l) => (l.open || 0) + (l.blocked || 0);
+    return [...lanes].sort((a, b) => act(b) - act(a) || (b.last ?? 0) - (a.last ?? 0) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
+  /** the picker's search: case-insensitive substring of the lane key (the empty key matches "other" / "อื่น" labels via `label`) */
+  function matchLanes(lanes, q, label) {
+    const s = String(q || '').trim().toLowerCase();
+    if (!s) return lanes;
+    return lanes.filter((l) => l.key.toLowerCase().includes(s) || (label && String(label(l.key)).toLowerCase().includes(s)));
+  }
   function rangeLabel(range, lang, now) {
     if (!range || (range.from == null && range.to == null)) return '';
     const l = lang === 'en' ? 'en' : 'th';
@@ -718,7 +735,7 @@
     MIN, HOUR, DAY, STALE_DAYS, OLD_DONE_DAYS, STATUSES, ZOOMS, PX_PER_DAY, GEOM,
     ts, dayStart, dayEnd, addDays, addMonths, daysInMonth, startOfMonth, monthName, yearLabel, diffParts, fmtDuration, fmtDate,
     normStatus, isOpenStatus, taskStart, lastActivity, taskSpan, staleInfo, hasHandover,
-    rangeOverlaps, presetRange, rangeLabel, monthGrid, weekdayNames, moveDay, pickDay, yearPageStart,
+    rangeOverlaps, presetRange, todayRange, rangeIsToday, rankLanes, matchLanes, rangeLabel, monthGrid, weekdayNames, moveDay, pickDay, yearPageStart,
     PRIOS, prioOf, prioRank, laneKey, fitScroll, summarize, topOpen, MZOOMS, buildForest, analyze, applyFilters, statusMatch, buildVisible, flatten, oldDoneTree, layoutMap, edgeRoute, windowNodes,
     zoomFor, tlDomain, tlX, tlWidth, tlAxis, tlBar,
   };

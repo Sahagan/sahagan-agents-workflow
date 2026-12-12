@@ -7,12 +7,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { CODE_DIR, requireWorkspace, officePaths, ensureDir, ensureGitignore, readJson, writeJson, parseArgs, loadConfig, workspaceLang, ENGINES, ROLE_INFO, workspaceInfo } from './lib/paths.mjs';
 import { roster as loadTeam, kindOf, ORCHESTRATOR } from './lib/team.mjs';
 import { resumeInfo, isRunning, SessionError, START_SKILL, END_SKILL } from './lib/sessions.mjs';
 import { createWorld } from './lib/world.mjs';
-import { hasSkill, listSkills } from './lib/skills.mjs';
+import { hasSkill, listSkills, SKILL_DIRS } from './lib/skills.mjs';
+import { createViewCache } from './lib/viewcache.mjs';
 import { configuredFont, fontState } from './lib/fonts.mjs';
 import { appendEvent, readEvents, tailEvents, compactEvents, pathRoots, scrubEventPaths } from './lib/events.mjs';
 import { scrubPaths } from './lib/redact.mjs';
@@ -45,14 +47,19 @@ const MIME = {
 // state.roles[] — the roster (lib/roster.mjs via lib/team.mjs) + what each role may do in the console.
 // `permissions` stays { work, plan } (console permission sets, as before round 8); the roster's permission
 // kind is `kind`. GET /api/roster returns the roster entries unchanged (contract D shape).
+// eslint-disable-next-line no-unused-vars
+const publicPermissions = ({ claudeAllowed, claudeDisallowed, ...shape }) => shape;
 const rolesRoster = (root) =>
   loadTeam(root).roles.map((r) => {
     const kind = r.permissions || kindOf(root, r.id);
-    const work = permissionsFor(r.id, 'work', kind, root);
+    // the public state carries the permission SHAPE only. The enforced rule lists (claudeAllowed /
+    // claudeDisallowed: absolute paths, one deny rule per git dir found by a walk of every writable folder) are built
+    // where a run starts (lib/engines.mjs), never here — they were ~1 MB of the payload and seconds of fs walking.
+    const work = publicPermissions(permissionsFor(r.id, 'work', kind));
     return {
       id: r.id, name: r.name, name_en: r.name_en, en: r.name_en, job: ROLE_INFO[r.id]?.job || '', match: r.match, room: r.room, kind,
       sprite: r.sprite, accessory: r.accessory, builtin: r.builtin, source: r.source, access: work.access, roam: r.roam !== false,
-      permissions: { work, plan: permissionsFor(r.id, 'plan', kind, root) },
+      permissions: { work, plan: publicPermissions(permissionsFor(r.id, 'plan', kind)) },
     };
   });
 
@@ -143,7 +150,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     if (sig !== threadCache.sig) threadCache = { sig, map: readThreads(root) };
     return threadCache.map;
   };
-  const transcriptOpts = { home, ...(chatOptions.codexHome ? { codexSessions: path.join(chatOptions.codexHome, 'sessions') } : {}) };
+  const transcriptOpts = { home, ttlMs: chatOptions.peekTtlMs ?? 5000, ...(chatOptions.codexHome ? { codexSessions: path.join(chatOptions.codexHome, 'sessions') } : {}) };
   // full reducer output (agents with feed/files/media) + sessions + seats
   let lastSeats = null;
   const world = createWorld(root, config);
@@ -199,15 +206,62 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     return { ...rest, feed: feed.slice(-3), filesCount: files.length, mediaCount: media.length };
   };
   const gaugeOf = (_limits, _now) => ({ claude: 'shown', claudeReason: null, codex: 'shown' });
+  // the parts of /api/state that depend on the workspace's CONFIGURATION, not on what the agents do — roles with
+  // their permission sets (a git-dir walk over every writable folder, per role and mode), the folder list (realpath /
+  // exists per folder), skills (a scan per engine), the font. They used to be rebuilt on every request and every SSE
+  // tick (seconds on a Windows workspace with ~40 project folders). Re-derived when a config file changes, else at most
+  // every 60 s in the background (stale-while-revalidate; lib/viewcache.mjs).
+  let wsFileSeen = null; // the .code-workspace path the last compute found (a new one changes the parent folder's mtime)
+  // a directory's mtime only changes on add/remove — stat each roster file too so an in-place edit (e.g. a persona's
+  // `permissions:`) is picked up on the next request, not after the TTL
+  const rosterFiles = () => {
+    const out = [];
+    for (const d of [path.join(root, 'persona'), path.join(root, '.claude', 'agents'), path.join(root, '.agents', 'agents')]) {
+      try {
+        for (const n of fs.readdirSync(d)) if (n.endsWith('.md')) out.push(path.join(d, n));
+      } catch {
+        /* missing dir */
+      }
+    }
+    return out;
+  };
+  const staticSig = () => {
+    return [p.config, wsFileSeen, path.dirname(root), path.join(root, 'persona'), path.join(root, '.claude', 'agents'), path.join(root, '.agents', 'agents'), path.join(root, SKILL_DIRS.claude), path.join(root, SKILL_DIRS.codex), ...rosterFiles()].map((f) => (f ? fileSig(f) : '-')).join('|');
+  };
+  const staticView = createViewCache({
+    sig: staticSig,
+    compute: () =>
+      (() => {
+        const t = loadTeam(root);
+        wsFileSeen = workspaceInfo(root).file;
+        const extra = extraFolders(root, null, { home });
+        let merged = [];
+        try {
+          merged = mergedFolders(root, { home }).folders;
+        } catch {
+          merged = [];
+        }
+        return {
+          roles: rolesRoster(root),
+          rosterWarnings: t.warnings.slice(0, 20),
+          skills: { sessionStart: { claude: hasSkill(root, 'claude', START_SKILL), codex: hasSkill(root, 'codex', START_SKILL) }, sessionEnd: { claude: hasSkill(root, 'claude', END_SKILL), codex: hasSkill(root, 'codex', END_SKILL) } },
+          ui: { lang, font: fontState(configuredFont(root, config)) },
+          // round 14: `list` = the merged list (no absolute paths in the public state: display only)
+          folders: { extra: extra.map(({ display, mode, ok }) => ({ display, mode, ok })), count: extra.length, list: merged.map(({ name, display, inVSCode, access, builtin, ok }) => ({ name, display, inVSCode, access, builtin, ok })) },
+        };
+      })(),
+    ttlMs: chatOptions.staticTtlMs || 60000,
+  });
   const buildState = () => {
     const now = Date.now();
-    const { agents, limits, timeline, sessions, seats, layout, team } = snapshot(now);
+    const { agents, limits, timeline, sessions, seats, layout } = snapshot(now);
+    const st = staticView.get();
     return {
       workspace: path.basename(path.dirname(root)) || path.basename(root),
       now: new Date(now).toISOString(),
       gauge: gaugeOf(limits, now),
-      roles: rolesRoster(root),
-      rosterWarnings: team.warnings.slice(0, 20),
+      roles: st.roles,
+      rosterWarnings: st.rosterWarnings,
       agents: agents.map(lite),
       sessions: sessions.map(({ team: t, threadId, ...x }) => ({ ...x, teamCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId).length, runningCount: agents.filter((a) => a.sessionId === x.sessionId && a.agentId !== x.agentId && isRunning(a)).length })),
       seats,
@@ -218,20 +272,10 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       budget: view.budget,
       // Both engines can delegate to native subagents.
       delegation: { claude: true, codex: true },
-      skills: { sessionStart: { claude: hasSkill(root, 'claude', START_SKILL), codex: hasSkill(root, 'codex', START_SKILL) }, sessionEnd: { claude: hasSkill(root, 'claude', END_SKILL), codex: hasSkill(root, 'codex', END_SKILL) } },
-      ui: { lang, font: fontState(configuredFont(root, config)) },
+      skills: st.skills,
+      ui: st.ui,
       media: { maxUploadBytes: media.maxUploadBytes, maxAttachments: media.maxAttachments, types: ['*'], imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] },
-      folders: (() => {
-        const extra = extraFolders(root, null, { home });
-        let merged = [];
-        try {
-          merged = mergedFolders(root, { home }).folders;
-        } catch {
-          merged = [];
-        }
-        // round 14: `list` = the merged list (no absolute paths in the public state: display only)
-        return { extra: extra.map(({ display, mode, ok }) => ({ display, mode, ok })), count: extra.length, list: merged.map(({ name, display, inVSCode, access, builtin, ok }) => ({ name, display, inVSCode, access, builtin, ok })) };
-      })(),
+      folders: st.folders,
     };
   };
 
@@ -307,11 +351,16 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   // ---- task map (GET /api/tasks): derived from projects/task-log.jsonl + the ledger, re-derived only when either
   // file's size/mtime changes; SSE `tasks` = a content-free "changed" ping (the data itself needs the token)
   const taskSig = () => `${fileSig(taskLogPath(root))}#${fileSig(p.ledger)}`;
-  let tasksCache = { sig: null, data: null };
+  let tasksCache = { sig: null, data: null, text: null, gz: null };
   const tasksView = () => {
     const sig = taskSig();
-    if (tasksCache.sig !== sig || !tasksCache.data) tasksCache = { sig, data: { ...deriveTasks(root, { home }), sig } };
+    if (tasksCache.sig !== sig || !tasksCache.data) tasksCache = { sig, data: { ...deriveTasks(root, { home }), sig }, text: null, gz: null };
     return tasksCache.data;
+  };
+  // the serialized (and gzipped) body is kept per sig: re-stringifying MBs on every GET is the heavy part once derived
+  const tasksBody = (data) => {
+    if (!tasksCache.text || tasksCache.data !== data) tasksCache.text = JSON.stringify({ ok: true, ...data });
+    return tasksCache;
   };
   let tasksPingSig = taskSig();
   const pollTasks = () => {
@@ -444,6 +493,30 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
+  };
+  // the two big GETs (state ~200 KB, tasks up to MBs) are sent gzip-compressed when the client accepts it
+  // (every browser does; the loopback cost is a few ms, but a remote-desktop / VPN / antivirus-scanned Windows
+  // loopback is not free). `body` is a string or a Buffer; `gz` (optional) a cached gzip of it.
+  const wantsGzip = (req) => /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  const sendJsonText = (req, res, code, text, cachedGz = null) => {
+    const head = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', vary: 'Accept-Encoding' };
+    if (text.length < 1024 || !wantsGzip(req)) {
+      res.writeHead(code, head);
+      res.end(text);
+      return undefined;
+    }
+    const done = (gz) => {
+      res.writeHead(code, { ...head, 'content-encoding': 'gzip', 'content-length': gz.length });
+      res.end(gz);
+    };
+    if (cachedGz) return done(cachedGz);
+    zlib.gzip(text, { level: 1 }, (err, gz) => {
+      if (err) {
+        res.writeHead(code, head);
+        res.end(text);
+      } else done(gz);
+    });
+    return undefined;
   };
   const readBody = (req) =>
     new Promise((resolve, reject) => {
@@ -655,7 +728,7 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
       const url = new URL(req.url, `http://${HOST}:${actualPort}`);
       const route = url.pathname;
 
-      if (req.method === 'GET' && route === '/api/state') return json(res, 200, buildState());
+      if (req.method === 'GET' && route === '/api/state') return sendJsonText(req, res, 200, JSON.stringify(buildState()));
       if (req.method === 'GET' && route === '/api/health') return json(res, 200, { ok: true });
       if (req.method === 'GET' && route === '/api/roster') {
         const t = loadTeam(root);
@@ -696,7 +769,15 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
           // ?since=<sig>: nothing changed → 304-like { ok, unchanged } (cheap poll for the task map tab)
           const data = tasksView();
           if (url.searchParams.get('since') && url.searchParams.get('since') === data.sig) return json(res, 200, { ok: true, unchanged: true, sig: data.sig });
-          return json(res, 200, { ok: true, ...data });
+          const c = tasksBody(data);
+          if (c.text.length >= 1024 && wantsGzip(req) && !c.gz) {
+            const text = c.text;
+            return zlib.gzip(text, { level: 1 }, (err, gz) => {
+              if (!err && tasksCache.text === text) tasksCache.gz = gz;
+              sendJsonText(req, res, 200, text, err ? null : gz);
+            });
+          }
+          return sendJsonText(req, res, 200, c.text, c.gz);
         }
         if (route === '/api/sessions') return json(res, 200, { sessions: sessionsWithTeams() });
         if (route.startsWith('/api/agent/')) return json(res, 200, { ok: true, agent: agentDetail(decodeURIComponent(route.slice('/api/agent/'.length))) });
@@ -816,6 +897,11 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     });
   };
 
+  try {
+    staticView.get(); // prewarm: the first /api/state of a heavy workspace must not pay for the roster / folder / skill scans
+  } catch {
+    /* built on the first request instead */
+  }
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);

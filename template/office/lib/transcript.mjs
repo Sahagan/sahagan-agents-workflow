@@ -390,9 +390,23 @@ export const readSince = (rec, cursor, { ctx = {}, home, codexSessions, maxBytes
 // for a skill-first session), so it is only a fallback below the latest prompt (lib/title.mjs pickTitle).
 const titleCache = new Map();
 const TITLE_REC = /"type":"(ai-title|summary|custom-title)"/;
-export const peekTitles = (rec, { home, codexSessions } = {}) => {
+// /api/state is built on every request and SSE tick for every external session. Opening the transcript (realpath,
+// lstat, open, fstat) per session each time, and re-reading the 512 KB tail every time an ACTIVE transcript grows, was a
+// large part of the cost. A title cannot change faster than a person renames a session: with opts.ttlMs (the server passes
+// 5000) the cached answer is returned without touching the disk. Default 0 = always look (the file-size cache below stays).
+const peekFresh = new Map(); // `${engine}:${threadId}:${path}` → { at, titles }
+export const peekTitles = (rec, { home, codexSessions, ttlMs = 0, now = Date.now() } = {}) => {
   const none = { explicit: null, ai: null };
   if (!rec || rec.engine === 'codex') return none;
+  const fkey = `${rec.engine}:${rec.threadId}:${rec.transcriptPath}`;
+  const fresh = peekFresh.get(fkey);
+  if (ttlMs > 0 && fresh && now - fresh.at < ttlMs) return fresh.titles;
+  const titles = peekTitlesNow(rec, { home, codexSessions }, none);
+  if (peekFresh.size > 2000) peekFresh.clear();
+  peekFresh.set(fkey, { at: now, titles });
+  return titles;
+};
+const peekTitlesNow = (rec, { home, codexSessions }, none) => {
   let h;
   try {
     h = openChecked(rec, { home, codexSessions });

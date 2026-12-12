@@ -2,6 +2,7 @@
  *
  *   node tools/world/shoot-taskmap.mjs <outDir> [shotName,shotName,…|all]
  *   node tools/world/shoot-taskmap.mjs <outDir> perf        # render timing at 600 tasks (map / list / timeline / scroll)
+ *   node tools/world/shoot-taskmap.mjs <outDir> layout      # 1300 tasks / 250 lanes at 1440x900 + 1280x720, TH + EN: the map area must be >= 50% of the window, lanes in one row
  *
  * Every shot opens ?mock=1&tab=taskmap&tmNow=2026-12-12T12:00 (a pinned clock → the same picture every time), sets up
  * the view with the page's own test hooks (tmFull=1 opens the full-screen view, sel=<id> selects a task, tm* params) and saves a PNG of the whole window. Page errors are
@@ -41,6 +42,15 @@ const SHOTS = {
   'full-filtered-range-th-dark': { q: base('th', 'dark', 'tmFull=1&tmrange=2026-01-01..2026-03-31'), w: FW, h: FH },
   'full-tablet-th-light': { q: base('th', 'light', 'tmFull=1&sel=CORE-21c'), w: 768, h: 1100 },
   'full-phone-th-dark': { q: base('th', 'dark', 'tmFull=1&tmview=timeline&tmzoom=quarter'), w: 390, h: 844 },
+  // v2.0.1: 1300 tasks over 250 lanes (a real busy workspace) — one lane row, today by default, the lane picker
+  'full-biglanes-th-dark': { q: base('th', 'dark', 'tmFull=1&tmN=1300&tmLanes=250'), w: 1440, h: 900 },
+  'full-biglanes-en-dark': { q: base('en', 'dark', 'tmFull=1&tmN=1300&tmLanes=250'), w: 1280, h: 720 },
+  'full-biglanes-anytime-th-dark': { q: base('th', 'dark', 'tmFull=1&tmN=1300&tmLanes=250&tmrange=any'), w: 1440, h: 900 },
+  'full-lanepicker-th-dark': { q: base('th', 'dark', 'tmFull=1&tmN=1300&tmLanes=250&tmlanes=1'), w: 1440, h: 900 },
+  'full-lanepicker-en-light': { q: base('en', 'light', 'tmFull=1&tmN=1300&tmLanes=250&tmlanes=1&tmlane=OFFICE,UI'), w: 1280, h: 720 },
+  'full-today-default-en-dark': { q: base('en', 'dark', 'tmFull=1'), w: FW, h: FH },
+  'full-today-empty-th-dark': { q: base('th', 'dark', 'tmFull=1&tmq=zzz-no-such-task'), w: 1440, h: 900 },
+  'compact-minimal-biglanes-th-dark': { q: base('th', 'dark', 'tmN=1300&tmLanes=250'), w: 1440, h: 900 },
   'phone-minimal-th-dark': { q: base('th', 'dark'), w: 390, h: 900, after: `document.getElementById('panel-taskmap').scrollIntoView()` },
 };
 
@@ -108,6 +118,27 @@ if (which[0] === 'perf') {
   await shot(p, 'perf-600-timeline');
   await p.close();
   process.exit(0);
+}
+
+if (which[0] === 'layout') {
+  let fail = 0;
+  for (const [w, h] of [[1440, 900], [1280, 720]]) for (const lang of ['th', 'en']) {
+    const p = await open(base(lang, 'dark', 'tmFull=1&tmN=1300&tmLanes=250'), w, h);
+    await ready(p);
+    const m = JSON.parse(await p.evaluate(`JSON.stringify((() => {
+      const r = (sel) => { const n = document.querySelector(sel); if (!n) return null; const b = n.getBoundingClientRect(); return { top: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
+      const lanes = document.querySelector('#tmExMain [data-slot="lanes"]');
+      const chips = lanes ? [...lanes.children].filter((c) => !c.hidden) : [];
+      const tops = new Set(chips.map((c) => Math.round(c.getBoundingClientRect().top)));
+      return { vh: innerHeight, vw: innerWidth, body: r('#tmExMain [data-slot="body"]'), bars: r('#tmExMain .tm-bars'), lanebar: r('#tmExMain [data-slot="lanebar"]'), laneBtn: (document.querySelector('#tmExMain [data-slot="laneBtn"]') || {}).textContent, chips: chips.length, chipRows: tops.size, chip: chips.map((c) => c.dataset.lane), docOverflow: document.documentElement.scrollWidth > innerWidth, sum: (document.querySelector('#tmExMain [data-slot="sum"]') || {}).textContent, tasks: Office.TaskMap.debug.S.data.tasks.length, lanesN: Office.TaskMap.debug.M.info.lanes.length, rowsShown: Office.TaskMap.debug.M.shown, errors: window.__tmErr };
+    })())`));
+    const ok = m.body && m.body.h >= m.vh * 0.5 && m.chipRows <= 1 && m.lanebar && m.lanebar.h < 60 && !(m.errors || []).length;
+    if (!ok) fail++;
+    console.log(ok ? 'ok  ' : 'FAIL', w + 'x' + h, lang, JSON.stringify(m));
+    await shot(p, `layout-${w}x${h}-${lang}`);
+    await p.close();
+  }
+  process.exit(fail ? 1 : 0);
 }
 
 const names = which[0] === 'all' ? Object.keys(SHOTS) : which;
