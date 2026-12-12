@@ -775,6 +775,7 @@ function listFiles(root, relDir = '') {
 // safeRel (no .git, no symlink / junction on the way), and only regular files are ever replaced or removed.
 function createJournal(root, meta, { suffix = '', allowBackup = false } = {}) {
   const orig = new Map()
+  const restorers = new Map() // rel → fn(original) used by restore() instead of rewriting the file (the task log)
   let backupDir = null
   const persist = (rel, o) => {
     if (!backupDir || !o) return
@@ -795,6 +796,7 @@ function createJournal(root, meta, { suffix = '', allowBackup = false } = {}) {
       if (backupDir) j.writeJournal('in-progress') // a crash leaves a usable journal for aw upgrade --rollback
     },
     snapTree(relDir) { for (const rel of listFiles(root, relDir)) j.snap(rel) },
+    onRestore(rel, fn) { restorers.set(posix(rel), fn) },
     ensureBackup() {
       if (backupDir) return
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -851,7 +853,8 @@ function createJournal(root, meta, { suffix = '', allowBackup = false } = {}) {
       const errors = []
       for (const [rel, o] of orig) {
         try {
-          if (o) writeAtomic(join(root, rel), o.buf, o.mode)
+          if (restorers.has(rel)) restorers.get(rel)(o)
+          else if (o) writeAtomic(join(root, rel), o.buf, o.mode)
           else { rmSync(join(root, rel), { force: true }); pruneEmptyParents(root, rel) }
         } catch (err) { errors.push(`${rel}: ${err.message}`) }
       }
@@ -1694,6 +1697,72 @@ async function syncModelsWith(dir, w) {
   return res
 }
 
+// Task log v2 backfill (1.11.0): the PACKAGE's task_log.py appends one derived `migrate` row per legacy task of the
+// workspace log (`migrate --log <log>`, under the same flock as every `append`; it never invents createdBy / priority).
+// The log is never rewritten: a session appending at the same time loses nothing. The journal only snapshots it (backup
+// + change list); its restore and `aw upgrade --rollback` remove just the backfill rows after the pre-upgrade length
+// (`migrate --undo-since <bytes>`, under the lock) and keep every other row. Python missing → skipped, never fatal.
+const TASK_LOG_REL = 'projects/task-log.jsonl'
+const PY_NOT_FOUND = new Set([9009, 127]) // Windows Store stub / a shell's "command not found": try the next name
+function runTaskLogPy(args) {
+  for (const bin of process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python']) {
+    const r = spawnSync(bin, [join(TEMPLATE_SRC, 'scripts', 'task_log.py'), ...args],
+      { encoding: 'utf8', timeout: 60000, maxBuffer: 256 * 1024 * 1024, windowsHide: true })
+    if (r.error || PY_NOT_FOUND.has(r.status) || /Python was not found/i.test(String(r.stderr || ''))) continue
+    if (r.status !== 0) return { error: String(r.stderr || '').trim().split('\n').pop() || `exit ${r.status}` }
+    return { stdout: String(r.stdout || '') }
+  }
+  return { error: 'Python 3 not found' }
+}
+const taskLogFile = (dir) => {
+  const st = lstatSync(join(dir, TASK_LOG_REL), { throwIfNoEntry: false })
+  return st && st.isFile() && isSafeRel(dir, TASK_LOG_REL) ? join(dir, TASK_LOG_REL) : null
+}
+function taskLogBackfill(dir) { // dry run: the rows that would be appended
+  const log = taskLogFile(dir)
+  if (!log) return null
+  const r = runTaskLogPy(['migrate', '--dry-run', '--rows', '--log', log])
+  return r.error ? r : { rows: r.stdout.split('\n').filter(l => l.trim()) }
+}
+
+// Rolling back the task log removes only the backfill rows: the pre-upgrade bytes come back exactly, and rows the team
+// appended after the upgrade are kept. Node fallback (no Python, or the prefix changed): one rewrite without them.
+const isBackfillLine = (line) => { try { const r = JSON.parse(line); return r && r.event === 'migrate' && r.migratedFrom === 'v1' && r.auto === true } catch { return false } }
+function rollbackTaskLog(orig, cur) {
+  if (!cur) return orig
+  if (cur.subarray(0, orig.length).equals(orig)) {
+    const tail = cur.subarray(orig.length).toString('utf8').split('\n').filter(l => l.trim() && !isBackfillLine(l))
+    const sep = tail.length && orig.length && orig[orig.length - 1] !== 0x0a ? '\n' : ''
+    return Buffer.concat([orig, Buffer.from(sep + tail.map(l => `${l}\n`).join(''), 'utf8')])
+  }
+  const kept = new Set(orig.toString('utf8').split('\n'))
+  return Buffer.from(cur.toString('utf8').split('\n').filter(l => kept.has(l) || !isBackfillLine(l)).join('\n'), 'utf8')
+}
+function undoTaskLogBackfill(dir, orig) {
+  const file = join(dir, TASK_LOG_REL)
+  const cur = lstatSync(file, { throwIfNoEntry: false }) ? readFileSync(file) : null
+  if (!orig) { if (cur && cur.toString('utf8').split('\n').every(l => !l.trim() || isBackfillLine(l))) { rmSync(file, { force: true }) } return }
+  if (cur && cur.subarray(0, orig.length).equals(orig)) {
+    const r = runTaskLogPy(['migrate', '--undo-since', String(orig.length), '--log', file])
+    if (!r.error) return
+  }
+  const want = rollbackTaskLog(orig, cur)
+  if (!cur || !cur.equals(want)) writeAtomic(file, want, fileMode(file))
+}
+
+function appendTaskLogBackfill(dir, journal) {
+  const log = taskLogFile(dir)
+  if (!log) return
+  journal.snap(TASK_LOG_REL)   // the pre-upgrade bytes: backup, change list, rollback offset
+  journal.ensureBackup()
+  journal.onRestore(TASK_LOG_REL, (orig) => undoTaskLogBackfill(dir, orig && orig.buf))
+  const r = runTaskLogPy(['migrate', '--json', '--log', log])
+  if (r.error) { console.log(`   ⚠️  task log backfill skipped (${r.error}) — run \`python3 scripts/task_log.py migrate\` later`); return }
+  let count = 0
+  try { count = JSON.parse(r.stdout.trim().split('\n').pop()).count || 0 } catch { /* unreadable summary: the rows are in the log */ }
+  if (count) console.log(`   🗂️  task log: ${count} legacy task(s) backfilled (event "migrate": dates, title, engine from their own rows; old lines untouched)`)
+}
+
 // Apply the plan through the journal: every touched file is snapshotted (and backed up) first, so a failure
 // restores all of it.
 async function applyUpgrade(dir, plan, skillPlan, journal, { lang, hadOffice, addOffice, m, version }) {
@@ -1735,6 +1804,10 @@ async function applyUpgrade(dir, plan, skillPlan, journal, { lang, hadOffice, ad
 
   // native agent files follow the workspace model table (local overrides survive the package update)
   await syncModelsWith(dir, journal)
+
+  // legacy task-log rows → one derived backfill row each, so the task map shows them (append-only, idempotent)
+  appendTaskLogBackfill(dir, journal)
+  failpoint('backfill')
 
   // the new baseline: what this upgrade wrote. A file left in conflict keeps its previous base, and the package
   // version it conflicted with is kept as pending until `aw upgrade --resolve` accepts it.
@@ -1839,6 +1912,8 @@ async function upgradeWorkflow(targetPath = '.') {
   const conflicts = plan.entries.filter(e => e.action === 'conflict')
   if (dryRun) {
     if (addOffice) console.log('\n   + office/ (Virtual Office would be installed)')
+    const backfill = taskLogBackfill(workflowDir)
+    if (backfill?.rows?.length) console.log(`\n   🗂️  task log: ${backfill.rows.length} legacy task(s) would be backfilled (task_log.py migrate)`)
     console.log('\n🔍 Dry run — nothing was written.')
     const stale = new Set(plan.entries.flatMap(e => e.stale || []))
     const pending = findSidecars(workflowDir).filter(s => !stale.has(s))
@@ -1869,7 +1944,8 @@ async function upgradeWorkflow(targetPath = '.') {
 
   // 10. Git commit of exactly what aw changed (the message is how a legacy workspace finds its base: keep it stable)
   console.log('\n' + m.upgradeCommit)
-  const commit = commitPaths(workflowDir, changes.map(c => c.rel), `upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}`)
+  // the task log is the team's data (it may hold rows not committed yet): backfilled in place, never committed by aw
+  const commit = commitPaths(workflowDir, changes.map(c => c.rel).filter(rel => rel !== TASK_LOG_REL), `upgrade: agents-workflow updated to bundled template${currentVer ? ` v${currentVer}` : ''}`)
   if (!commit.ok) console.log(`   ⚠️  Not committed (${commit.reason}) — review with \`git status\` and commit the changed files and .aw/ yourself.`)
   else if (commit.committed) console.log(`   ✅ Committed ${commit.count} path(s) changed by aw; your other changes and staged work were left as they were.`)
   else console.log('   ✅ Nothing to commit')
@@ -2068,6 +2144,12 @@ function rollbackUpgrade(targetPath) {
   try {
     for (const rel of restore) {
       const cur = lstatSync(join(dir, rel), { throwIfNoEntry: false }) ? readFileSync(join(dir, rel)) : null
+      if (rel === TASK_LOG_REL) { // only the backfill rows go; rows appended since stay (no full rewrite when Python runs)
+        journal.snap(rel)
+        journal.ensureBackup()
+        undoTaskLogBackfill(dir, sources.get(rel).buf)
+        continue
+      }
       if (!cur || !cur.equals(sources.get(rel).buf)) journal.write(rel, sources.get(rel).buf, sources.get(rel).mode)
     }
     for (const rel of remove) if (lstatSync(join(dir, rel), { throwIfNoEntry: false })) journal.remove(rel)

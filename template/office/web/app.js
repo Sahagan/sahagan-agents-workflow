@@ -217,6 +217,7 @@
   O.Drawer.init();
   O.Reader.init();
   O.Monitor.init();
+  O.TaskMap.init();
   initAdvanced();
   applyTheme();
   initSound();
@@ -240,7 +241,7 @@
       O.setMode('viewer');
       if (!modeTabSet) {
         modeTabSet = true;
-        O.Panel.selectTab('tab-monitor');
+        O.Panel.selectTab(params.get('tab') === 'taskmap' ? 'tab-taskmap' : 'tab-monitor');
       }
       if (s.ui && typeof s.ui === 'object') {
         if (s.ui.lang) O.setServerLang(s.ui.lang);
@@ -295,6 +296,7 @@
     O.Sessions.setSource(source);
     O.Drawer.setSource(source);
     O.Reader.setSource(source);
+    O.TaskMap.setSource(source);
     O.Panel.setMode('mock', reasonKey);
     source.start(handlers);
   }
@@ -314,6 +316,7 @@
     O.Sessions.relocalize();
     O.Drawer.relocalize();
     O.Monitor.relocalize();
+    O.TaskMap.relocalize();
   });
 
   O.captureToken();
@@ -327,6 +330,7 @@
     O.Sessions.setSource(live);
     O.Drawer.setSource(live);
     O.Reader.setSource(live);
+    O.TaskMap.setSource(live);
     live.start(handlers).catch(() => {
       live.stop();
       startMock('mock.reason.fail');

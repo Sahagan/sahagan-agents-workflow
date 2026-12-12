@@ -6,11 +6,14 @@
 //  - permissions.allow / deny / ask: union (user's order first, then new template entries)
 //  - hooks: add a block entry to an event only when an identical entry is not already there (idempotent);
 //    an older office entry (same office script, different command — e.g. the pre-1.6 POSIX `[ -f ]` guard)
-//    is upgraded in place to the block's command
+//    is upgraded in place to the block's command; the same holds for the workflow re-anchor hook
+//    (scripts/workflow_hook.py, from the template's own settings.json), so a changed guard never adds a duplicate
 //  - statusLine: added when missing; ours is upgraded; a statusLine the user set themselves is never replaced
 //  - other top-level keys: added when missing, never overwritten; keys starting with "_" are ignored
 const MARK = 'claude-hook.mjs'; // matches both the old `[ -f …/office/hooks/claude-hook.mjs ]` and the node -e guard
 const STATUS_MARK = 'claude-statusline.mjs';
+const WORKFLOW_MARK = 'workflow_hook.py'; // the office-independent re-anchor hook (template .claude/settings.json)
+const UPGRADE_MARKS = [MARK, WORKFLOW_MARK];
 const PERMISSION_LISTS = ['allow', 'deny', 'ask'];
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -21,12 +24,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const mergeHooks = (current, incoming) => {
   let out = Array.isArray(current) ? [...current] : [];
-  const ours = incoming.find((e) => entryHas(e, MARK));
-  if (ours) {
-    // upgrade an older office entry in place (first one), drop duplicates of it
+  for (const mark of UPGRADE_MARKS) {
+    const ours = incoming.find((e) => entryHas(e, mark));
+    if (!ours) continue;
+    // upgrade an older entry of ours in place (first one), drop duplicates of it
     let replaced = false;
     out = out.flatMap((e) => {
-      if (!entryHas(e, MARK)) return [e];
+      if (!entryHas(e, mark)) return [e];
       if (replaced) return [];
       replaced = true;
       return [clone(ours)];

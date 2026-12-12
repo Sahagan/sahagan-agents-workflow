@@ -20,6 +20,8 @@ import { mergePersistedLimits } from './lib/limits.mjs';
 import { reduce } from './lib/reducer.mjs';
 import { writeHandoff, ensureNotes } from './lib/handoff.mjs';
 import { bridgeView, ledgerEvents, ledgerRegistry } from './lib/bridge.mjs';
+import { deriveTasks } from './lib/tasks.mjs';
+import { taskLogPath } from './lib/tasklog.mjs';
 import { createCodexWatcher } from './lib/codex-watch.mjs';
 import { permissionsFor, checkSubscriptionLoginAsync } from './lib/engines.mjs';
 import { mediaConfig, mediaKey, findUpload, cleanUploads, uploadUrl, fileUrl, verifyMedia, resolveMediaFile, allowedRoots, MediaError, UPLOAD_ID_RE, downloadUrl, uploadDownloadUrl, resolveDownload, readNoFollow, attachmentDisposition, unb64 } from './lib/media.mjs';
@@ -310,9 +312,26 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
     }
   };
   pollLedger(true);
+  // ---- task map (GET /api/tasks): derived from projects/task-log.jsonl + the ledger, re-derived only when either
+  // file's size/mtime changes; SSE `tasks` = a content-free "changed" ping (the data itself needs the token)
+  const taskSig = () => `${fileSig(taskLogPath(root))}#${fileSig(p.ledger)}`;
+  let tasksCache = { sig: null, data: null };
+  const tasksView = () => {
+    const sig = taskSig();
+    if (tasksCache.sig !== sig || !tasksCache.data) tasksCache = { sig, data: { ...deriveTasks(root, { home }), sig } };
+    return tasksCache.data;
+  };
+  let tasksPingSig = taskSig();
+  const pollTasks = () => {
+    const sig = taskSig();
+    if (sig === tasksPingSig) return;
+    tasksPingSig = sig;
+    for (const c of clients) send(c, 'tasks', { sig, at: new Date().toISOString() });
+  };
   const pollTimer = setInterval(() => {
     pollEvents();
     pollLedger();
+    pollTasks();
   }, 500);
   let watcher = null;
   try {
@@ -681,10 +700,16 @@ export const startServer = async ({ workspace, port, token = crypto.randomBytes(
         return json(res, 200, { ok: true, ...transcriptPage({ agent: url.searchParams.get('agent'), session: url.searchParams.get('session'), before: url.searchParams.get('before'), limit: url.searchParams.get('limit') }) });
       }
 
-      // private GETs: session list, workspace folders, skills, agent drawer (token via header or ?token=)
-      if (req.method === 'GET' && (route === '/api/sessions' || route === '/api/workspace' || route === '/api/skills' || /^\/api\/agent\/[^/]+$/.test(route))) {
+      // private GETs: session list, workspace folders, skills, agent drawer, task map (token via header or ?token=)
+      if (req.method === 'GET' && (route === '/api/sessions' || route === '/api/workspace' || route === '/api/skills' || route === '/api/tasks' || /^\/api\/agent\/[^/]+$/.test(route))) {
         const denied = authorize(req, url);
         if (denied) return json(res, 403, { ok: false, error: denied });
+        if (route === '/api/tasks') {
+          // ?since=<sig>: nothing changed → 304-like { ok, unchanged } (cheap poll for the task map tab)
+          const data = tasksView();
+          if (url.searchParams.get('since') && url.searchParams.get('since') === data.sig) return json(res, 200, { ok: true, unchanged: true, sig: data.sig });
+          return json(res, 200, { ok: true, ...data });
+        }
         if (route === '/api/sessions') return json(res, 200, { sessions: sessionsWithTeams() });
         if (route.startsWith('/api/agent/')) return json(res, 200, { ok: true, agent: agentDetail(decodeURIComponent(route.slice('/api/agent/'.length))) });
         if (route === '/api/workspace') return json(res, 200, workspaceInfo(root));

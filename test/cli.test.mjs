@@ -119,7 +119,15 @@ test('aw upgrade installs the shared session protocol and preserves existing wor
     const backup = fs.readdirSync(wf).find((dir) => dir.startsWith('.upgrade-backup-'));
     assert.ok(backup, 'managed-file backup');
     for (const [file, content] of Object.entries(managed)) assert.equal(read(path.join(backup, file)), content);
-    for (const [file, content] of Object.entries(userData)) assert.equal(read(file), content);
+    for (const [file, content] of Object.entries(userData)) {
+      if (file !== 'projects/task-log.jsonl') { assert.equal(read(file), content); continue }
+      // 1.11.0: the legacy task gets one derived backfill row; the team's bytes stay a prefix
+      const log = read(file);
+      assert.ok(log.startsWith(content), 'old task-log bytes kept');
+      if (log === content && ['python3', 'python'].every((py) => spawnSync(py, ['--version']).status !== 0)) continue; // no Python: skipped
+      const added = log.slice(content.length).trim().split('\n').map((l) => JSON.parse(l));
+      assert.deepEqual(added.map((r) => [r.taskId, r.event, r.migratedFrom]), [['TEST-1', 'migrate', 'v1']]);
+    }
   } finally {
     fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

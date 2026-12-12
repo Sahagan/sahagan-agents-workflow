@@ -53,6 +53,7 @@
     const transcriptFns = new Set();
     let clientId = null;
     const helloFns = new Set();
+    const tasksFns = new Set(); // v1.11 Task map: the content-free `tasks` ping (the task log / ledger changed)
 
     function parse(data) {
       try {
@@ -77,6 +78,9 @@
       const d = parse(ev.data);
       clientId = d && typeof d.client === 'string' ? d.client : null;
       helloFns.forEach((fn) => fn(clientId));
+    }
+    function onTasks() {
+      tasksFns.forEach((fn) => fn());
     }
     function onTranscript(ev) {
       const d = parse(ev.data);
@@ -104,6 +108,7 @@
       es.removeEventListener('chat_media', onChatMedia);
       es.removeEventListener('hello', onHello);
       es.removeEventListener('transcript', onTranscript);
+      es.removeEventListener('tasks', onTasks);
       clientId = null;
       es.removeEventListener('open', onOpen);
       es.removeEventListener('error', onError);
@@ -121,6 +126,7 @@
       es.addEventListener('chat_media', onChatMedia);
       es.addEventListener('hello', onHello);
       es.addEventListener('transcript', onTranscript);
+      es.addEventListener('tasks', onTasks);
       es.addEventListener('open', onOpen);
       es.addEventListener('error', onError);
     }
@@ -154,6 +160,11 @@
       onHello(fn) {
         helloFns.add(fn);
         return () => helloFns.delete(fn);
+      },
+      /** v1.11 Task map: Task map — the task log / ledger changed (no payload; re-GET /api/tasks?since=<sig>) */
+      onTasks(fn) {
+        tasksFns.add(fn);
+        return () => tasksFns.delete(fn);
       },
       onTranscript(fn) {
         transcriptFns.add(fn);

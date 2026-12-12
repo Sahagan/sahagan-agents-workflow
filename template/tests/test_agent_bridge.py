@@ -40,12 +40,13 @@ class AgentBridgeTests(unittest.TestCase):
         contract_path.write_text("# worker contract\n\nDo only the packet.\n", encoding="utf-8")
         no_mcp_path = interconnect / "no-mcp.json"
         no_mcp_path.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
-        self.paths = {"CONTEXT_DIR": bridge.CONTEXT_DIR, "LOCK_PATH": bridge.LOCK_PATH, "LEDGER_PATH": bridge.LEDGER_PATH, "POLICY_PATH": bridge.POLICY_PATH, "CONTRACT_PATH": bridge.CONTRACT_PATH, "NO_MCP_PATH": bridge.NO_MCP_PATH}
+        self.paths = {"CONTEXT_DIR": bridge.CONTEXT_DIR, "LOCK_PATH": bridge.LOCK_PATH, "LEDGER_PATH": bridge.LEDGER_PATH, "POLICY_PATH": bridge.POLICY_PATH, "CONTRACT_PATH": bridge.CONTRACT_PATH, "NO_MCP_PATH": bridge.NO_MCP_PATH, "TASK_LOG_PATH": bridge.TASK_LOG_PATH}
+        bridge.TASK_LOG_PATH = self.root / "projects" / "task-log.jsonl"
         bridge.CONTEXT_DIR = self.root / "context"; bridge.LOCK_PATH = bridge.CONTEXT_DIR / "agent-bridge.lock"; bridge.LEDGER_PATH = bridge.CONTEXT_DIR / "ledger.jsonl"
         bridge.POLICY_PATH = policy_path; bridge.CONTRACT_PATH = contract_path; bridge.NO_MCP_PATH = no_mcp_path
 
     def tearDown(self):
-        bridge.CONTEXT_DIR, bridge.LOCK_PATH, bridge.LEDGER_PATH, bridge.POLICY_PATH, bridge.CONTRACT_PATH, bridge.NO_MCP_PATH = self.paths.values()
+        bridge.CONTEXT_DIR, bridge.LOCK_PATH, bridge.LEDGER_PATH, bridge.POLICY_PATH, bridge.CONTRACT_PATH, bridge.NO_MCP_PATH, bridge.TASK_LOG_PATH = self.paths.values()
         self.temp.cleanup()
 
     @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
@@ -435,6 +436,70 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertEqual(env["OFFICE_PARENT_AGENT_ID"], "angpao-claude-x")
         self.assertEqual(env["OFFICE_SESSION_ID"], "chat_sess01abcd")
         self.assertNotIn("OFFICE_ROLE", env)
+
+    def _seed_task(self, **extra):
+        bridge.TASK_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        row = {"taskId": "TASK-001", "agent": "dev-lead", "task": "ตรวจ", "status": "in_progress", "createdBy": "owner", "priority": "P2", "createdAt": "2026-12-01T00:00:00Z", **extra}
+        bridge.TASK_LOG_PATH.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def _task_rows(self):
+        return [json.loads(line) for line in bridge.TASK_LOG_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    @patch("scripts.agent_bridge.execute", return_value=("success", 0, "ok", ""))
+    def test_task_log_v2_assign_and_agent_result(self, _execute, _entry):
+        self._seed_task()
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            self.assertEqual(bridge.main(["--provider", "codex", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+        report = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertEqual(report["taskLog"], {"assign": "recorded", "agent_result": "recorded"})
+        seed, assign, result = self._task_rows()
+        run_id = bridge.read_ledger()[0]["runId"]
+        self.assertEqual(assign["event"], "assign")
+        self.assertEqual(assign["actor"], {"role": "dev-lead", "engine": "codex", "model": "codex-model", "effort": "medium", "runId": run_id})
+        self.assertEqual(assign["summary"], "ตรวจ UTF-8")
+        self.assertTrue(assign["auto"])
+        self.assertEqual(result["event"], "agent_result")
+        self.assertEqual(result["result"]["exitCode"], 0)
+        self.assertEqual(result["result"]["status"], "process_succeeded")
+        self.assertIsInstance(result["result"]["durationMs"], int)
+        for row in (assign, result):
+            self.assertNotIn("status", row, "an automatic event never changes the task status")
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    @patch("scripts.agent_bridge.execute", return_value=("success", 0, "ok", ""))
+    def test_task_log_v2_handover_when_another_engine_picks_up(self, _execute, _entry):
+        self._seed_task()
+        with patch("sys.stdout", io.StringIO()):
+            self.assertEqual(bridge.main(["--provider", "claude", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+            self.assertEqual(bridge.main(["--provider", "codex", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+        events = [row.get("event") for row in self._task_rows()[1:]]
+        self.assertEqual(events, ["assign", "agent_result", "handover", "assign", "agent_result"])
+        handover = self._task_rows()[3]
+        self.assertEqual((handover["from"], handover["to"]), ({"role": "dev-lead", "engine": "claude"}, {"role": "dev-lead", "engine": "codex"}))
+
+    @patch("scripts.agent_bridge.cli_entrypoint", return_value=["fake-cli"])
+    @patch("scripts.agent_bridge.execute", return_value=("success", 0, "ok", ""))
+    def test_task_log_v2_is_best_effort(self, _execute, _entry):
+        out = io.StringIO()
+        with patch("sys.stdout", out):  # no task log at all → unknown task, dispatch unaffected
+            self.assertEqual(bridge.main(["--provider", "codex", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+        self.assertEqual(json.loads(out.getvalue().strip().splitlines()[-1])["taskLog"], {"assign": "unknown_task", "agent_result": "unknown_task"})
+        self.assertFalse(bridge.TASK_LOG_PATH.exists())
+        if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+            self._seed_task()
+            original = bridge.TASK_LOG_PATH.read_bytes()
+            bridge.TASK_LOG_PATH.chmod(0o444)
+            try:
+                out = io.StringIO()
+                with patch("sys.stdout", out):
+                    self.assertEqual(bridge.main(["--provider", "codex", "--profile", "economy", "--packet", str(self.packet_path), "--execute"]), 0)
+                task_report = json.loads(out.getvalue().strip().splitlines()[-1])["taskLog"]
+                self.assertTrue(task_report["assign"].startswith("error:"), task_report)
+                self.assertEqual(bridge.TASK_LOG_PATH.read_bytes(), original)
+            finally:
+                bridge.TASK_LOG_PATH.chmod(0o644)
 
     def test_office_session_id_rejects_junk(self):
         for value in (None, "", "chat_", "../x", "chat_abc; rm", 42):

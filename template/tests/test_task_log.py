@@ -38,7 +38,7 @@ class TaskLogTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return [json.loads(line) for line in result.stdout.splitlines()]
 
-    BASE = {"taskId": "TEST-1", "agent": "phayu", "task": "ตรวจ fixture", "status": "in_progress"}
+    BASE = {"taskId": "TEST-1", "agent": "phayu", "task": "ตรวจ fixture", "status": "in_progress", "createdBy": "owner", "priority": "P2"}
 
     def test_appends_milestones_from_any_cwd_and_preserves_history(self):
         start, = self.rows(self.run_cmd("append", "-", input_text=json.dumps({

@@ -25,6 +25,10 @@ from typing import Any, Mapping
 # scripts.agent_bridge by the tests: both find it next to this file).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_table  # noqa: E402
+try:  # task log v2: automatic assign / agent_result events (best-effort: a workspace without it still dispatches)
+    import task_log  # noqa: E402
+except ImportError:  # pragma: no cover
+    task_log = None
 
 WORKFLOW_ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = WORKFLOW_ROOT / "interconnect" / "model-budget-policy.json"
@@ -33,6 +37,7 @@ NO_MCP_PATH = WORKFLOW_ROOT / "interconnect" / "no-mcp.json"
 CONTEXT_DIR = WORKFLOW_ROOT / "context"
 LOCK_PATH = CONTEXT_DIR / "agent-bridge.lock"
 LEDGER_PATH = CONTEXT_DIR / "agent-bridge-ledger.jsonl"
+TASK_LOG_PATH = WORKFLOW_ROOT / "projects" / "task-log.jsonl"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 WORK_MODES = {"write", "revise", "expand", "deterministic", "review"}
 ACCESS_MODES = {"readonly", "write"}
@@ -222,6 +227,22 @@ def packet_attachments(packet: dict[str, Any]) -> list[str]:
 OFFICE_SESSION_RE = re.compile(r"^chat_[A-Za-z0-9]{4,40}$")
 
 
+def task_log_event(event: dict[str, Any]) -> str:
+    """Best-effort task log v2 event (assign / agent_result) for the packet's taskId, under task_log's lock.
+
+    Never changes the task's status and never fails the dispatch. Returns "recorded", "unknown_task" (Angpao has not
+    created the task in projects/task-log.jsonl; the ledger still has the run) or "error: …"."""
+    if task_log is None:
+        return "error: scripts/task_log.py is missing"
+    try:
+        task_log.append_event(event, path=TASK_LOG_PATH)
+        return "recorded"
+    except task_log.UnknownTask:
+        return "unknown_task"
+    except Exception as exc:  # noqa: BLE001 — best-effort by contract
+        return f"error: {str(exc)[:200]}"
+
+
 def office_session_id(packet: dict[str, Any]) -> str | None:
     """The Virtual Office session (an อั่งเปา console chat) that asked for this run, if any."""
     by = packet.get("requestedBy")
@@ -241,6 +262,7 @@ def office_worker_env(environ: Mapping[str, str], packet: dict[str, Any], run_id
     env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
     env["OFFICE_AGENT_ID"] = f"bridge-{run_id}"
     env["OFFICE_BRIDGE_ROLE"] = str(packet.get("role", ""))[:64]
+    env["AW_WORKFLOW_HOOK"] = "off"  # a bridge worker is a leaf: no re-anchor context, no intake reminders
     if caller:
         env["OFFICE_PARENT_AGENT_ID"] = caller[:120]
     session_id = office_session_id(packet) or (environ.get("OFFICE_SESSION_ID") if OFFICE_SESSION_RE.fullmatch(environ.get("OFFICE_SESSION_ID", "")) else None)
@@ -1109,6 +1131,15 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 if mutex is not None:
                     release_lock(mutex)
+            run_started = time.monotonic()
+            actor = {"role": str(packet["role"])[:64], "engine": args.provider, "model": selection["model"], "effort": selection["reasoningEffort"], "runId": run_id}
+            assign_event: dict[str, Any] = {"taskId": packet["taskId"], "event": "assign", "actor": actor}
+            if selection.get("category"):
+                assign_event["category"] = selection["category"]
+            goal = " ".join(str(packet.get("goal", "")).split())[:140]
+            if goal:
+                assign_event["summary"] = goal
+            task_log_report = {"assign": task_log_event(assign_event)}
             child_env = office_worker_env(os.environ, packet, run_id)
             child_env["AGENT_BRIDGE_DELEGATION_DEPTH"] = "1"
             # argv is deliberately passed directly; no command text is interpreted by a shell.
@@ -1155,9 +1186,14 @@ def main(argv: list[str] | None = None) -> int:
                 status = "persistence_failed"
             else:
                 status = "persistence_failed" if persistence_failed else process_status
+            task_log_report["agent_result"] = task_log_event({
+                "taskId": packet["taskId"], "event": "agent_result", "actor": {"role": actor["role"], "engine": args.provider, "runId": run_id},
+                "summary": status, "result": {"exitCode": returncode if isinstance(returncode, int) else None, "durationMs": int((time.monotonic() - run_started) * 1000), "status": status},
+            })
         finally:
             if not retain_lock:
                 release_lock(lock_path)
+        report["taskLog"] = task_log_report
         if git_guard:
             report["gitGuard"] = git_guard
         report.update({"status": status, "processStatus": process_status, "taskStatus": "unverified", "qaApproved": False, "returncode": returncode, "evidence": evidence, "artifacts": artifacts, "usage": evidence.get("usage", "unknown"), **inline_output})

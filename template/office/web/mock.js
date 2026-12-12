@@ -1098,6 +1098,17 @@
             { name: O.t('mk.app'), path: '/mock/workspace-demo-app/demo-app' },
           ] });
         }
+        if (path === '/api/tasks' || path.startsWith('/api/tasks?')) {
+          // CORE-21c: synthetic task log (?tmNow=… pins the clock, ?tmN=… adds procedural tasks; ?tmState=loading|empty|error)
+          const mode = q.get('tmState');
+          if (mode === 'error') return Promise.reject(Object.assign(new Error('mock: task log unreadable'), { status: 500 }));
+          if (mode === 'loading') return new Promise(() => {});
+          if (mode === 'empty') return Promise.resolve({ ok: true, tasks: [], edges: [], malformed: 0, generatedAt: new Date().toISOString(), sig: 'mock-0' });
+          const nowArg = q.get('tmNow') ? Date.parse(q.get('tmNow')) : null;
+          const payload = O.mockTaskLog({ now: nowArg || undefined, n: Number(q.get('tmN')) || 0 });
+          if (/[?&]since=/.test(path) && decodeURIComponent(path.split('since=')[1] || '') === payload.sig) return Promise.resolve({ ok: true, unchanged: true, sig: payload.sig });
+          return Promise.resolve(payload);
+        }
         if (path === '/api/skills') {
           const sk = (name, key, engines, userInvocable) => ({ name, description: O.t(key), engines, userInvocable: userInvocable !== false });
           return Promise.resolve([
@@ -1515,5 +1526,166 @@
         });
       },
     };
+  };
+})();
+
+/* CORE-21c — synthetic GET /api/tasks payload for the Task map tab (index.html?mock=1&tab=taskmap).
+ * ≥ 60 tasks over 4 lanes (CORE- / PILOT-APP- / APP- / no prefix), spans from 2 days to 14 months, Codex → Claude
+ * handovers, blocked, failed, legacy "unknown" creators, stale open tasks. Deterministic (seeded) and relative to
+ * "now": ?tmNow=2026-12-12T12:00 pins the clock, ?tmN=600 adds procedural tasks (scale test: 500+ over two years).
+ * Same shape as the server (lib/tasks.mjs deriveTasks): { ok, tasks, edges, malformed, generatedAt, sig }. */
+(function () {
+  'use strict';
+  const O = (window.Office = window.Office || {});
+  const DAY = 86400000;
+
+  O.mockTaskLog = function (opts) {
+    const o = opts || {};
+    const th = O.getLang() !== 'en';
+    const NOW = o.now || Date.now();
+    const N = Math.max(0, Number(o.n) || 0);
+    let seed = 20261212;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const ago = (d, hour) => {
+      const t = new Date(NOW - d * DAY);
+      if (hour != null) t.setHours(hour, Math.floor(rnd() * 60), 0, 0);
+      return Math.min(NOW - 60000, t.getTime());
+    };
+    const MODEL = { claude: 'claude-sonnet-5-5', codex: 'gpt-5-codex' };
+    const ROLES = [['phayu', 'claude'], ['timsum', 'claude'], ['taifoon', 'claude'], ['bonus', 'codex'], ['phayu', 'codex'], ['pool-cow', 'claude']];
+    const tasks = new Map();
+    const tx = (a, b) => (th ? a : b);
+    // lane = the task's explicit lane (PILOT-APP-… spans two id segments); loose work with no prefix is explicit MISC
+    const laneFor = (id) => (/^PILOT-APP-/.test(id) ? 'PILOT-APP' : /^(CORE|APP)-/.test(id) ? id.split('-')[0] : 'MISC');
+    const prioFor = (s) => (s.st === 'blocked' || s.st === 'failed' ? 'P1' : s.st === 'in_progress' ? (rnd() < 0.25 ? 'P0' : rnd() < 0.5 ? 'P1' : 'P2') : rnd() < 0.5 ? 'P2' : 'P3');
+
+    /** compact task builder. spec: { t:[th,en], st, c: createdDaysAgo, d: doneDaysAgo, by, p, dep, rel, ag:[[role,eng,fromDaysAgo,toDaysAgo]], ho:[[daysAgo, fromRole, fromEng, toRole, toEng, summary]],
+     *  ev:[[daysAgo, kind, role, eng, summary]], bl:[text], qa } */
+    const mk = (id, s) => {
+      const created = ago(s.c, 9 + Math.floor(rnd() * 8));
+      const done = s.d != null ? ago(s.d, 14 + Math.floor(rnd() * 4)) : null;
+      const tl = [];
+      const act = (role, engine) => ({ role, engine, model: MODEL[engine] });
+      tl.push({ at: iso(created), event: 'assign', actor: act('angpao', 'claude'), summary: tx('มอบหมายงาน', 'task assigned'), source: 'log' });
+      const agents = [];
+      for (const [role, engine, f, t2] of s.ag || []) {
+        const fa = ago(f, 10);
+        const la = ago(t2 == null ? Math.max(0, f - 1) : t2, 16);
+        agents.push({ role, engine, firstAt: iso(fa), lastAt: iso(Math.max(fa, la)), events: 2 });
+        tl.push({ at: iso(fa), event: 'start', actor: act(role, engine), summary: tx('เริ่มงาน — อ่าน context แล้วลงมือ', 'started — read the context, began work'), source: 'log' });
+        // a long stint leaves checkpoints (about one a month); the last one is where this agent stopped
+        const span = Math.max(0, f - (t2 == null ? 0 : t2));
+        for (let d = f - 30; d > (t2 == null ? 0 : t2) + 1 && span > 45; d -= 30) tl.push({ at: iso(ago(d, 13)), event: 'agent_result', actor: act(role, engine), summary: tx('สรุปความคืบหน้ารายเดือน', 'monthly progress checkpoint'), source: 'log' });
+        if (la > fa) tl.push({ at: iso(la), event: 'agent_result', actor: act(role, engine), summary: tx('ส่งผลงานรอบนี้', 'delivered this round'), source: 'log' });
+      }
+      for (const [d, kind, role, engine, sum, extra] of s.ev || []) tl.push(Object.assign({ at: iso(ago(d, 11)), event: kind, actor: act(role, engine), summary: sum, source: 'log' }, extra || {}));
+      for (const [d, fr, fe, tr, te, sum] of s.ho || []) tl.push({ at: iso(ago(d, 15)), event: 'handover', actor: act(fr, fe), summary: sum || tx('Codex ถึง limit — ส่งต่อพร้อมโน้ต', 'Codex usage limit reached — handed over with notes'), from: { role: fr, engine: fe }, to: tr ? { role: tr, engine: te } : null, source: 'log' });
+      if (s.qa) tl.push({ at: iso((done || NOW) - 3600000), event: 'qa_verdict', actor: act('taifoon', 'claude'), summary: tx('ผ่าน — มี 2 ข้อสังเกตที่แก้แล้ว', 'approved with 2 notes (applied)'), status: 'completed', source: 'log' });
+      if (done) tl.push({ at: iso(done), event: 'completion', actor: act((s.ag && s.ag[s.ag.length - 1] && s.ag[s.ag.length - 1][0]) || 'angpao', (s.ag && s.ag[s.ag.length - 1] && s.ag[s.ag.length - 1][1]) || 'claude'), summary: tx('ปิดงานแล้ว', 'closed'), status: 'completed', source: 'log' });
+      if (s.bl && s.bl.length) tl.push({ at: iso(ago(s.bAgo == null ? 2 : s.bAgo, 10)), event: 'blocker', actor: act((s.ag && s.ag[0] && s.ag[0][0]) || 'taifoon', 'claude'), summary: s.bl[0][th ? 0 : 1], status: s.st, source: 'log' });
+      tl.sort((a, b) => a.at.localeCompare(b.at));
+      const lastAt = tl.length ? tl[tl.length - 1].at : iso(created);
+      const lastAgent = agents.length ? agents[agents.length - 1] : null;
+      tasks.set(id, {
+        id, title: s.t[th ? 0 : 1], status: s.st, tracked: true, createdAt: iso(created), createdBy: s.by || 'angpao',
+        completedAt: done ? iso(done) : null, completedBy: done && lastAgent ? { role: lastAgent.role, engine: lastAgent.engine } : null,
+        parent: s.p || null, dependsOn: s.dep || [], related: s.rel || [], lastAction: null, blockers: (s.bl || []).map((b) => b[th ? 0 : 1]),
+        qaApproved: !!s.qa, verificationGate: null, updatedAt: lastAt, agents, timeline: tl,
+        priority: s.pr === undefined ? (s.by === 'unknown' ? null : prioFor(s)) : s.pr,
+        lane: laneFor(id), acceptance: s.by === 'unknown' ? null : tx('งานนี้ถือว่าเสร็จเมื่อผ่าน QA และเจ้าของตรวจรับแล้ว', 'Done when QA passes and the owner has accepted it'),
+      });
+    };
+
+    /* ---- CORE: the Task map itself (days) + long-running platform work (a year+) ---- */
+    mk('CORE-21', { t: ['Virtual Office: แท็บแผนที่งาน', 'Virtual Office: Task map tab'], st: 'in_progress', c: 3, by: 'owner', pr: 'P0', rel: ['CORE-18'], ag: [['phayu', 'claude', 3, 0], ['timsum', 'claude', 2, 0]] });
+    mk('CORE-21a', { t: ['ตัวอ่าน task-log + โมเดลกราฟ', 'Task-log parser + graph model'], st: 'completed', c: 3, d: 2, p: 'CORE-21', qa: true, ag: [['phayu', 'claude', 3, 2], ['pool-cow', 'claude', 3, 3]] });
+    mk('CORE-21b', { t: ['mock ดีไซน์แผนที่งาน', 'Task map design mock'], st: 'completed', c: 3, d: 2, p: 'CORE-21', ag: [['timsum', 'claude', 3, 2]] });
+    mk('CORE-21c', { pr: 'P1', t: ['เรนเดอร์แท็บแผนที่งานใน office', 'Render the Task map tab in the office UI'], st: 'in_progress', c: 2, p: 'CORE-21', dep: ['CORE-21a', 'CORE-21b'], ag: [['bonus', 'codex', 2, 1], ['timsum', 'claude', 1, 0]], ho: [[1, 'bonus', 'codex', 'timsum', 'claude']] });
+    mk('CORE-21d', { t: ['QA ตรวจแผนที่งาน', 'QA review of the Task map'], st: 'pending', c: 2, p: 'CORE-21', dep: ['CORE-21c'] });
+    mk('CORE-18', { t: ['พอร์ตเทรตแมวในรายการ roster', 'Roster portraits for the cats'], st: 'completed', c: 4, d: 3, by: 'owner', rel: ['CORE-21'], qa: true, ag: [['timsum', 'claude', 4, 3]] });
+    mk('CORE-15', { t: ['Audit log v2 — schema + writer + dashboard', 'Audit log v2 — schema + writer + dashboard'], st: 'in_progress', c: 7, by: 'owner', ag: [['bonus', 'codex', 7, 5], ['phayu', 'claude', 5, 0], ['timsum', 'claude', 6, 4]] });
+    mk('CORE-15a', { t: ['ร่าง taxonomy ของ audit event', 'Draft event taxonomy'], st: 'completed', c: 7, d: 6, p: 'CORE-15', ag: [['bonus', 'codex', 7, 6]] });
+    mk('CORE-15b', { t: ['writer service (batch insert)', 'Audit writer service (batch insert)'], st: 'in_progress', c: 6, p: 'CORE-15', dep: ['CORE-15a'], ag: [['bonus', 'codex', 6, 5], ['phayu', 'claude', 5, 0]], ho: [[5, 'bonus', 'codex', 'phayu', 'claude']] });
+    mk('CORE-15c', { t: ['QA gate บน staging', 'QA gate on staging'], st: 'blocked', c: 5, p: 'CORE-15', dep: ['CORE-15b'], ag: [['taifoon', 'claude', 3, 3]], bl: [['ยังไม่ได้สิทธิ์เข้า staging DB — ต้องให้เจ้าของขอจาก infra', 'No access to the staging DB yet — the owner must request it from infra']], bAgo: 3 });
+    mk('CORE-15d', { t: ['mock ดีไซน์แดชบอร์ด audit', 'Audit dashboard design mock'], st: 'completed', c: 6, d: 4, p: 'CORE-15', qa: true, ag: [['timsum', 'claude', 6, 4]] });
+    mk('CORE-12', { t: ['แก้ sprite loader race ตอน paint ครั้งแรก', 'Fix sprite loader race on first paint'], st: 'failed', c: 20, by: 'unknown', ag: [['phayu', 'codex', 20, 19]], bl: [['เทสต์บน CI ไม่ผ่าน 2 ครั้ง — ต้องตัดสินใจว่าจะลองแนวทางอื่น', 'CI tests failed twice — needs a decision to try another approach']], bAgo: 19 });
+    mk('CORE-09', { t: ['เอกสาร release notes template v1.10.2', 'Release notes for template v1.10.2'], st: 'completed', c: 26, d: 25, by: 'unknown', ag: [['angpao', 'claude', 26, 25]] });
+    mk('CORE-05', { t: ['ย้าย data model ของแพลตฟอร์ม (ระยะยาว)', 'Platform data-model migration (long-running)'], st: 'in_progress', c: 425, by: 'owner', ag: [['angpao', 'claude', 425, 0]] });
+    mk('CORE-05a', { t: ['สำรวจ schema เดิมทั้งหมด', 'Inventory of the current schemas'], st: 'completed', c: 420, d: 380, p: 'CORE-05', qa: true, ag: [['bonus', 'codex', 420, 380]] });
+    mk('CORE-05b', { t: ['ออกแบบ schema ใหม่ + migration plan', 'New schema design + migration plan'], st: 'completed', c: 378, d: 300, p: 'CORE-05', dep: ['CORE-05a'], qa: true, ag: [['phayu', 'claude', 378, 300], ['bonus', 'codex', 360, 330]], ho: [[330, 'bonus', 'codex', 'phayu', 'claude']] });
+    mk('CORE-05c', { t: ['migrate ตารางหลักทีละกลุ่ม', 'Migrate the core tables in batches'], st: 'in_progress', c: 298, p: 'CORE-05', dep: ['CORE-05b'], ag: [['phayu', 'claude', 298, 4], ['phayu', 'codex', 250, 200]], ho: [[200, 'phayu', 'codex', 'phayu', 'claude']] });
+    mk('CORE-05d', { t: ['ย้ายรายงานเก่าที่พึ่ง view เดิม', 'Port legacy reports that depend on the old views'], st: 'blocked', c: 190, p: 'CORE-05', dep: ['CORE-05c'], ag: [['taifoon', 'claude', 190, 120]], bl: [['รอทีมรายงานยืนยันว่า report ไหนยังใช้อยู่', 'Waiting for the reporting team to confirm which reports are still used']], bAgo: 120 });
+    mk('CORE-05e', { t: ['ถอด schema เก่า (หลัง cutover)', 'Decommission the old schema (after cutover)'], st: 'pending', c: 190, p: 'CORE-05', dep: ['CORE-05c', 'CORE-05d'] });
+    mk('CORE-03', { t: ['ทบทวนสิทธิ์การเข้าถึงรายไตรมาส', 'Quarterly access review'], st: 'completed', c: 270, d: 262, by: 'owner', qa: true, ag: [['taifoon', 'claude', 270, 262]] });
+    mk('CORE-02', { t: ['วางโครง template v1 ของทีม', 'Team template v1 scaffolding'], st: 'completed', c: 410, d: 395, by: 'unknown', ag: [['phayu', 'claude', 410, 395]] });
+
+    /* ---- PILOT-APP: a demo that took months, a failed attempt, a stale branch ---- */
+    mk('PILOT-APP-1', { t: ['POC APP — เดโม Mini App บน LINE', 'APP POC — Mini App demo on LINE'], st: 'completed', c: 150, d: 92, by: 'owner', qa: true, ag: [['angpao', 'claude', 150, 92]] });
+    mk('PILOT-APP-1a', { t: ['เชื่อม LINE Login + consent', 'LINE Login + consent flow'], st: 'completed', c: 148, d: 110, p: 'PILOT-APP-1', qa: true, ag: [['phayu', 'claude', 148, 110]] });
+    mk('PILOT-APP-1b', { t: ['สไลด์เดโม + ตารางต้นทุน', 'Demo deck + cost table'], st: 'completed', c: 130, d: 93, p: 'PILOT-APP-1', ag: [['timsum', 'claude', 130, 93]] });
+    mk('PILOT-APP-2', { t: ['ต่อยอด POC → pilot ที่โรงเรียนพาร์ทเนอร์', 'Take the POC to a partner-school pilot'], st: 'in_progress', c: 88, by: 'owner', ag: [['angpao', 'claude', 88, 0]] });
+    mk('PILOT-APP-2a', { t: ['ออกแบบ flow แจ้งผู้ปกครอง', 'Parent notification flow design'], st: 'completed', c: 84, d: 40, p: 'PILOT-APP-2', ag: [['timsum', 'claude', 84, 40]] });
+    mk('PILOT-APP-2b', { t: ['ส่งข้อความแบบ consent-filtered', 'Consent-filtered outreach sender'], st: 'in_progress', c: 60, p: 'PILOT-APP-2', dep: ['PILOT-APP-2a'], ag: [['bonus', 'codex', 60, 33], ['phayu', 'claude', 33, 1]], ho: [[33, 'bonus', 'codex', 'phayu', 'claude']] });
+    mk('PILOT-APP-2c', { t: ['ทดลองส่งผ่าน provider ตัวที่สอง', 'Trial the second messaging provider'], st: 'failed', c: 50, p: 'PILOT-APP-2', ag: [['phayu', 'claude', 50, 44]], bl: [['provider ตอบ rate limit ต่ำเกินใช้งานจริง', 'The provider rate limit is too low for real use']], bAgo: 44 });
+    mk('PILOT-APP-2d', { t: ['รอผลสำรวจความพร้อมของโรงเรียน', 'Wait for the school readiness survey'], st: 'pending', c: 75, p: 'PILOT-APP-2', ag: [] });
+    mk('PILOT-APP-3', { t: ['ประเมินค่าใช้จ่ายรายเดือนของ pilot', 'Estimate the pilot monthly run cost'], st: 'in_progress', c: 22, by: 'owner', ag: [['bonus', 'codex', 22, 20]] });
+
+    /* ---- APP: the pilot itself (8 months) + a quick fix ---- */
+    mk('APP-10', { t: ['Pilot APP ที่โรงเรียนพาร์ทเนอร์ (8 เดือน)', 'APP pilot at partner schools (8 months)'], st: 'in_progress', c: 245, by: 'owner', ag: [['angpao', 'claude', 245, 0]] });
+    mk('APP-10a', { t: ['เตรียมข้อมูลชั้นเรียนแบบ aggregate', 'Prepare aggregate class data'], st: 'completed', c: 240, d: 200, p: 'APP-10', qa: true, ag: [['phayu', 'claude', 240, 200]] });
+    mk('APP-10b', { t: ['dashboard ครูผู้สอน (กลุ่ม < 5 ซ่อน)', 'Teacher dashboard (groups < 5 hidden)'], st: 'completed', c: 205, d: 120, p: 'APP-10', dep: ['APP-10a'], qa: true, ag: [['timsum', 'claude', 205, 120], ['bonus', 'codex', 150, 130]], ho: [[130, 'bonus', 'codex', 'timsum', 'claude']] });
+    mk('APP-10c', { t: ['รายงานผลรายเดือนให้โรงเรียน', 'Monthly report for schools'], st: 'in_progress', c: 118, p: 'APP-10', dep: ['APP-10b'], ag: [['timsum', 'claude', 118, 2]] });
+    mk('APP-10d', { t: ['รอ consent ฉบับใหม่จากฝ่ายกฎหมาย', 'New consent wording from legal'], st: 'blocked', c: 70, p: 'APP-10', ag: [['angpao', 'claude', 70, 52]], bl: [['รอฝ่ายกฎหมายตอบ — ติดมา 7 สัปดาห์', 'Waiting on legal — stuck for 7 weeks']], bAgo: 52 });
+    mk('APP-11', { t: ['แก้ไขข้อความแจ้งเตือนที่ตัดคำผิด', 'Fix a truncated notification text'], st: 'completed', c: 6, d: 5, by: 'owner', ag: [['phayu', 'claude', 6, 5]], qa: true });
+    mk('APP-12', { t: ['ปรับ copy หน้า consent (รอบสอง)', 'Consent page copy — second pass'], st: 'in_progress', c: 2, by: 'owner', ag: [['timsum', 'claude', 2, 0]] });
+
+    /* ---- no prefix: loose, older work ---- */
+    mk('tidy-backlog', { t: ['จัด backlog เก่าให้เป็นระเบียบ', 'Tidy the old backlog'], st: 'in_progress', c: 95, by: 'unknown', ag: [['angpao', 'claude', 95, 60]] });
+    mk('docs-refresh', { t: ['อัปเดตเอกสารวิธีใช้ office', 'Refresh the office how-to docs'], st: 'completed', c: 130, d: 126, by: 'unknown', ag: [['bonus', 'claude', 130, 126]] });
+    mk('hotfix-timezone', { t: ['hotfix: เวลาแสดงผิดโซน', 'Hotfix: wrong timezone in a label'], st: 'completed', c: 1, d: 0.2, by: 'owner', ag: [['phayu', 'claude', 1, 0]] });
+
+    /* ---- procedural fill: scale test (tmN) + enough variety by default ---- */
+    const target = Math.max(N, 0);
+    const lanePrefix = ['CORE', 'PILOT-APP', 'APP', ''];
+    const titleTh = ['รวมข้อมูลรายสัปดาห์', 'ตรวจสอบสิทธิ์ผู้ใช้', 'ปรับหน้ารายงาน', 'แก้ bug เรื่องเวลา', 'เขียนเทสต์เพิ่ม', 'ย้าย config', 'ทบทวน copy', 'เตรียมข้อมูลตัวอย่าง', 'ตรวจ log ผิดปกติ', 'อัปเดต dependency'];
+    const titleEn = ['Weekly data roll-up', 'User access check', 'Report page tweaks', 'Timezone bug fix', 'More tests', 'Move config', 'Copy review', 'Prepare sample data', 'Odd-log check', 'Dependency update'];
+    let counter = 100;
+    while (tasks.size < Math.max(70, target)) {
+      const lane = pick(lanePrefix);
+      const n = counter++;
+      const alpha = (x) => { let r = ''; do { r = String.fromCharCode(97 + (x % 26)) + r; x = Math.floor(x / 26); } while (x > 0); return r; };
+      const rc = Math.floor(rnd() * (target > 120 ? 730 : 420)) + 1;
+      const long = rnd() < 0.18;
+      const rdone = rnd() < 0.7 ? Math.max(0, rc - (long ? 20 + Math.floor(rnd() * 200) : 1 + Math.floor(rnd() * 14))) : null;
+      const st = rdone != null ? 'completed' : pick(['in_progress', 'in_progress', 'pending', 'blocked']);
+      const ti = Math.floor(rnd() * titleTh.length);
+      const [role, eng] = pick(ROLES);
+      const root = lane ? `${lane}-${n}` : `chore-${alpha(n)}`;
+      mk(root, { t: [titleTh[ti] + ' #' + n, titleEn[ti] + ' #' + n], st, c: rc, d: rdone, by: pick(['owner', 'angpao', 'angpao', 'unknown']), ag: [[role, eng, rc, rdone == null ? Math.max(0, rc - (long ? 90 : 5)) : rdone]], qa: rdone != null && rnd() < 0.6, bl: st === 'blocked' ? [['รอข้อมูลจากทีมอื่น', 'Waiting on another team']] : null, bAgo: Math.max(0, rc - 3) });
+      const kids = rnd() < 0.55 ? 1 + Math.floor(rnd() * 3) : 0;
+      for (let k = 0; k < kids; k++) {
+        const kc = Math.max(0, rc - 1 - Math.floor(rnd() * 6));
+        const kdone = rdone != null ? Math.max(rdone, kc - 1 - Math.floor(rnd() * 5)) : rnd() < 0.5 ? Math.max(0, kc - 1) : null;
+        const [kr, ke] = pick(ROLES);
+        mk(lane ? `${root}${String.fromCharCode(97 + k)}` : `${root}-${String.fromCharCode(97 + k)}`, { t: [titleTh[(ti + k + 1) % 10] + ' (ย่อย)', titleEn[(ti + k + 1) % 10] + ' (sub)'], st: kdone != null ? 'completed' : pick(['in_progress', 'pending']), c: kc, d: kdone, p: root, ag: [[kr, ke, kc, kdone == null ? 0 : kdone]], dep: k > 0 ? [lane ? `${root}${String.fromCharCode(96 + k)}` : `${root}-${String.fromCharCode(96 + k)}`] : [] });
+      }
+    }
+
+    const list = [...tasks.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const exists = new Set(list.map((t) => t.id));
+    const edges = [];
+    for (const t of list) {
+      if (t.parent && exists.has(t.parent)) edges.push({ from: t.parent, to: t.id, kind: 'parent' });
+      for (const d of t.dependsOn) if (exists.has(d)) edges.push({ from: t.id, to: d, kind: 'depends' });
+      for (const r of t.related) if (exists.has(r) && !edges.some((e) => e.kind === 'related' && ((e.from === r && e.to === t.id) || (e.from === t.id && e.to === r)))) edges.push({ from: t.id, to: r, kind: 'related' });
+    }
+    return { ok: true, tasks: list, edges, malformed: 0, generatedAt: iso(NOW), sig: 'mock-' + list.length };
   };
 })();

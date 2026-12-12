@@ -14,6 +14,21 @@ Created and maintained by **[Sahagan Nuytoom](https://github.com/Sahagan)** · [
 
 ---
 
+## What's new in 1.11
+
+![Task map in full view: lanes of tasks with priority, status, creator and the agent working on each (Claude or Codex), and the task detail with its timeline (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap.png)
+
+- **Task map in the Virtual Office.** A new tab draws every task in the task log as a pixel-art mind map: lanes per project, parent → subtask, "waits for" and related links, status icons, priority badges, who created it (owner or Angpao), which agent is on it (Claude or Codex) and when it finished. Click a task for its timeline: who did what and when, and who picked up unfinished work (for example Codex → Claude). Map, List and Timeline views; the Timeline zooms from weeks to years for long-running work; a calendar picks the date range. Screenshots use mock data.
+- **The workflow always follows the task log, in Claude Code and Codex.** Every owner request is prioritised (P0–P3), related to existing work and recorded before work starts; when a required detail is missing, Angpao asks one question and records the task as pending. Hooks re-inject the role, the intake rules and the open tasks after compaction or resume, and remind on every request, in both Claude Code and Codex (`scripts/workflow_hook.py`).
+- **Task log v2, recorded automatically.** Tasks carry createdAt / createdBy, priority, lane, acceptance, relations and completedBy (agent + engine). `aw spawn`, the bridge, the Claude Agent tool and Codex `spawn_agent` write assign / handover / result events on their own. `task_log.py find` and `audit` keep the log complete.
+- **Old tasks show up too.** `aw upgrade` backfills tasks from older versions (append-only; nothing is invented) so they appear on the map with dates and lanes.
+
+| Timeline view (months to years) | Date range from a calendar |
+|---|---|
+| ![Timeline view at year zoom: one bar per task from creation to completion, with handover markers and a today line (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap-timeline.png) | ![Calendar popover with a date range selected and presets for 7 days, 30 days, this quarter and this year (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap-calendar.png) |
+
+---
+
 ## What's new in 1.9
 
 - **Desktop connector (MCP) for people who don't use a terminal.** Claude Desktop and the Codex desktop app can now work in the same workspace as Claude Code and Codex CLI: the same identity (Angpao), task log, memory and handoff. See [Desktop connector](#desktop-connector-claude-desktop--codex-desktop).

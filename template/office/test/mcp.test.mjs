@@ -275,7 +275,7 @@ test('log_task appends a valid record and returns it with identity reminder', as
   try {
     await send('initialize', {})
     const res = await send('tools/call', { name: 'log_task', arguments: {
-      taskId: 'T-1', agent: 'phayu', task: 'build feature', status: 'in_progress',
+      taskId: 'T-1', agent: 'phayu', task: 'build feature', status: 'in_progress', createdBy: 'owner', priority: 'P2',
     }})
     assert.ok(!res.error)
     assert.ok(!res.result.isError)
@@ -409,7 +409,7 @@ test('log_task allows internal task IDs without PII', async () => {
   try {
     await send('initialize', {})
     const res = await send('tools/call', { name: 'log_task', arguments: {
-      taskId: 'PROJ-42', agent: 'phayu', task: 'implement API', status: 'in_progress',
+      taskId: 'PROJ-42', agent: 'phayu', task: 'implement API', status: 'in_progress', createdBy: 'owner', priority: 'P2',
       lastAction: 'ทดสอบ endpoint GET /api/users (ไม่มีข้อมูลส่วนบุคคล)',
     }})
     assert.ok(!res.result.isError)
@@ -495,7 +495,7 @@ test('PDPA filter: grouped Thai phone / national ID are rejected; dates and task
   const { send, close } = spawnServer(ws)
   try {
     await send('initialize', {})
-    const call = (lastAction) => send('tools/call', { name: 'log_task', arguments: { taskId: 'T-1', agent: 'angpao', task: 'qa', status: 'in_progress', lastAction } })
+    const call = (lastAction) => send('tools/call', { name: 'log_task', arguments: { taskId: 'T-1', agent: 'angpao', task: 'qa', status: 'in_progress', createdBy: 'owner', priority: 'P2', lastAction } })
     for (const bad of ['call 081-234-5678', 'call 081 234 5678', 'office 02-123-4567', 'call +66 81 234 5678', 'ID 1-2345-67890-12-3', 'ID 1 2345 67890 12 3']) {
       const res = await call(bad)
       assert.ok(res.result.isError, `should reject: ${bad}`)

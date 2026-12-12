@@ -199,8 +199,9 @@ print(json.dumps([env, plain]))`;
   const r = spawnSync(findPython(), ['-c', code], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const [env, plain] = JSON.parse(r.stdout);
-  assert.deepEqual(env, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run1', OFFICE_BRIDGE_ROLE: 'dev-lead', OFFICE_PARENT_AGENT_ID: 'angpao-claude-x', OFFICE_SESSION_ID: SID });
-  assert.deepEqual(plain, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run2', OFFICE_BRIDGE_ROLE: 'qa-lead' });
+  // 1.11.0: a bridge worker is a leaf → the workflow re-anchor hook is off for it
+  assert.deepEqual(env, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run1', OFFICE_BRIDGE_ROLE: 'dev-lead', AW_WORKFLOW_HOOK: 'off', OFFICE_PARENT_AGENT_ID: 'angpao-claude-x', OFFICE_SESSION_ID: SID });
+  assert.deepEqual(plain, { PATH: '/bin', OFFICE_AGENT_ID: 'bridge-run2', OFFICE_BRIDGE_ROLE: 'qa-lead', AW_WORKFLOW_HOOK: 'off' });
 });
 
 test('bridge worker hooks: tool events land on bridge-<runId> with the packet role, not on the caller', () => {

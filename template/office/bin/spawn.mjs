@@ -36,6 +36,12 @@
 //
 // Native subagents and bridge workers have their own lifecycle events.
 //
+// task log v2 (--task-id): an `assign` event {actor: role/engine/model/effort/runId, category, summary = topic} when the
+// child starts and an `agent_result` {exitCode, durationMs} when it ends go to projects/task-log.jsonl — through
+// `python3 scripts/task_log.py event -` (same lock as `append`; it adds a `handover` when another role/engine held the
+// unfinished task), else lib/tasklog.mjs. Best-effort: never stops the spawn. Never changes the task's status (Angpao's
+// decision); a taskId that is not in the log yet is only warned about (the ledger still has the run).
+//
 // - sets OFFICE_ROLE / OFFICE_AGENT_ID / OFFICE_ENGINE / OFFICE_PARENT_AGENT_ID / OFFICE_DEPTH / OFFICE_SESSION_ID
 //   for the child. OFFICE_SESSION_ID (the อั่งเปา session that summoned this agent) is inherited by everything
 //   the child starts: nested spawns, `aw ask` → bridge packet → bridge worker, Claude hooks.
@@ -47,7 +53,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { officePaths, ensureGitignore, readJson, writeJson, randomId, parseArgs, normalizeRole, normalizeEngine, workspaceRoot, CODE_DIR, isInside } from '../lib/paths.mjs';
 import { registerThread } from '../lib/threads.mjs';
 import { appendEvent, SESSION_ID_RE, validCodexId } from '../lib/events.mjs';
@@ -56,6 +62,7 @@ import { scanLogForLimit, claudeLimitFromLog, recordLimit } from '../lib/limits.
 import { codexOwnersDir } from '../lib/codex-ingest.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { briefTopic } from '../lib/title.mjs';
+import { tryTaskEvent, TASK_ID_RE } from '../lib/tasklog.mjs';
 import { loadPolicy as loadModelPolicy, policyPaths, hasTable, resolve as resolveModel, commandModel, injectModel, findCli, ModelTableError } from '../lib/models.mjs';
 
 const args = parseArgs(process.argv.slice(2), { booleans: ['tee', 'stdin', 'skip-login-check', 'no-office-hooks'] });
@@ -302,6 +309,8 @@ const childEnv = {
 };
 if (!officeSessionId) delete childEnv.OFFICE_SESSION_ID;
 delete childEnv.OFFICE_BRIDGE_ROLE; // only a bridge worker is a bridge worker
+// 1.11.0: a teammate is a leaf — the workflow re-anchor hook (scripts/workflow_hook.py) stays silent for it
+if (role !== 'angpao') childEnv.AW_WORKFLOW_HOOK = 'off';
 delete childEnv.OFFICE_SOURCE; // source badge decided by the hook (process ancestry)
 // Claude Code lets CLAUDE_CODE_SUBAGENT_MODEL beat agent frontmatter AND the Agent tool `model` → it would switch the table off
 if (childEnv.CLAUDE_CODE_SUBAGENT_MODEL !== undefined) {
@@ -387,11 +396,43 @@ if ((args.tee || codexJson) && engine === 'codex') {
   child.stdout.on('data', register);
 }
 
+// ---- task log v2 events (best-effort) ---------------------------------------------------------
+const taskLogEvent = (event) => {
+  if (!taskId || !TASK_ID_RE.test(taskId)) return;
+  const record = { taskId, ...event };
+  const env = { ...process.env, OFFICE_ROLE: role, OFFICE_ENGINE: engine };
+  const script = path.join(root, 'scripts', 'task_log.py');
+  const warn = (msg) => console.error(`⚠️  spawn: task-log ${event.event} for ${taskId} not recorded: ${msg}`);
+  if (fs.existsSync(script) && process.env.OFFICE_TASKLOG_NODE !== '1') {
+    for (const bin of ['python3', 'python']) {
+      const r = spawnSync(bin, [script, 'event', '-'], { input: JSON.stringify(record), encoding: 'utf8', timeout: 10000, windowsHide: true, env });
+      if (r.error) continue; // not installed → next / Node
+      if (r.status === 0) return;
+      if (r.status === 3) {
+        if (event.event === 'assign') console.error(`⚠️  spawn: task ${taskId} is not in projects/task-log.jsonl — create it with task_log.py append (createdBy) so the run shows on the task map; the ledger still records it`);
+        return;
+      }
+      if (r.status === 1) return void warn(String(r.stderr || '').trim().replace(/^task_log:\s*/, '').slice(0, 300));
+      // anything else (a Python 2 / store stub) → the Node writer
+    }
+  }
+  const res = tryTaskEvent(root, record, { env, quiet: true });
+  if (!res.ok && res.code === 'UNKNOWN_TASK' && event.event === 'assign') console.error(`⚠️  spawn: task ${taskId} is not in projects/task-log.jsonl — create it with task_log.py append (createdBy) so the run shows on the task map; the ledger still records it`);
+  else if (!res.ok && res.code !== 'UNKNOWN_TASK') warn(res.error);
+};
+const startMs = Date.now();
+
 const startedAt = new Date().toISOString();
 updateRegistry({ agentId, role, engine, ...modelRecord, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
 appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', ...(selection ? { category: selection.category, model: selection.model, reasoningEffort: selection.reasoningEffort, modelSource: selection.modelSource } : {}), brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
 // write ledger started entry (single-path with agent_bridge.py's ledger)
 if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: selection?.budgetProfile || 'economy', ...modelRecord, via: 'spawn', pid: child.pid, at: Math.floor(Date.now() / 1000) });
+taskLogEvent({
+  event: 'assign',
+  actor: { role, engine, runId: agentId, ...(selection ? { model: selection.model, effort: selection.reasoningEffort } : {}) },
+  ...(selection?.category ? { category: selection.category } : {}),
+  ...(topic ? { summary: topic } : {}),
+});
 if (!args.tee) console.log(`office: ${agentId} pid=${child.pid} log=${path.relative(process.cwd(), logFile)}`);
 
 const forward = (sig) => () => {
@@ -434,6 +475,12 @@ const finish = (code, signal, errMsg) => {
   );
   // write ledger finished entry
   if (taskId) appendLedger({ event: 'finished', taskId, runId: agentId, exitCode, via: 'spawn', at: Math.floor(Date.now() / 1000) });
+  taskLogEvent({
+    event: 'agent_result',
+    actor: { role, engine, runId: agentId },
+    summary: errMsg ? 'spawn_error' : exitCode === 0 ? 'exit 0' : `exit ${exitCode}${signal ? ` (${signal})` : ''}`,
+    result: { exitCode, durationMs: Math.max(0, Date.now() - startMs), status: errMsg ? 'spawn_error' : exitCode === 0 ? 'succeeded' : 'failed' },
+  });
   process.exit(exitCode);
 };
 child.on('error', (err) => finish(127, null, `เริ่ม ${bin} ไม่ได้: ${err.code || 'error'}`));

@@ -111,6 +111,16 @@
               <button type="button" class="map-chip-btn" id="mapFollowChat"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 1h8v5H3L1 8V6H0z"/></svg><span id="mapFollowChatText">คุย</span></button>
               <button type="button" class="map-chip-btn map-chip-x" id="mapFollowStop" aria-label="เลิกติดตาม" title="เลิกติดตาม (Esc)" data-i18n-attr="aria-label:map.unfollow;title:map.unfollowTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 1h2v1h2V1h2v2H6v2h1v2H5V6H3v1H1V5h1V3H1z"/></svg></button>
             </div>
+          <!-- v1.11 Task map: Task map "Full view" — sits exactly over the office canvas; the right-hand panel stays usable -->
+          <div class="tm-ex" id="tmEx" hidden role="region" aria-labelledby="tmExT" tabindex="-1">
+            <div class="tm-ex-head">
+              <h2 id="tmExT"><span data-i18n="tm.title">แผนที่งาน</span></h2>
+              <span class="tm-ex-hint" data-i18n="tm.exHint">แสดงเต็มพื้นที่ออฟฟิศ — แผงด้านขวายังใช้งานได้</span>
+              <button type="button" class="tm-btn tm-ex-close" id="tmExClose"><span aria-hidden="true">⇲</span> <span data-i18n="tm.collapseEx">ย่อกลับ</span> <kbd>Esc</kbd></button>
+            </div>
+            <div class="tm-ex-map tm" id="tmExMain"></div>
+            <aside class="tm-ex-side" id="tmExSide" aria-live="polite"></aside>
+          </div>
           </div>
           <section class="stage-card" id="emptyCard" aria-labelledby="emptyTitle" hidden>
             <span class="stage-card-art" id="emptyArt" aria-hidden="true"></span>
@@ -159,6 +169,7 @@
           <button type="button" role="tab" id="tab-team" aria-controls="panel-team" aria-selected="true"><span data-i18n="tab.team">ทีม</span> <span class="count" id="countTeam">0</span></button>
 <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1"><span data-i18n="tab.timeline">Timeline</span></button>
           <button type="button" role="tab" id="tab-handoff" aria-controls="panel-handoff" aria-selected="false" tabindex="-1"><span data-i18n="tab.handoff">Handoff</span></button>
+          <button type="button" role="tab" id="tab-taskmap" aria-controls="panel-taskmap" aria-selected="false" tabindex="-1"><span data-i18n="tab.taskmap">แผนที่งาน</span><span class="sr-only" id="tmCountSr"></span></button>
         </div>
 
         <!-- r19: every cat on the map, Claude + Codex, grouped by session (web/monitor.js) -->
@@ -200,6 +211,12 @@
         <div class="tabpanel" role="tabpanel" id="panel-handoff" aria-labelledby="tab-handoff" tabindex="0" hidden>
           <p class="muted" id="handoffMeta">—</p>
           <article class="md" id="handoffDoc" aria-label="ตัวอย่าง handoff.md" data-i18n-attr="aria-label:handoff.docAria"></article>
+        </div>
+
+        <!-- v1.11 Task map: task map (web/taskmap*.js) — read-only view of projects/task-log.jsonl via GET /api/tasks -->
+        <div class="tabpanel" role="tabpanel" id="panel-taskmap" aria-labelledby="tab-taskmap" tabindex="0" hidden>
+          <div class="tm" id="tmPanel"></div>
+          <div class="tm-panel-stub" id="tmPanelStub" hidden></div>
         </div>
       </aside>
     </main>
@@ -475,6 +492,10 @@
   <script src="sessions.js"></script>
   <script src="reader.js"></script>
   <script src="monitor.js"></script>
+  <script src="taskmap-core.js"></script>
+  <script src="taskmap-cal.js"></script>
+  <script src="taskmap.js"></script>
+  <script src="taskmap-tl.js"></script>
   <script src="drawer.js"></script>
   <script src="app.js"></script>
 </body>

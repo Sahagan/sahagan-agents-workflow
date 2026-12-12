@@ -25,7 +25,51 @@
     "deny": []
   },
   "hooks": {
-    "PreToolUse": [],
-    "PostToolUse": []
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"try{const p=require('path'),fs=require('fs'),c=require('child_process'),input=fs.readFileSync(0);let cwd='';try{cwd=JSON.parse(input).cwd||''}catch{}let f=null;for(const s of [process.env.CLAUDE_PROJECT_DIR,cwd,'.'].filter(Boolean)){let d=p.resolve(s);for(let i=0;i<40&&!f;i++){const x=p.join(d,'scripts','workflow_hook.py');if(fs.existsSync(x)&&fs.existsSync(p.join(d,'WORKFLOW.md')))f=x;else{const u=p.dirname(d);if(u===d)break;d=u}}if(f)break}if(f){for(const py of process.platform==='win32'?['python','py','python3']:['python3','python']){const r=c.spawnSync(py,[f],{input,maxBuffer:4194304,timeout:8000});if(!r.error&&r.status===0){process.stdout.write(r.stdout||'');break}}}}catch{}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"try{const p=require('path'),fs=require('fs'),c=require('child_process'),input=fs.readFileSync(0);let cwd='';try{cwd=JSON.parse(input).cwd||''}catch{}let f=null;for(const s of [process.env.CLAUDE_PROJECT_DIR,cwd,'.'].filter(Boolean)){let d=p.resolve(s);for(let i=0;i<40&&!f;i++){const x=p.join(d,'scripts','workflow_hook.py');if(fs.existsSync(x)&&fs.existsSync(p.join(d,'WORKFLOW.md')))f=x;else{const u=p.dirname(d);if(u===d)break;d=u}}if(f)break}if(f){for(const py of process.platform==='win32'?['python','py','python3']:['python3','python']){const r=c.spawnSync(py,[f],{input,maxBuffer:4194304,timeout:8000});if(!r.error&&r.status===0){process.stdout.write(r.stdout||'');break}}}}catch{}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"try{const p=require('path'),fs=require('fs'),c=require('child_process'),input=fs.readFileSync(0);let cwd='';try{cwd=JSON.parse(input).cwd||''}catch{}let f=null;for(const s of [process.env.CLAUDE_PROJECT_DIR,cwd,'.'].filter(Boolean)){let d=p.resolve(s);for(let i=0;i<40&&!f;i++){const x=p.join(d,'scripts','workflow_hook.py');if(fs.existsSync(x)&&fs.existsSync(p.join(d,'WORKFLOW.md')))f=x;else{const u=p.dirname(d);if(u===d)break;d=u}}if(f)break}if(f){for(const py of process.platform==='win32'?['python','py','python3']:['python3','python']){const r=c.spawnSync(py,[f],{input,maxBuffer:4194304,timeout:8000});if(!r.error&&r.status===0){process.stdout.write(r.stdout||'');break}}}}catch{}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"try{const p=require('path'),fs=require('fs'),c=require('child_process'),input=fs.readFileSync(0);let cwd='';try{cwd=JSON.parse(input).cwd||''}catch{}let f=null;for(const s of [process.env.CLAUDE_PROJECT_DIR,cwd,'.'].filter(Boolean)){let d=p.resolve(s);for(let i=0;i<40&&!f;i++){const x=p.join(d,'scripts','workflow_hook.py');if(fs.existsSync(x)&&fs.existsSync(p.join(d,'WORKFLOW.md')))f=x;else{const u=p.dirname(d);if(u===d)break;d=u}}if(f)break}if(f){for(const py of process.platform==='win32'?['python','py','python3']:['python3','python']){const r=c.spawnSync(py,[f],{input,maxBuffer:4194304,timeout:8000});if(!r.error&&r.status===0){process.stdout.write(r.stdout||'');break}}}}catch{}\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

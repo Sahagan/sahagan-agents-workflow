@@ -68,5 +68,13 @@
     "maxPromptCharacters": 24000,
     "timeoutSeconds": 1800,
     "maxConcurrentCliWorkflows": 1
+  },
+  "workflowGuard": {
+    "_readme": "Re-anchor hook (scripts/workflow_hook.py, Claude + Codex): auditEveryPrompts = add the `task_log.py audit` reminder every N owner prompts; staleDays = an open task with no row for this long is stale; maxOpenTasks = open tasks listed after compaction/resume; the per-prompt intake reminder is skipped for prompts shorter than minPromptChars and within followUpSeconds of the previous one. Override in model-budget-policy.local.json.",
+    "auditEveryPrompts": 20,
+    "staleDays": 14,
+    "maxOpenTasks": 15,
+    "followUpSeconds": 60,
+    "minPromptChars": 8
   }
 }

@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-const VERSION = '1.10.2'
+const VERSION = '1.11.0'
 const IDENTITY_REMINDER = '---\nคุณคืออั่งเปา แมวผู้ประสานงานของทีม — ถ้าบริบทหาย เรียก start_session'
 
 // ─── workspace ────────────────────────────────────────────────────────────────
@@ -215,10 +215,11 @@ async function toolStartSession() {
 
 async function toolLogTask(input) {
   const { taskId, agent, task, status, event: evtName, lastAction, files, blockers, verificationGate, qaApproved, startedAt, completedAt } = input
+  const v2 = Object.fromEntries(['createdBy', 'priority', 'lane', 'acceptance', 'title', 'parentTaskId', 'dependsOn', 'relatedTaskIds', 'completedBy', 'from', 'to', 'summary'].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]))
   if (!taskId) throw new Error('taskId is required')
   if (!status) throw new Error('status is required')
 
-  const record = { taskId, status }
+  const record = { taskId, status, ...v2 }
   if (agent) record.agent = agent
   if (task) record.task = task
   if (evtName) record.event = evtName
@@ -399,7 +400,19 @@ const TOOLS = [
         agent: { type: 'string', description: 'Role เช่น angpao, phayu' },
         task: { type: 'string', description: 'Task description' },
         status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'failed'] },
-        event: { type: 'string', enum: ['start', 'dispatch_result', 'qa_verdict', 'blocker', 'completion', 'session_end'] },
+        event: { type: 'string', enum: ['start', 'dispatch_result', 'qa_verdict', 'blocker', 'completion', 'session_end', 'handover'] },
+        createdBy: { type: 'string', enum: ['owner', 'angpao'], description: 'ต้องมีเมื่อสร้าง task ใหม่: owner = ผู้ใช้สั่ง, angpao = อั่งเปาแตกงานเอง / required for a new task' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'ต้องมีเมื่อสร้าง task ใหม่ (P0 ด่วนสุด) ไม่ชัดให้ถามเจ้าของ / required for a new task' },
+        lane: { type: 'string', description: 'lane/project (ค่าเริ่มต้น = prefix ของ taskId) / defaults to the taskId prefix' },
+        acceptance: { type: 'string', description: 'done หมายถึงอะไร / what done means' },
+        title: { type: 'string', description: 'ชื่อสั้นของงาน / short title' },
+        parentTaskId: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' } },
+        relatedTaskIds: { type: 'array', items: { type: 'string' } },
+        completedBy: { type: 'object', properties: { role: { type: 'string' }, engine: { type: 'string', enum: ['claude', 'codex'] } }, required: ['role'] },
+        from: { type: 'object', properties: { role: { type: 'string' }, engine: { type: 'string', enum: ['claude', 'codex'] } }, required: ['role'] },
+        to: { type: 'object', properties: { role: { type: 'string' }, engine: { type: 'string', enum: ['claude', 'codex'] } }, required: ['role'] },
+        summary: { type: 'string' },
         lastAction: { type: 'string' },
         files: { type: 'array', items: { type: 'string' } },
         blockers: { type: 'array', items: { type: 'string' } },

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 for (const k of Object.keys(process.env)) if (k.startsWith('OFFICE_') || k === 'CLAUDE_CODE_SESSION_ID' || k === 'AW_UPGRADE_FAILPOINT') delete process.env[k];
@@ -748,4 +748,127 @@ test('skills offline on a workspace with no skills record (init --no-skills / �
   } finally {
     cleanup(ws.parent);
   }
+});
+
+// 1.11.0: legacy task-log rows get one derived `migrate` backfill row each on upgrade (append-only, idempotent, not
+// committed by aw); an automatic rollback restores the exact bytes; `--rollback` drops only the backfill rows.
+test('aw upgrade backfills legacy task-log rows: old bytes a prefix, idempotent, dry-run counts, rollbacks exact', { skip: (!HAVE_GIT && 'git missing') || (spawnSync('python3', ['--version']).error && 'python3 missing') }, () => {
+  const w = workspace('en');
+  try {
+    const legacy = [
+      { taskId: 'OLD-1', agent: 'phayu', task: 'fix validation', status: 'completed', startedAt: '2026-01-02T03:04:05Z', updatedAt: '2026-01-03T00:00:00Z', runtime: 'codex' },
+      { taskId: 'OLD-2', agent: 'taifoon', task: 'review', status: 'in_progress', updatedAt: '2026-01-04T00:00:00Z' },
+      { taskId: 'NEW-1', agent: 'phayu', task: 'v2 task', status: 'pending', createdBy: 'owner', priority: 'P2', createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    const original = Buffer.from(legacy.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    fs.writeFileSync(w.file('projects/task-log.jsonl'), original);
+    w.git('add', 'projects/task-log.jsonl');
+    w.git('commit', '-q', '-m', 'team log');
+
+    const dry = w.upgrade(['--dry-run'])
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /task log: 2 legacy task\(s\) would be backfilled/);
+    assert.ok(fs.readFileSync(w.file('projects/task-log.jsonl')).equals(original));
+
+    // a failure after the backfill → automatic rollback → exact bytes
+    const failed = w.upgrade([], { AW_UPGRADE_FAILPOINT: 'backfill' });
+    assert.notEqual(failed.status, 0);
+    assert.ok(fs.readFileSync(w.file('projects/task-log.jsonl')).equals(original), 'automatic rollback restores the exact bytes');
+
+    const up = w.upgrade();
+    assert.equal(up.status, 0, up.stderr);
+    assert.match(up.stdout, /task log: 2 legacy task\(s\) backfilled/);
+    const after = fs.readFileSync(w.file('projects/task-log.jsonl'));
+    assert.ok(after.subarray(0, original.length).equals(original), 'old bytes stay a prefix');
+    const added = after.subarray(original.length).toString('utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(added.map((r) => r.taskId), ['OLD-1', 'OLD-2']);
+    for (const r of added) {
+      assert.equal(r.event, 'migrate');
+      assert.ok(!('createdBy' in r) && !('priority' in r) && !('status' in r), 'nothing invented');
+    }
+    assert.deepEqual(added[0].completedBy, { role: 'phayu', engine: 'codex' });
+    assert.equal(added[0].createdAt, '2026-01-02T03:04:05Z');
+    // aw never commits the team's task log
+    assert.match(w.git('status', '--porcelain', 'projects/task-log.jsonl').stdout, /M projects\/task-log\.jsonl/);
+
+    // idempotent: the next upgrade appends nothing
+    const again = w.upgrade();
+    assert.equal(again.status, 0, again.stderr);
+    assert.ok(fs.readFileSync(w.file('projects/task-log.jsonl')).equals(after));
+
+    // a row the team adds after the upgrade survives `--rollback` of that upgrade; only the backfill goes
+    const later = JSON.stringify({ taskId: 'NEW-1', status: 'in_progress', lastAction: 'after upgrade' }) + '\n';
+    fs.appendFileSync(w.file('projects/task-log.jsonl'), later);
+    const backups = w.backups().filter((d) => !/-pre-rollback/.test(d)).sort();
+    const withLog = backups.filter((d) => fs.existsSync(path.join(w.wf, d, 'projects', 'task-log.jsonl')));
+    assert.equal(withLog.length, 1, 'the backfilling upgrade backed the log up');
+    const rb = aw(['upgrade', w.wf, '--rollback', withLog[0]], w.parent);
+    assert.equal(rb.status, 0, rb.stderr);
+    // the backfill lines are blanked in place (never moved around later rows); readers skip blank lines
+    const back = fs.readFileSync(w.file('projects/task-log.jsonl'), 'utf8');
+    assert.ok(back.startsWith(original.toString('utf8')));
+    assert.equal(back.split('\n').filter((l) => l.trim()).join('\n') + '\n', original.toString('utf8') + later);
+    assert.ok(!back.includes('"event":"migrate"'));
+  } finally { cleanup(w.parent); }
+});
+
+// B1 (QA): the backfill never rewrites the task log, so a session appending during the upgrade — or during its automatic
+// or manual rollback — loses no row; the rollbacks remove only the backfill rows.
+test('task-log backfill + rollbacks under a concurrent appender: no row lost, only backfill rows removed', { skip: (!HAVE_GIT && 'git missing') || (spawnSync('python3', ['--version']).error && 'python3 missing') }, async () => {
+  const w = workspace('en');
+  const logFile = w.file('projects/task-log.jsonl');
+  const legacy = Array.from({ length: 300 }, (_, i) => JSON.stringify({ taskId: `OLD-${i}`, agent: 'phayu', task: `legacy ${i}`, status: 'in_progress', updatedAt: '2026-01-04T00:00:00Z' })).join('\n') + '\n';
+  const runWithAppender = async (tag, fn) => {
+    const stop = path.join(w.parent, `stop-${tag}`);
+    const child = spawn(process.execPath, ['-e', `
+      const fs=require('fs');const [f,stop,tag]=process.argv.slice(1);let i=0;
+      (function loop(){ if(fs.existsSync(stop)){process.stdout.write(String(i));return;}
+        fs.appendFileSync(f, JSON.stringify({taskId:'OLD-1',event:'agent_result',auto:true,actor:{role:'x',engine:'claude'},tag,seq:i++})+'\\n'); setTimeout(loop,0)})()`, logFile, stop, tag], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    await new Promise((r) => setTimeout(r, 300));
+    const res = fn();
+    fs.writeFileSync(stop, '');
+    await new Promise((r) => child.on('exit', r));
+    const n = Number(out);
+    const seen = new Set(fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => l.includes(`"tag":"${tag}"`)).map((l) => JSON.parse(l).seq));
+    assert.ok(n > 10, `appender ran (${n})`);
+    assert.equal(seen.size, n, `${tag}: every concurrently appended row is still there`);
+    return res;
+  };
+  const backfillCount = () => fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => l.includes('"event":"migrate"')).length;
+  try {
+    fs.writeFileSync(logFile, legacy);
+    // automatic rollback (failpoint after the backfill) while appending
+    const failed = await runWithAppender('fail', () => w.upgrade([], { AW_UPGRADE_FAILPOINT: 'backfill' }));
+    assert.notEqual(failed.status, 0);
+    assert.equal(backfillCount(), 0, 'the failed upgrade left no backfill row');
+    assert.ok(fs.readFileSync(logFile).subarray(0, legacy.length).equals(Buffer.from(legacy)), 'old bytes untouched');
+    // a real upgrade while appending
+    const up = await runWithAppender('up', () => w.upgrade());
+    assert.equal(up.status, 0, up.stderr);
+    assert.equal(backfillCount(), 300);
+    // manual rollback while appending: backfill gone, both appenders' rows kept
+    const backup = w.backups().filter((d) => !/-pre-rollback/.test(d) && fs.existsSync(path.join(w.wf, d, 'projects', 'task-log.jsonl'))).pop();
+    const rb = await runWithAppender('rb', () => aw(['upgrade', w.wf, '--rollback', backup], w.parent));
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.equal(backfillCount(), 0);
+    for (const tag of ['fail', 'up']) assert.ok(fs.readFileSync(logFile, 'utf8').includes(`"tag":"${tag}"`), `${tag} rows survive the rollback`);
+    assert.ok(fs.readFileSync(logFile).subarray(0, legacy.length).equals(Buffer.from(legacy)));
+  } finally { cleanup(w.parent); }
+});
+
+// Should-fix (3): a Python name that exists but does not run (the Windows Store stub exits 9009; a shell's 127) is
+// skipped for the next name instead of failing the backfill.
+test('task-log backfill falls through a broken python3 to python', { skip: (!HAVE_GIT && 'git missing') || process.platform === 'win32' || (spawnSync('python', ['--version']).status !== 0 && 'python missing') }, () => {
+  const w = workspace('en');
+  try {
+    fs.writeFileSync(w.file('projects/task-log.jsonl'), JSON.stringify({ taskId: 'OLD-1', agent: 'phayu', task: 'x', status: 'pending', updatedAt: '2026-01-01T00:00:00Z' }) + '\n');
+    const bin = path.join(w.parent, 'fakebin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'python3'), '#!/bin/sh\necho "Python was not found; run without arguments to install from the Microsoft Store" >&2\nexit 127\n', { mode: 0o755 });
+    const dry = w.upgrade(['--dry-run'], { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /task log: 1 legacy task\(s\) would be backfilled/);
+  } finally { cleanup(w.parent); }
 });
