@@ -73,21 +73,7 @@
       h.ro = new root.ResizeObserver(() => UI.schedulePaint(h));
       h.ro.observe(h.canvas);
     }
-    let drag = null;
-    h.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('.tl-lab,.tl-bar,.tl-end,.tl-head,button')) return;
-      drag = { x: e.clientX, y: e.clientY, sl: h.canvas.scrollLeft, st: h.canvas.scrollTop };
-      h.canvas.setPointerCapture && h.canvas.setPointerCapture(e.pointerId);
-      h.canvas.classList.add('panning');
-    });
-    h.canvas.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      h.canvas.scrollLeft = drag.sl - (e.clientX - drag.x);
-      h.canvas.scrollTop = drag.st - (e.clientY - drag.y);
-    });
-    const end = () => { drag = null; h.canvas.classList.remove('panning'); };
-    h.canvas.addEventListener('pointerup', end);
-    h.canvas.addEventListener('pointercancel', end);
+    UI.attachPan(h.canvas, '.tl-lab,.tl-corner');
     h.mounted = 'timeline';
   }
 

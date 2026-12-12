@@ -162,6 +162,89 @@ class TaskLogV2Tests(unittest.TestCase):
         self.assertEqual(len(no), 1)
 
     # ---- legacy compatibility ------------------------------------------------------------------------------------
+    # ---- 1.11.1: legacy rows that are not v2-valid ---------------------------------------------------------------
+    def write_legacy(self, *rows):
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+    def test_append_on_legacy_task_with_invalid_inherited_fields(self):
+        self.write_legacy(
+            {"taskId": "L-1", "owner": "phayu", "goal": "legacy goal text", "status": "in_progress", "startedAt": "2026-12-03",
+             "blockers": [{"type": "dependency", "description": "waits for the API"}, "plain"], "files": ["a\\b.txt"]},
+            {"taskId": "L-2", "agent": "angpao", "task": "old", "status": "pending", "createdAt": "2026-11-01", "priority": "high"},
+            {"taskId": "L-3", "status": "blocked", "lastAction": "only text"},
+        )
+        for task_id in ("L-1", "L-2", "L-3"):
+            row, = self.ok("append", json.dumps({"taskId": task_id, "status": "pending", "priority": "P2"}))
+            self.assertEqual(row["priority"], "P2")
+            self.assertTrue(row["agent"] and row["task"])
+        l1 = [r for r in self.rows() if r["taskId"] == "L-1"][-1]
+        self.assertEqual(l1["agent"], "phayu")
+        self.assertEqual(l1["task"], "legacy goal text")
+        self.assertEqual(l1["startedAt"], "2026-12-03T00:00:00Z")
+        self.assertEqual(l1["blockers"], ["dependency: waits for the API", "plain"])
+        l2 = [r for r in self.rows() if r["taskId"] == "L-2"][-1]
+        self.assertEqual(l2["createdAt"], "2026-11-01T00:00:00Z")
+        l3 = [r for r in self.rows() if r["taskId"] == "L-3"][-1]
+        self.assertEqual(l3["task"], "only text")
+
+    def test_only_the_new_row_is_validated(self):
+        self.write_legacy({"taskId": "L-1", "owner": "phayu", "goal": "g", "status": "pending"})
+        bad = self.run_cmd("append", json.dumps({"taskId": "L-1", "status": "pending", "priority": "urgent"}))
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("priority must be one of", bad.stderr)
+        bad = self.run_cmd("append", json.dumps({"taskId": "L-1", "status": "pending", "blockers": [{"type": "x"}]}))
+        self.assertIn("blockers must be an array of strings", bad.stderr)
+        # a NEW task still needs its fields
+        new = self.run_cmd("append", json.dumps({"taskId": "N-1", "status": "pending", "priority": "P2"}))
+        self.assertEqual(new.returncode, 1)
+
+    # ---- 1.11.1: createdBy "unknown" -----------------------------------------------------------------------------
+    def test_unknown_creator_only_on_existing_tasks(self):
+        new = self.run_cmd("append", json.dumps({"taskId": "N-1", "agent": "a", "task": "t", "status": "pending", "priority": "P2", "createdBy": "unknown"}))
+        self.assertEqual(new.returncode, 1)
+        self.assertIn("createdBy must be one of owner, angpao", new.stderr)
+        self.write_legacy({"taskId": "L-1", "agent": "phayu", "task": "g", "status": "pending"})
+        row, = self.ok("append", json.dumps({"taskId": "L-1", "status": "pending", "createdBy": "unknown"}))
+        self.assertEqual(row["createdBy"], "unknown")
+        again, = self.ok("append", json.dumps({"taskId": "L-1", "status": "in_progress"}))
+        self.assertEqual(again["createdBy"], "unknown")
+        named, = self.ok("append", json.dumps({"taskId": "L-1", "status": "in_progress", "createdBy": "owner"}))
+        self.assertEqual(named["createdBy"], "owner")
+        # a real creator is never overwritten by "unknown"
+        kept, = self.ok("append", json.dumps({"taskId": "L-1", "status": "in_progress", "createdBy": "unknown"}))
+        self.assertEqual(kept["createdBy"], "owner")
+
+    def test_audit_ignores_unknown_creator_and_set_unknown_creators_is_idempotent(self):
+        self.write_legacy(
+            {"taskId": "L-1", "agent": "a", "task": "t", "status": "pending", "priority": "P2"},
+            {"taskId": "L-2", "agent": "a", "task": "t", "status": "completed"},
+            {"taskId": "L-3", "agent": "a", "task": "t", "status": "pending", "priority": "P2", "createdBy": "owner"},
+        )
+        before = self.log.read_text(encoding="utf-8")
+        dry = self.run_cmd("set-unknown-creators", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("would set createdBy=unknown on 1 open task(s): L-1", dry.stdout)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), before)
+        audit = json.loads(self.run_cmd("audit", "--json").stdout)
+        self.assertEqual(audit["counts"]["missing_created_by"], 1)
+        done = self.run_cmd("set-unknown-creators")
+        self.assertIn("set createdBy=unknown on 1 open task(s)", done.stdout)
+        after = self.log.read_text(encoding="utf-8")
+        self.assertTrue(after.startswith(before))
+        self.assertEqual(len(after.splitlines()), len(before.splitlines()) + 1)
+        audit = json.loads(self.run_cmd("audit", "--json").stdout)
+        self.assertEqual(audit["counts"]["missing_created_by"], 0)
+        self.assertIn("set createdBy=unknown on 0 open task(s)", self.run_cmd("set-unknown-creators").stdout)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), after)
+        latest = {r["taskId"]: r for r in self.ok("latest")}
+        self.assertEqual(latest["L-1"]["createdBy"], "unknown")
+        self.assertNotIn("createdBy", latest["L-2"])
+        self.assertEqual(latest["L-3"]["createdBy"], "owner")
+        # the set-unknown row never changes status and the task can still be updated
+        row, = self.ok("append", json.dumps({"taskId": "L-1", "status": "completed"}))
+        self.assertEqual(row["status"], "completed")
+
     def test_legacy_log_checks_with_info_and_keeps_working(self):
         self.log.parent.mkdir(parents=True)
         legacy = [

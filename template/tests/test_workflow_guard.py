@@ -393,9 +393,10 @@ class ReanchorHook(Base):
         self.assertIn('createdBy:"owner"', text)
         self.assertIn("task_log.py find", text)
         lines = text.splitlines()
-        task_lines = [line for line in lines if line.startswith("- ")]
-        self.assertEqual(task_lines[0], "- CORE-4 · P0 · pending · ด่วนมาก")   # P0 first
-        self.assertTrue(task_lines[-1].startswith("- OLD-9 · — · blocked"))     # no priority → last
+        start = next(n for n, line in enumerate(lines) if line.startswith("งานค้าง"))
+        task_lines = lines[start + 1:next(n for n, line in enumerate(lines) if line.startswith("audit:"))]
+        self.assertTrue(task_lines[0].startswith("CORE-4 · P0 · pending · ด่วนมาก · "))   # brief format, P0 first
+        self.assertTrue(task_lines[-1].startswith("OLD-9 · — · blocked"))                  # no priority → last
         self.assertIn("audit:", text)
         self.assertIn("stale 1", text)
         # startup: no recovery line
@@ -406,7 +407,9 @@ class ReanchorHook(Base):
         for n in range(20):
             self.new(f"CAP-{n}", priority="P3")
         text = self.hook({"hook_event_name": "SessionStart", "source": "resume"})["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(len([line for line in text.splitlines() if line.startswith("- ")]), 15)
+        lines = text.splitlines()
+        start = next(n for n, line in enumerate(lines) if line.startswith("งานค้าง"))
+        self.assertEqual(len([line for line in lines[start + 1:] if line.startswith("CAP-")]), 15)
         self.assertIn("งานค้าง 20 งาน (แสดง 15", text)
 
     def unthrottle(self):

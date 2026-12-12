@@ -4,6 +4,7 @@
     "v1.10.0",
     "v1.10.1",
     "v1.10.2",
+    "v1.11.0",
     "v1.2.2",
     "v1.2.3",
     "v1.3.0",
@@ -25,6 +26,7 @@
   ],
   "files": {
     ".agents/skills/session-end/SKILL.md": [
+      "14a3375ffd7be4e0",
       "3ca1b6e740ab4ffa",
       "3dddea10a59897c3",
       "51c5e637d4f997c2",
@@ -34,11 +36,14 @@
       "9b2bdc8c42e32c80",
       "b614739a64d1c422",
       "b8900e0b696d5240",
-      "c4b0ba95dda556e7"
+      "c4b0ba95dda556e7",
+      "d8fc60c2ceed03e6"
     ],
     ".agents/skills/session-start/SKILL.md": [
       "0aca249f3aa7a385",
+      "15637de6fad1647e",
       "3fffb6e66420b3ef",
+      "6777b4ac4a6afe7e",
       "6a93d42403870bc0",
       "931e4529e638c869",
       "cfe4923c0b135418",
@@ -90,6 +95,7 @@
       "dcd138d5e1cd6482"
     ],
     ".claude/skills/session-end/SKILL.md": [
+      "14a3375ffd7be4e0",
       "277220e38e605a89",
       "3ca1b6e740ab4ffa",
       "3dddea10a59897c3",
@@ -102,12 +108,15 @@
       "9b2bdc8c42e32c80",
       "b614739a64d1c422",
       "b8900e0b696d5240",
-      "c4b0ba95dda556e7"
+      "c4b0ba95dda556e7",
+      "d8fc60c2ceed03e6"
     ],
     ".claude/skills/session-start/SKILL.md": [
       "0aca249f3aa7a385",
+      "15637de6fad1647e",
       "329dde191d1897b9",
       "3fffb6e66420b3ef",
+      "6777b4ac4a6afe7e",
       "6a93d42403870bc0",
       "7cdaa84f4f2ae2ca",
       "931e4529e638c869",
@@ -141,14 +150,17 @@
     ".codex/config.toml": [
       "1a2d1a12f6557e18",
       "25641a053c3ea89a",
+      "3776cec14a05964b",
       "75f49aeee63f312b",
       "8c4a039b9bb91f21",
-      "dd1b8ec12b776a82"
+      "dd1b8ec12b776a82",
+      "f23895a6e8c276ae"
     ],
     "AGENTS.md": [
       "029f11587664bb73",
       "07904ab479e0c4e3",
       "1de4c8eaa6283902",
+      "262dca97dcc28bba",
       "2ee3044f031421f3",
       "36ace1ae5178b78b",
       "659794e2b9dd0bba",
@@ -157,7 +169,8 @@
       "8224bec6e88787d3",
       "8a5c9acc197e8f84",
       "8d44ce62e67d23a2",
-      "99806e1d962f0430"
+      "99806e1d962f0430",
+      "9c08abd669c35f9f"
     ],
     "CLAUDE.md": [
       "0ecb104965518434",
@@ -173,7 +186,9 @@
       "98b7cf868ca09830",
       "aa09546d55a230db",
       "b8e573c28570e057",
-      "e89b4abb5926b997"
+      "d0db5e006b12f680",
+      "e89b4abb5926b997",
+      "eb02084c12b20882"
     ],
     "WORKFLOW.md": [
       "0b023d688c5ee7fe",
@@ -182,6 +197,7 @@
       "4bb291dfeffa7612",
       "5e6d26cd07eb02a5",
       "717dcff8666406ba",
+      "755d27f33479a720",
       "77ee7b7b28dfd6d9",
       "7be441ece138a541",
       "9c37e0f198d63edc",
@@ -191,6 +207,7 @@
       "d5b36c85932ef459",
       "dd52fe393feb4fda",
       "e454e05bd802f51a",
+      "e7a28293d448a592",
       "efd275c62841e5cc"
     ],
     "context/handoff.template.md": [
@@ -258,8 +275,10 @@
       "3f678e00cf1eeb42",
       "9ce33258d690f465",
       "b7b5fbb1e0c83071",
+      "bc6dc4e556c169c5",
       "c83e7ef8a37f0869",
       "d88723089588f717",
+      "ea6383f50fc96fde",
       "ec96c857ea02ef59"
     ],
     "persona/qa-lead.md": [

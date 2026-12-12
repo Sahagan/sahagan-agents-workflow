@@ -413,7 +413,8 @@ async function ensureWorkspaceGitignore(dir, w = fsWriter(dir)) {
 }
 const BACKUP_IGNORE = '.upgrade-backup-*/'
 // conflict copies written next to a file by aw upgrade, and a write that was interrupted
-const AW_IGNORES = [BACKUP_IGNORE, '*.aw-new', '*.aw-merge', '*.aw-tmp-*']
+// .aw/state/: per-machine session start markers written by the SessionStart hook (never committed; .aw/manifest.json is)
+const AW_IGNORES = [BACKUP_IGNORE, '*.aw-new', '*.aw-merge', '*.aw-tmp-*', '.aw/state/']
 
 // .gitignore does not untrack backups that an older version already committed: print the command, never run it.
 function warnTrackedBackups(dir) {
@@ -1000,6 +1001,7 @@ function writeBaseline(dir, entries, { lang, version, put, del, pending = new Ma
   const manifest = {
     _readme: 'Written by aw init / aw upgrade: the package version of every package-owned text file this workspace received (base of the 3-way merge on the next aw upgrade). Commit it with the workspace; do not edit.',
     format: 1, packageVersion: version || null, lang, createdAt: (old && old.createdAt) || now, updatedAt: now, files,
+    ...(old && old.codexHooks ? { codexHooks: old.codexHooks } : {}),
   }
   put(AW_MANIFEST, Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
   return true
@@ -1294,10 +1296,14 @@ function readSkillsRecord(dir) {
 function planSkills(dir, fetched) {
   const record = readSkillsRecord(dir)
   const actions = []
+  const roots = gitlinkRoots(dir)
   for (const { source, skill, files } of fetched) {
     for (const tree of SKILL_TREES) {
       const base = `${tree}/${skill}`
       if (!isSafeRel(dir, base)) { actions.push({ rel: base, action: 'skip-unsafe' }); continue }
+      // a skill folder that is a submodule / its own repo: never written into (a refresh would dirty someone else's checkout)
+      const link = gitlinkOf(dir, base, roots)
+      if (link) { actions.push({ rel: base, action: 'skip-submodule', repo: link }); continue }
       const old = record.dirs[base]
       const rec = old ? old.files : null
       const next = {}
@@ -1342,7 +1348,7 @@ function planSkills(dir, fetched) {
     for (const rel of walkFiles(dir, `.claude/skills/${e.name}`)) {
       const src = `.claude/skills/${e.name}/${rel}`
       const dst = `.agents/skills/${e.name}/${rel}`
-      if (!isSafeRel(dir, src) || !isSafeRel(dir, dst) || lstatSync(join(dir, dst), { throwIfNoEntry: false })) continue
+      if (!isSafeRel(dir, src) || !isSafeRel(dir, dst) || lstatSync(join(dir, dst), { throwIfNoEntry: false }) || gitlinkOf(dir, dst, roots)) continue
       actions.push({ rel: dst, action: 'add', buf: readFileSync(join(dir, src)), mode: fileMode(join(dir, src)), mirror: true })
     }
   }
@@ -1371,6 +1377,8 @@ function summarizeSkills(plan, fetchedResult, m) {
   for (const id of sources) if (fetchedResult.failed.includes(id)) console.log(`   ⚠️  ${id}: download failed — its skills were left exactly as they were`)
   const parts = [['add', 'new'], ['update', 'updated'], ['remove', 'removed'], ['keep-user', 'kept yours'], ['conflict', 'conflict → .aw-new'], ['keep-removed', 'kept yours (dropped by the package)']]
     .map(([a, label]) => [n(a), label]).filter(([c]) => c).map(([c, label]) => `${c} ${label}`)
+  const subs = plan.actions.filter(x => x.action === 'skip-submodule')
+  if (subs.length) parts.push(`${subs.length} skill folder(s) are a submodule / separate repo — left untouched (update them there): ${subs.map(x => x.rel).join(', ')}`)
   if (mirrored) parts.push(`${mirrored} of your own .claude/skills file(s) copied to .agents/skills for Codex`)
   if (plan.actions.some(a => a.legacy)) parts.push('no earlier record (workspace from ≤ 1.10.0): differing files replaced, the old copies are in the backup')
   console.log(`   🧩 skills: ${parts.length ? parts.join(' · ') : 'already up to date'}`)
@@ -1515,6 +1523,7 @@ async function initProject(projectName, parentDir = '.') {
   console.log(m.step2[tool])
   console.log(m.step3)
   if (withOffice) console.log(m.officeNext(workflowDir))
+  await codexSetupFlow(workflowDir, lang === 'th')
 }
 
 // ─── upgrade ──────────────────────────────────────────────────────────────────
@@ -1839,25 +1848,47 @@ function gitFilterOff(dir) {
   }
   return [...names].flatMap(n => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`])
 }
+// Paths that belong to ANOTHER repository: a gitlink in the index (mode 160000, a submodule) or any folder that has
+// its own .git (nested clone). The parent repo cannot commit a file inside one ("pathspec did not match"), and aw must
+// not write into it either: it is someone else's checkout.
+function gitlinkRoots(dir) {
+  const out = new Set()
+  const r = gitRun(['ls-files', '-s', '-z'], dir)
+  if (r.status === 0) for (const rec of r.stdout.split('\0')) { const m = /^160000 [0-9a-f]+ \d\t(.+)$/.exec(rec); if (m) out.add(m[1]) }
+  return out
+}
+function gitlinkOf(dir, rel, roots = gitlinkRoots(dir)) {
+  const parts = posix(rel).split('/')
+  let acc = ''
+  for (let i = 0; i < parts.length; i++) {
+    acc = acc ? `${acc}/${parts[i]}` : parts[i]
+    if (roots.has(acc)) return acc
+    if (i < parts.length - 1 && lstatSync(join(dir, acc, '.git'), { throwIfNoEntry: false })) return acc
+  }
+  return null
+}
 function commitPaths(dir, rels, message) {
   if (gitRun(['rev-parse', '--is-inside-work-tree'], dir).stdout.trim() !== 'true') return { ok: false, reason: 'not a git repository' }
   const nul = list => list.join('\0') + '\0'
-  const candidates = [...new Set(rels)].filter(r => !isSidecar(r) && !r.startsWith(BACKUP_PREFIX))
-  if (!candidates.length) return { ok: true, committed: false }
+  const all = [...new Set(rels)].filter(r => !isSidecar(r) && !r.startsWith(BACKUP_PREFIX))
+  const roots = gitlinkRoots(dir)
+  const submodules = {}
+  const candidates = all.filter(r => { const g = gitlinkOf(dir, r, roots); if (g) (submodules[g] ||= []).push(r); return !g })
+  if (!candidates.length) return { ok: true, committed: false, submodules }
   const ignored = new Set(gitRun(['check-ignore', '-z', '--stdin'], dir, { input: nul(candidates) }).stdout.split('\0').filter(Boolean))
   let paths = candidates.filter(r => !ignored.has(r))
   const tracked = new Set(gitRun(['--literal-pathspecs', 'ls-files', '-z', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(paths) }).stdout.split('\0').filter(Boolean))
   paths = paths.filter(r => tracked.has(r) || existsSync(join(dir, r)))
-  if (!paths.length) return { ok: true, committed: false }
+  if (!paths.length) return { ok: true, committed: false, submodules }
   const off = gitFilterOff(dir)
   const fresh = paths.filter(r => !tracked.has(r))
   if (fresh.length) gitRun([...off, '--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(fresh) })
   const r = gitRun([...off, '--literal-pathspecs', 'commit', '-q', '--no-verify', '--only', '-m', message, '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(paths) })
   if (r.status !== 0) {
     if (fresh.length) gitRun(['--literal-pathspecs', 'rm', '-q', '--cached', '--pathspec-from-file=-', '--pathspec-file-nul'], dir, { input: nul(fresh) })
-    return { ok: false, reason: (r.stderr || r.stdout || '').trim().split('\n')[0] }
+    return { ok: false, reason: (r.stderr || r.stdout || '').trim().split('\n')[0], submodules }
   }
-  return { ok: true, committed: true, count: paths.length }
+  return { ok: true, committed: true, count: paths.length, submodules }
 }
 
 async function upgradeWorkflow(targetPath = '.') {
@@ -1949,6 +1980,7 @@ async function upgradeWorkflow(targetPath = '.') {
   if (!commit.ok) console.log(`   ⚠️  Not committed (${commit.reason}) — review with \`git status\` and commit the changed files and .aw/ yourself.`)
   else if (commit.committed) console.log(`   ✅ Committed ${commit.count} path(s) changed by aw; your other changes and staged work were left as they were.`)
   else console.log('   ✅ Nothing to commit')
+  for (const [g, files] of Object.entries(commit.submodules || {})) console.log(`   ℹ️  ${files.length} changed path(s) inside a submodule / separate repository (${g}) — not committed here, commit them there yourself.`)
 
   // 11. Done
   console.log('\n╔════════════════════════════════════════════════╗')
@@ -1976,6 +2008,7 @@ async function upgradeWorkflow(targetPath = '.') {
   console.log('   🔒 the team section (local additions) at the end of every package file, and your other edits (3-way merge)')
   console.log('   🔒 your own skill files and custom skills')
   if (journal.backupDir) console.log(`\n💾 Backup: ${journal.backupDir}  (undo: aw upgrade --rollback)`)
+  await codexSetupFlow(workflowDir, lang === 'th')
   const pending = findSidecars(workflowDir).filter(s => !conflicts.some(e => sidecarOwner(s) === e.rel) && !skillPlan?.actions.some(a => a.action === 'conflict' && s === `${a.rel}.aw-new`))
   printAttention(plan, skillPlan, pending, journal.backupDir)
   if (flags.strict && findSidecars(workflowDir).length) process.exitCode = 2
@@ -2434,6 +2467,212 @@ const portFree = port => new Promise(res => {
   srv.listen(port, '127.0.0.1')
 })
 
+// ─── Codex setup (1.11.1): project trust + hook review ───────────────────────────────────────────────────────
+// codex-cli ignores a project's .codex/config.toml (developer_instructions, model table, hooks, agents) until the
+// folder is trusted: `[projects."<abs path>"] trust_level = "trusted"` in $CODEX_HOME/config.toml (`codex --trust`
+// writes it). Project hooks also need a one-time review ("Trust all and continue" / /hooks), stored as
+// `[hooks.state."<hook key>"] trusted_hash = …` in the same file. aw only READS that file — `aw codex-setup` lets
+// Codex itself write it. Mirrors task_log.codex_status (parity-tested); hook review is a heuristic (a state entry
+// whose key names this workflow root), because the key format is Codex's own.
+const TOML_STR = String.raw`(?:"((?:[^"\\]|\\.)*)"|'([^']*)')`
+const CODEX_PROJECT_RE = new RegExp(String.raw`^\s*\[\s*projects\s*\.\s*` + TOML_STR + String.raw`\s*\]\s*(?:#.*)?$`)
+const CODEX_HOOK_STATE_RE = new RegExp(String.raw`^\s*\[\s*hooks\s*\.\s*state\s*\.\s*` + TOML_STR + String.raw`\s*\]\s*(?:#.*)?$`)
+const CODEX_PROJECT_DOTTED_RE = new RegExp(String.raw`^\s*projects\s*\.\s*` + TOML_STR + String.raw`\s*\.\s*trust_level\s*=\s*["']([^"']*)["']`)
+const CODEX_HOOK_DOTTED_RE = new RegExp(String.raw`^\s*hooks\s*\.\s*state\s*\.\s*` + TOML_STR + String.raw`\s*\.\s*trusted_hash\s*=`)
+const codexHomeDir = () => process.env.CODEX_HOME || join(process.env.HOME || process.env.USERPROFILE || os.homedir(), '.codex')
+const normCodexPath = v => { const t = String(v).replace(/\\\\/g, '/').replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' || process.platform === 'darwin' ? t.toLowerCase() : t }
+function codexRootCandidates(dir) {
+  const paths = new Set([resolve(dir)])
+  try { paths.add(realpathSync(dir)) } catch { /* keep the given path */ }
+  for (const base of [...paths]) {
+    let d = base
+    for (;;) {
+      if (existsSync(join(d, '.git'))) { paths.add(d); break }
+      const up = dirname(d)
+      if (up === d) break
+      d = up
+    }
+  }
+  return new Set([...paths].map(normCodexPath))
+}
+function codexOnPath() {
+  try { const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['codex'], { encoding: 'utf8', timeout: 5000 }); return r.status === 0 } catch { return false }
+}
+const snakeEvent = e => e.replace(/(?<!^)(?=[A-Z])/g, '_').toLowerCase()
+function codexHookEvents(dir) {
+  let lines
+  try { lines = readFileSync(join(dir, '.codex', 'config.toml'), 'utf8').split(/\r?\n/) } catch { return [] }
+  const events = []
+  for (const line of lines) {
+    const m = /^\s*hooks\s*\.\s*([A-Za-z]+)\s*=/.exec(line)
+    if (m && m[1] !== 'state' && !events.includes(snakeEvent(m[1]))) events.push(snakeEvent(m[1]))
+  }
+  return events
+}
+// -> { enabled, trusted, hooksReviewed, hooksChanged, state } — state: disabled | untrusted | hooks_unreviewed | hooks_changed | ok. enabled: the workspace carries the Codex tool and Codex looks installed or
+// used (so people who never use Codex are not nagged). AW_CODEX_CHECK=off disables it.
+// hooksReviewed (codex-cli 0.172): Codex keeps `[hooks.state."<root>/.codex/config.toml:<event>:<group>:<hook>"]` with a
+// trusted_hash per reviewed hook (snake_case event; 0:0 = the package's one group / one hook). Reviewed = every event
+// the workspace registers has its exact key, and the hook block is the one whose review was recorded (a different
+// `codexHooks` hash in .aw/manifest.json = aw changed the hooks since: review again).
+function codexStatus(dir) {
+  const st = { enabled: false, trusted: false, hooksReviewed: false, hooksChanged: false, state: 'disabled' }
+  if (String(process.env.AW_CODEX_CHECK || '').trim().toLowerCase() === 'off') return st
+  if (!existsSync(join(dir, '.codex', 'config.toml')) || !existsSync(join(dir, 'AGENTS.md'))) return st
+  const home = codexHomeDir()
+  if (!(existsSync(home) || codexOnPath())) return st
+  st.enabled = true
+  st.state = 'untrusted'
+  let lines
+  try { lines = readFileSync(join(home, 'config.toml'), 'utf8').split(/\r?\n/) } catch { return st }
+  const candidates = codexRootCandidates(dir)
+  const names = m => (m[1] !== undefined ? m[1] : m[2])
+  const reviewed = new Set()
+  let section = null
+  for (const line of lines) {
+    let m = CODEX_PROJECT_RE.exec(line)
+    if (m) { section = ['project', normCodexPath(names(m).replace(/\\"/g, '"'))]; continue }
+    m = CODEX_HOOK_STATE_RE.exec(line)
+    if (m) { section = ['hook', normCodexPath(names(m))]; continue }
+    if (/^\s*\[/.test(line)) { section = null; continue }
+    m = CODEX_HOOK_DOTTED_RE.exec(line)
+    if (m) { reviewed.add(normCodexPath(names(m))); continue }
+    m = CODEX_PROJECT_DOTTED_RE.exec(line) // projects."<path>".trust_level = "trusted" (dotted form)
+    if (m) {
+      const name = m[1] !== undefined ? m[1] : m[2]
+      if (m[3] === 'trusted' && candidates.has(normCodexPath(name.replace(/\\"/g, '"')))) st.trusted = true
+      continue
+    }
+    if (section && section[0] === 'project' && candidates.has(section[1])) {
+      const t = /^\s*trust_level\s*=\s*["']([^"']*)["']/.exec(line)
+      if (t && t[1] === 'trusted') st.trusted = true
+    } else if (section && section[0] === 'hook' && /^\s*trusted_hash\s*=\s*["'][^"']+["']/.test(line)) reviewed.add(section[1])
+  }
+  const events = codexHookEvents(dir)
+  st.hooksReviewed = events.every(e => [...candidates].some(c => reviewed.has(`${c}/.codex/config.toml:${e}:0:0`)))
+  if (st.hooksReviewed && events.length) {
+    const recorded = readJsonSafe(join(dir, AW_MANIFEST), {}).codexHooks
+    if (recorded && recorded !== codexHooksHash(dir)) { st.hooksReviewed = false; st.hooksChanged = true } // every key exists, but aw changed the hook block since the recorded review
+  }
+  st.state = !st.trusted ? 'untrusted' : st.hooksReviewed ? 'ok' : st.hooksChanged ? 'hooks_changed' : 'hooks_unreviewed'
+  return st
+}
+// A clear two-step status, printed by init / upgrade / doctor (nothing when Codex is not part of this workspace).
+// -> 'ok' | 'trust' | 'hooks' | null
+function printCodexSetup(dir, th) {
+  const st = codexStatus(dir)
+  if (!st.enabled) return null
+  const T = (a, b) => (th ? a : b)
+  if (st.trusted && st.hooksReviewed) {
+    console.log(T('✅ Codex: trust โฟลเดอร์นี้แล้ว และ hooks ผ่านการ review แล้ว', '✅ Codex: this folder is trusted and its hooks are reviewed'))
+    return 'ok'
+  }
+  console.log(T('\n⚠️  Codex ตั้งค่าไม่ครบ — ถ้าไม่ทำ Codex จะไม่ใช้กฎของ workflow นี้ (ไม่มี error ขึ้น)', '\n⚠️  Codex setup is incomplete — until it is done Codex silently ignores this workflow'))
+  console.log(T(`   1. Trust โฟลเดอร์: ${st.trusted ? 'เสร็จแล้ว ✅' : 'ยังไม่ได้ทำ — Codex ข้าม .codex/config.toml ทั้งไฟล์ (developer_instructions, ตารางโมเดล, hooks, roles)'}`,
+    `   1. Trust the folder: ${st.trusted ? 'done ✅' : 'not done — Codex skips the whole .codex/config.toml (developer_instructions, model table, hooks, roles)'}`))
+  console.log(T(`   2. Review hooks (ครั้งเดียว): ${st.hooksReviewed ? 'เสร็จแล้ว ✅' : st.hooksChanged ? 'aw เปลี่ยน hooks หลัง review ครั้งก่อน — ต้อง review ใหม่ (รัน `aw codex-setup`)' : st.trusted ? 'ยังไม่พบ — hooks ยังไม่ทำงาน' : 'ทำหลังข้อ 1'}`,
+    `   2. Review the hooks (once): ${st.hooksReviewed ? 'done ✅' : st.hooksChanged ? 'aw changed the hooks since your last review — run `aw codex-setup` to review them again' : st.trusted ? 'not detected — the hooks do not run yet' : 'after step 1'}`))
+  console.log(T('   → รัน `aw codex-setup` (ทำข้อ 1 ให้ แล้วบอกขั้นข้อ 2) หรือเอง: `codex exec --trust` ในโฟลเดอร์นี้ แล้วเปิด `codex` หนึ่งครั้งและเลือก "Trust all and continue" (หรือ /hooks)',
+    '   → run `aw codex-setup` (does step 1, then tells you step 2) or by hand: `codex exec --trust` in this folder, then open `codex` once and choose "Trust all and continue" (or /hooks)'))
+  console.log(T('   (กฎรับงานยังไปถึง Codex ผ่าน AGENTS.md เมื่อมันอ่านไฟล์นั้น แต่ developer_instructions และ hooks ต้องรอ trust)', '   (the intake rules still reach Codex through AGENTS.md once it reads that file, but developer_instructions and hooks need the trust)'))
+  return st.trusted ? 'hooks' : 'trust'
+}
+
+// The hooks Codex would ask to review: the `hooks.*` lines of .codex/config.toml. Its hash is stored in
+// .aw/manifest.json (codexHooks) when the review was shown or detected; a later aw upgrade that changes them needs a new review.
+function codexHooksHash(dir) {
+  try {
+    const lines = readFileSync(join(dir, '.codex', 'config.toml'), 'utf8').split(/\r?\n/).filter(l => /^\s*hooks\s*\./.test(l) || /^\s*\[\s*hooks[\s.\]]/.test(l))
+    return lines.length ? sha256(Buffer.from(lines.join('\n'))) : null
+  } catch { return null }
+}
+function recordCodexHooksHash(dir, hash) {
+  if (!hash) return
+  const file = join(dir, AW_MANIFEST)
+  const m = readJsonSafe(file, null)
+  if (!m || typeof m !== 'object' || m.codexHooks === hash) return
+  try { writeFileSync(file, JSON.stringify({ ...m, codexHooks: hash }, null, 2) + '\n') } catch { /* best effort */ }
+}
+// AW_FORCE_TTY=1 is a test hook (a spawned test cannot own a terminal).
+const isInteractive = () => process.env.AW_FORCE_TTY === '1' || (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY))
+
+// Do the setup: `codex exec --trust` (Codex writes its own config) when the folder is not trusted yet, then, with
+// tui, the interactive `codex` so its "Hooks need review" screen appears. Never passes --dangerously-bypass-hook-trust.
+async function performCodexSetup(dir, th, { tui }) {
+  const T = (a, b) => (th ? a : b)
+  const { resolveArgv, scrubApiEnv } = await importEsm(join(OFFICE_SRC, 'lib', 'engines.mjs'))
+  const env = scrubApiEnv(process.env).env
+  let st = codexStatus(dir)
+  if (!st.trusted) {
+    const [file, args] = resolveArgv(['codex', 'exec', '--trust', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', 'Reply with the single word: ok'])
+    const r = spawnSync(file, args, { cwd: dir, encoding: 'utf8', timeout: 180000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
+    if (r.status !== 0) {
+      console.error(T('❌ `codex exec --trust` ไม่สำเร็จ — ลอง login (`codex login`) หรือรันเองในโฟลเดอร์นี้', '❌ `codex exec --trust` failed — try `codex login`, or run it yourself in this folder'))
+      const tail = String(r.stderr || r.stdout || '').trim().split('\n').slice(-3).join('\n')
+      if (tail) console.error(tail)
+      process.exitCode = 1
+      return false
+    }
+    st = codexStatus(dir)
+    console.log(st.trusted ? T('✅ Codex บันทึก trust ของโฟลเดอร์นี้แล้ว', '✅ Codex saved trust for this folder') : T('⚠️  รันสำเร็จ แต่ยังไม่พบ trust ใน config.toml — ตรวจ CODEX_HOME หรือรัน `codex` แล้วยอมรับ trust เอง', '⚠️  It ran, but no trust entry was found in config.toml — check CODEX_HOME, or start `codex` and accept the trust prompt'))
+  }
+  if (tui && !st.hooksReviewed) {
+    console.log(T('\n👉 เลือก "Trust all and continue" แล้วพิมพ์ /quit', "\n👉 Choose 'Trust all and continue', then type /quit"))
+    const [file, args] = resolveArgv(['codex'])
+    spawnSync(file, args, { cwd: dir, stdio: 'inherit', windowsHide: true, env })
+    recordCodexHooksHash(dir, codexHooksHash(dir))
+  }
+  const after = codexStatus(dir)
+  if (after.trusted && after.hooksReviewed) console.log(T('✅ Codex: trust โฟลเดอร์นี้แล้ว และ hooks ผ่านการ review แล้ว', '✅ Codex: this folder is trusted and its hooks are reviewed'))
+  else if (after.trusted && tui) console.log(T('⚠️  trust แล้ว แต่ยังไม่พบการ review hooks — รัน `aw codex-setup` อีกครั้ง (จะเปิด `codex` ให้เลือก "Trust all and continue" หรือ /hooks) ตรวจด้วย `aw doctor`', '⚠️  Trusted, but the hook review was not detected — run `aw codex-setup` again (it opens `codex`; choose "Trust all and continue" or /hooks); check with `aw doctor`'))
+  else if (after.trusted) console.log(T('\nขั้นสุดท้าย (ต้องทำเองครั้งเดียว): รัน `aw codex-setup` บน terminal (เปิด `codex` ให้) → เมื่อขึ้น "Hooks need review" เลือก "Trust all and continue" (หรือพิมพ์ /hooks) แล้วเช็กด้วย `aw doctor`', '\nLast step (you do it once): run `aw codex-setup` in a terminal (it opens `codex`) → at "Hooks need review" choose "Trust all and continue" (or type /hooks), then check with `aw doctor`'))
+  return true
+}
+
+// aw init / aw upgrade: when Codex is part of the workspace, installed, and we have a terminal, ask once (default yes)
+// and run the setup. --yes, no TTY, CI or "no" → never launches anything: the two steps are printed. Nothing is asked
+// when trust and hook review are both detected (then the hook block's hash is recorded in .aw/manifest.json, so a later
+// upgrade that changes the hooks asks again).
+async function codexSetupFlow(dir, th) {
+  const st = codexStatus(dir)
+  if (!st.enabled) return null
+  const canAsk = !flags.yes && !process.env.CI && isInteractive() && codexOnPath()
+  if (st.trusted && st.hooksReviewed) { recordCodexHooksHash(dir, codexHooksHash(dir)); return printCodexSetup(dir, th) }
+  if (!canAsk) return printCodexSetup(dir, th)
+  const T = (a, b) => (th ? a : b)
+  const a = (await ask(T('\nตั้งค่า Codex สำหรับ workspace นี้ตอนนี้เลยไหม? (trust โฟลเดอร์ + review hooks ของ workflow) [Y/n] ', '\nSet up Codex for this workspace now? (trust this folder + review the workflow hooks) [Y/n] '))).trim().toLowerCase()
+  if (a && a !== 'y' && a !== 'yes' && a !== 'ใช่') { printCodexSetup(dir, th); return 'declined' }
+  await performCodexSetup(dir, th, { tui: true })
+  return 'done'
+}
+
+// aw codex-setup [--workspace <dir>] [--yes]: an explicit run. Codex itself writes the trust entry (`codex exec
+// --trust`); aw never edits ~/.codex/config.toml. On a terminal (not --yes) it then opens `codex` for the hook review.
+async function codexSetupCommand() {
+  const dir = findWorkflowDir(flags.workspace || '.')
+  if (!dir) { console.error('❌ Not inside an agents-workflow workspace — run inside one or pass --workspace <dir>'); process.exit(1) }
+  const th = workspaceLang(dir) === 'th'
+  const T = (a, b) => (th ? a : b)
+  // same "enabled" test as codexStatus's workspace half: the Codex tool is part of this workspace (.codex/config.toml + AGENTS.md)
+  if (!existsSync(join(dir, '.codex', 'config.toml')) || !existsSync(join(dir, 'AGENTS.md'))) { console.log(T('workspace นี้ไม่ได้ใช้ Codex (ไม่มี .codex/config.toml หรือ AGENTS.md) — ไม่มีอะไรต้องตั้ง ไม่ได้รัน codex', 'This workspace does not use Codex (no .codex/config.toml or AGENTS.md) — nothing to set up; codex was not run')); return }
+  const { resolveArgv } = await importEsm(join(OFFICE_SRC, 'lib', 'engines.mjs'))
+  let probe
+  try { const [file, args] = resolveArgv(['codex', '--version']); probe = spawnSync(file, args, { encoding: 'utf8', timeout: 10000, windowsHide: true }) } catch { probe = { status: 1 } }
+  if (probe.status !== 0) { console.error(T('❌ ไม่พบคำสั่ง codex — ติดตั้ง Codex CLI ก่อน แล้วรัน aw codex-setup อีกครั้ง', '❌ `codex` was not found — install the Codex CLI, then run aw codex-setup again')); process.exitCode = 1; return }
+  console.log(`📁 ${dir}`)
+  const st = printCodexSetup(dir, th)
+  if (st === 'ok') return
+  const tui = !flags.yes && isInteractive()
+  if (!flags.yes) {
+    const q = tui
+      ? T('\nตั้งค่า Codex ตอนนี้เลยไหม? (`codex exec --trust` หนึ่งครั้ง แล้วเปิด `codex` ให้ review hooks) [y/N] ', '\nSet up Codex now? (`codex exec --trust` once, then `codex` opens for the hook review) [y/N] ')
+      : T('\nให้ Codex บันทึก trust ของโฟลเดอร์นี้ใน ~/.codex/config.toml ตอนนี้? (รัน `codex exec --trust` หนึ่งครั้ง ใช้โควตา Codex เล็กน้อย) [y/N] ', '\nLet Codex save trust for this folder in ~/.codex/config.toml now? (runs `codex exec --trust` once, a tiny Codex request) [y/N] ')
+    const a = (await ask(q)).trim().toLowerCase()
+    if (a !== 'y' && a !== 'yes' && a !== 'ใช่') { console.log(T('ยกเลิก — ไม่ได้เปลี่ยนอะไร', 'Cancelled — nothing was changed')); return }
+  }
+  await performCodexSetup(dir, th, { tui })
+}
+
 async function doctor() {
   const dir = findWorkflowDir(flags.workspace || '.')
   const th = (dir ? workspaceLang(dir) : flags.lang) === 'th'
@@ -2484,6 +2723,7 @@ async function doctor() {
     const free = await portFree(port)
     line(free ? true : null, T(`port ${port} ${free ? 'ว่าง' : 'ถูกใช้อยู่ (office เปิดอยู่แล้ว? หรือใช้ --port 0)'}`, `port ${port} ${free ? 'free' : 'in use (office already running? or use --port 0)'}`))
   }
+  printCodexSetup(dir, th) // a warning, never a failed check: Codex may be intentionally unused here
   console.log(problems ? T(`\n${problems} รายการต้องแก้`, `\n${problems} problem(s) to fix`) : T('\nพร้อมใช้งาน 🐱', '\nAll good 🐱'))
   if (problems) process.exitCode = 1
 }
@@ -2586,6 +2826,7 @@ function showHelp() {
   console.log('    Only when you ask for it: continue the role on the other CLI.')
   console.log('')
   console.log('  aw doctor')
+  console.log('  aw codex-setup [--workspace <dir>] [--yes]   trust this folder for Codex (runs `codex exec --trust`, never edits ~/.codex yourself)')
   console.log('    Check Node, Python, CLI subscription logins, API-key env vars, office wiring.')
   console.log('')
   console.log('  aw help')
@@ -2805,6 +3046,9 @@ if (require.main === module) {
       break
     case 'models':
       modelsCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
+      break
+    case 'codex-setup':
+      codexSetupCommand().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })
       break
     case 'doctor':
       doctor().catch(err => { console.error('❌ Error:', err.message); process.exit(1) })

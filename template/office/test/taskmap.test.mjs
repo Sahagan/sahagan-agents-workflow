@@ -429,8 +429,13 @@ test('the tab: after Handoff, panel + overlay present, scripts loaded in order, 
   assert.ok(html.indexOf('id="tab-handoff"') < html.indexOf('id="tab-taskmap"'), 'Task map comes after Handoff');
   assert.match(html, /id="tab-taskmap" aria-controls="panel-taskmap" aria-selected="false" tabindex="-1"/);
   assert.match(html, /role="tabpanel" id="panel-taskmap" aria-labelledby="tab-taskmap" tabindex="0" hidden/);
-  for (const id of ['tmPanel', 'tmPanelStub', 'tmEx', 'tmExMain', 'tmExSide', 'tmExClose']) assert.match(html, new RegExp(`id="${id}"`), id);
+  for (const id of ['tmPanel', 'tmEx', 'tmExMain', 'tmExSide', 'tmExClose']) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(html, /tmPanelStub/, 'one full-screen mode only: the old "full view over the canvas" stub is gone');
   assert.match(html, /data-i18n="tab\.taskmap"/);
+  // the full-screen view is a modal dialog that lives directly under <body> (above the office AND the right panel)
+  assert.match(html, /<div class="tm-ex" id="tmEx" hidden role="dialog" aria-modal="true" aria-labelledby="tmExT" tabindex="-1">/);
+  assert.ok(html.indexOf('id="tmEx"') > html.indexOf('</main>'), 'tmEx is outside .layout / the stage / the panel');
+  assert.ok(html.indexOf('id="tmEx"') < html.indexOf('<script src="taskmap-core.js">'));
   const order = ['taskmap-core.js', 'taskmap-cal.js', 'taskmap.js', 'taskmap-tl.js', 'app.js'].map((f) => html.indexOf(`<script src="${f}">`));
   assert.ok(order.every((i) => i > 0) && [...order].sort((a, b) => a - b).join() === order.join(), 'script order');
   assert.ok(html.indexOf('mock.js') < html.indexOf('taskmap.js') || true);
@@ -528,12 +533,13 @@ test('status words: short forms exist in th and en; the id is never truncated; t
   const js = fs.readFileSync(path.join(WEB, 'taskmap.js'), 'utf8');
   assert.match(js, /T\(\(ex \? 'tm\.st\.' : 'tm\.stS\.'\) \+ f\.status\)/);
   const css = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+  assert.doesNotMatch(css, /#tmPanel \.tm-node/, 'no compact map any more: the panel is the minimal summary');
   const id = /\.tm-id \{([^}]*)\}/.exec(css)[1];
   assert.match(id, /flex: none/);
   assert.doesNotMatch(id, /ellipsis|overflow: hidden/, 'the task id stays whole');
   const stw = /\.tm-stw \{([^}]*)\}/.exec(css)[1];
   assert.doesNotMatch(stw, /ellipsis/, 'never a half word with …');
-  assert.match(css, /#tmPanel \.tm-node \.tm-stw \{ display: none; \}/, 'compact panel: icon + colour bar + aria-label carry the status');
+  assert.ok(C.GEOM.expanded.NW >= 330, 'the full-screen node is wide enough for "In progress" next to the id, priority and owner');
 });
 test('focus survives the first data render; a click in the full view reveals the selected node', () => {
   const js = fs.readFileSync(path.join(WEB, 'taskmap.js'), 'utf8');
@@ -542,5 +548,140 @@ test('focus survives the first data render; a click in the full view reveals the
   assert.equal((load.match(/keepFocus\(renderAll\)/g) || []).length, 2, 'both renders inside load() keep focus');
   assert.doesNotMatch(load, /\n\s+renderAll\(\);/);
   const setSel = js.slice(js.indexOf('function setSel('), js.indexOf('function toggleTask('));
-  assert.match(setSel, /S\.expanded && id[\s\S]*revealRow\(h, S\.focusKey\)/);
+  assert.match(setSel, /else if \(id\)[\s\S]*revealRow\(h, S\.focusKey\)/);
+  assert.match(setSel, /if \(id && !S\.expanded\) return openFull/, 'a task chosen anywhere outside the full view opens the full view');
+  assert.match(js, /function repaintAll\(\) \{\s*keepFocus\(/, 'the late portrait repaint must not drop keyboard focus');
+});
+
+
+/* ---------------------------------------------------------------- v1.11.1: minimal tab + the ONE full-screen view */
+const mk = (id, o = {}) => task(id, { createdAt: ago(10), updatedAt: ago(1), ...o });
+function minimalFixture() {
+  const tasks = [
+    mk('CORE-1', { status: 'in_progress', priority: 'P1', lane: 'CORE' }),
+    mk('CORE-2', { status: 'pending', priority: 'P0', lane: 'CORE', updatedAt: ago(3) }),
+    mk('CORE-3', { status: 'blocked', priority: 'P2', lane: 'CORE', blockers: ['waiting for legal'] }),
+    mk('CORE-4', { status: 'failed', lane: 'CORE' }),
+    mk('CORE-5', { status: 'completed', completedAt: ago(2), updatedAt: ago(2), lane: 'CORE' }),
+    mk('CORE-6', { status: 'completed', createdAt: ago(40), completedAt: ago(20), updatedAt: ago(20), lane: 'CORE' }),
+    mk('APP-1', { status: 'pending', createdAt: ago(60), updatedAt: ago(30), lane: 'APP' }), // stale, no priority
+    mk('APP-2', { status: 'blocked', priority: 'P1', lane: 'APP', updatedAt: ago(5) }),
+  ];
+  const forest = C.buildForest(tasks);
+  const info = C.analyze(forest, NOW);
+  return { tasks, forest, info };
+}
+test('summary (minimal tab): open / in progress / blocked / done in 7 days / stale / lanes / last activity — never filtered', () => {
+  const { forest, info } = minimalFixture();
+  const s = C.summarize(forest, info, NOW);
+  assert.equal(s.total, 8);
+  assert.equal(s.open, 3, 'open = pending + in_progress (the "Open" filter): CORE-1, CORE-2, APP-1');
+  assert.equal(s.inProgress, 1, 'in progress is part of open');
+  assert.equal(s.blocked, 3, 'blocked + failed: CORE-3, CORE-4, APP-2');
+  assert.equal(s.doneWeek, 1, 'only CORE-5 finished within 7 days; CORE-6 finished 20 days ago');
+  assert.equal(s.done, 2);
+  assert.equal(s.stale, 1, 'APP-1 is open and quiet for 30 days');
+  assert.deepEqual(s.lanes.map((l) => l.key).sort(), ['APP', 'CORE']);
+  const core = s.lanes.find((l) => l.key === 'CORE');
+  assert.deepEqual([core.open, core.blocked, core.total], [2, 2, 6]);
+  assert.ok(info.task.has(s.last.id));
+  assert.equal(s.last.at, Math.max(...[...info.task.values()].map((f) => f.last).filter((x) => x != null)), 'last activity = the newest event of any task');
+  assert.deepEqual(C.summarize(C.buildForest([]), C.analyze(C.buildForest([]), NOW), NOW), { total: 0, open: 0, inProgress: 0, blocked: 0, doneWeek: 0, done: 0, stale: 0, lanes: [], last: null }, 'an empty log');
+});
+test('top open tasks: P0/P1 first, blocked before running before queued, newest activity, then id; failed / done never listed', () => {
+  const { forest, info } = minimalFixture();
+  const all = C.topOpen(forest, info);
+  assert.deepEqual(all.ids, ['CORE-2', 'APP-2', 'CORE-1', 'CORE-3', 'APP-1'], 'P0 queued, P1 blocked, P1 running, P2 blocked, then no priority');
+  assert.equal(all.total, 5);
+  assert.ok(!all.ids.includes('CORE-4') && !all.ids.includes('CORE-5'), 'a failed or finished task is not an "open" task');
+  const two = C.topOpen(forest, info, 2);
+  assert.deepEqual(two.ids, ['CORE-2', 'APP-2']);
+  assert.equal(two.total, 5, 'total keeps counting what is not shown (the "N more" button)');
+  assert.deepEqual(C.topOpen(forest, info, 0).ids, []);
+  // tie-break: same priority + status → the one touched last first, then the id
+  const t = [mk('X-2', { status: 'pending', priority: 'P1', updatedAt: ago(4) }), mk('X-1', { status: 'pending', priority: 'P1', updatedAt: ago(4) }), mk('X-3', { status: 'pending', priority: 'P1', updatedAt: ago(1) })];
+  const f2 = C.buildForest(t);
+  assert.deepEqual(C.topOpen(f2, C.analyze(f2, NOW)).ids, ['X-3', 'X-1', 'X-2']);
+});
+test('minimal tab: no filter bar, no map — counts, top-open list, lanes and one Expand button; every control opens the full-screen view', () => {
+  const js = read('taskmap.js');
+  const sum = js.slice(js.indexOf('function topRowHTML('), js.indexOf('function renderSummary('));
+  for (const banned of ['tm-bars', 'data-f=', 'data-slot="q"', 'type="search"', 'tm-canvas', 'tm-svg', 'data-v=', 'data-prio', 'data-act="date"', 'tm-lanes']) assert.ok(!sum.includes(banned), 'the minimal tab must not contain ' + banned);
+  for (const need of ['class="tm-cards"', 'data-card="${k}"', 'class="tm-expand-big" data-act="expand"', 'data-open-task', 'data-sumlane', 'class="tm-lastact"', 'C.summarize(', 'C.topOpen(']) assert.ok(sum.includes(need), 'missing ' + need);
+  assert.match(sum, /portrait\(w\.role\)/);
+  assert.match(js, /function renderHost\(h\) \{\s*if \(!h\.expanded\) return renderSummary\(h\);/, 'the panel host only ever renders the summary');
+  assert.match(js, /const TOP_N = 6;/);
+  // the controls hand over to the full-screen view (a task opens focused on that task with its detail)
+  const click = js.slice(js.indexOf('function onClick(e)'), js.indexOf('let qTimer'));
+  assert.match(click, /\[data-open-task\][\s\S]*openFull\(\{ sel: ot\.dataset\.openTask/);
+  assert.match(click, /\[data-card\][\s\S]*openFull\(/);
+  assert.match(click, /\[data-sumlane\][\s\S]*openFull\(/);
+  assert.match(click, /a === 'expand'\) return openFull/);
+  const css = read('style.css');
+  assert.match(css, /\.tm-expand-big \{[^}]*background: var\(--gold\)/, 'the pixel Expand button is the prominent one');
+  assert.match(css, /\.tm-trow\[data-status="blocked"\] \{[^}]*--st-waiting/, 'blocked rows are highlighted');
+  const { DICT } = require(path.join(WEB, 'i18n.js'));
+  for (const lang of ['th', 'en']) for (const k of ['tm.expandBig', 'tm.card.open', 'tm.card.prog', 'tm.card.blocked', 'tm.card.done', 'tm.top.title', 'tm.top.none', 'tm.top.more', 'tm.lanes.title', 'tm.lastAct', 'tm.mz.in', 'tm.mz.out', 'tm.mz.reset', 'tm.sheetAria']) assert.ok(DICT[lang][k], `${lang}:${k}`);
+});
+test('full-screen view: ONE mode — a modal dialog with focus trap, inert background, Esc / close, focus restored, remembered filters', () => {
+  const js = read('taskmap.js');
+  const css = read('style.css');
+  // the old "over the canvas" path is gone
+  for (const gone of ['placeEx', 'renderStub', 'tmPanelStub', 'S.detail', 'tm.exStub']) assert.ok(!js.includes(gone), 'removed: ' + gone);
+  assert.doesNotMatch(css, /\.tm-panel-stub|--tm-top|\.tm-ex \{ position: absolute/);
+  assert.match(css, /\.tm-ex \{ position: fixed; inset: 0; z-index: 80;/, 'covers the whole browser window');
+  assert.match(css, /\.cal-pop \{ position: fixed; z-index: 90;/, 'the date popover stays above the full-screen view');
+  // focus trap + inert + restore
+  assert.match(js, /function trapTab\(e\)/);
+  assert.match(js, /if \(e\.key === 'Tab'\) return trapTab\(e\);/);
+  assert.match(js, /document\.addEventListener\('focusin', onFocusIn\)/);
+  assert.match(js, /n\.inert = true/);
+  assert.match(js, /function lockPage\(on\)/);
+  const set = js.slice(js.indexOf('function setExpanded(on)'), js.indexOf('function setMapZoom('));
+  assert.match(set, /lockPage\(on\)/);
+  assert.match(set, /opener/, 'focus goes back to the control that opened it');
+  assert.match(set, /#tmPanel \[data-act="expand"\]/, '…or the Expand button when that control is gone');
+  const key = js.slice(js.indexOf('function onKeydown(e)'), js.indexOf('/* ================================================================ drag to pan'));
+  assert.match(key, /e\.key === 'Escape'[\s\S]*setExpanded\(false\)/);
+  assert.match(key, /e\.shiftKey && PAN_KEYS\[e\.key\]/, 'Shift + arrows pan the map / timeline from the keyboard');
+  assert.match(key, /MZOOMS/, '+ / − / 0 zoom the map');
+  // every filter is there in the full view
+  const skel = js.slice(js.indexOf('function skeleton(h)'), js.indexOf('/* ---------------- toolbar sync'));
+  for (const need of ['type="search"', 'data-f="${k}"', 'data-act="date"', 'data-act="stale"', 'data-act="mine"', 'data-slot="lanes"', 'data-prio="${p}"', 'data-v="map"', 'data-v="list"', 'data-v="timeline"', 'data-mz="out"', 'data-mz="in"', 'data-slot="zoom"']) assert.ok(skel.includes(need), 'full-screen toolbar: ' + need);
+  // the last view + filters + zoom are remembered
+  const save = js.slice(js.indexOf('function saveState()'), js.indexOf('function loadState()'));
+  for (const f of ['v: S.view', 'z: S.zoom', 'mz: S.mz', 's: S.status', 'q: S.q', 'm: S.mine', 'st: S.stale', 'p: [...S.prio]', 'r: S.range', 'l: [...S.lanes]']) assert.ok(save.includes(f), 'persisted: ' + f);
+  assert.match(js, /function filtersChanged\(\) \{\s*saveState\(\);/);
+  // opening from a task makes sure it is visible (unfold ancestors, drop a filter that hides it)
+  assert.match(js, /function showTask\(id\)/);
+  // reduced motion: no entry animation, no inertia
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{ \.tm-ex:not\(\[hidden\]\) \{ animation/);
+  assert.match(js, /prefers-reduced-motion: reduce/);
+});
+test('drag to pan: one pointer-events handler shared by Map and Timeline (5px threshold, click swallowed after a drag, inertia, touch scrolls natively)', () => {
+  const js = read('taskmap.js');
+  const pan = js.slice(js.indexOf('function attachPan('), js.indexOf('/* ================================================================ shared helpers for the timeline file'));
+  for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) assert.ok(pan.includes(`'${ev}'`), ev);
+  assert.match(pan, /setPointerCapture/);
+  assert.match(pan, /< 5\) return/, 'a press is only a drag after 5px');
+  assert.match(pan, /e\.pointerType === 'touch'\) return/, 'a finger keeps the browser\'s own overflow scrolling');
+  assert.match(pan, /click', \(e\) => \{ if \(swallow\)/, 'the click that ends a drag does not select a node');
+  assert.match(pan, /reduceMotion\(\)/, 'no inertia when the user prefers reduced motion');
+  assert.match(pan, /classList\.add\('panning'\)/);
+  assert.match(js, /attachPan\(h\.canvas, '\.tm-tog,\.tm-stubnode'\)/, 'the Map uses it');
+  assert.match(read('taskmap-tl.js'), /UI\.attachPan\(h\.canvas/, 'the Timeline uses the same one');
+  assert.doesNotMatch(read('taskmap-tl.js'), /setPointerCapture/, 'no second copy of the drag code');
+  assert.match(read('style.css'), /\.tm-canvas \{[^}]*cursor: grab/);
+  assert.match(read('style.css'), /\.tl-wrap \{ cursor: grab; \}/);
+  // map zoom: the zoom steps are pure data, 100% is one of them
+  assert.ok(C.MZOOMS.includes(1) && C.MZOOMS.every((z, i, a) => !i || z > a[i - 1]));
+});
+test('mock + hooks: ?tmFull=1 opens the full-screen view and ?sel=<id> focuses a task (screenshots / QA)', () => {
+  const js = read('taskmap.js');
+  assert.match(js, /qs\.get\('tmfull'\) === '1' \|\| qs\.get\('tmFull'\) === '1'/);
+  assert.match(js, /qs\.get\('sel'\) \|\| qs\.get\('tmsel'\)/);
+  assert.match(js, /k === 'sel'/, '`sel` alone is enough to run the hooks');
+  const shoot = fs.readFileSync(path.join(WEB, '..', 'tools', 'world', 'shoot-taskmap.mjs'), 'utf8');
+  for (const name of ['compact-minimal-th-dark', 'compact-minimal-en-light', 'full-map-en-dark', 'full-map-en-light', 'full-timeline-year-en-dark', 'full-calendar-en-dark', 'full-detail-handover-th-dark']) assert.ok(shoot.includes(`'${name}'`), name);
+  assert.ok((shoot.match(/world=hm/g) || []).length >= 1 && /scene=crowd&world=hm/.test(shoot));
 });

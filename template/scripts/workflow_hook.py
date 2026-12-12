@@ -11,6 +11,8 @@ SessionStart (startup / resume / clear / compact / fork): role reminder, the int
   at most workflowGuard.maxOpenTasks) and the audit finding counts.
 UserPromptSubmit: one line asking to attach the ask to a task first; a second line to run `task_log.py audit` every
   workflowGuard.auditEveryPrompts prompts or whenever the audit has stale / missing-field findings.
+  SessionStart also records the session's start time in .aw/state/sessions.json (gitignored, pruned) — the marker that
+  `task_log.py touched --since-session-start` reads (session-end uses it to pick the tasks that need a session_end row).
 Task-log events for delegation (office-independent; one event per runId, so replays and the office never double up):
   Codex  every hook event with a Codex transcript_path replays that rollout (scripts/codex_tasklog.py): spawn_agent
          with `Task: [taskId]` → assign / agent_result / handover, engine codex.
@@ -51,16 +53,17 @@ TEXT = {
         "recover": "หลัง compaction/resume: ทำขั้นกู้บริบทใน WORKFLOW.md (อ่าน entrypoint, context/session-state.json, task log) ก่อนทำงานต่อ",
         "intake": [
             "รับงาน (ทุกข้อความของเจ้าของที่สั่งงาน ก่อนลงมือ) — WORKFLOW.md#รับงานจากเจ้าของ:",
-            "1. งานใหม่หรือส่วนของงานเดิม: `task_log.py latest --open` + `task_log.py find \"<คำ>\"`",
+            "1. งานใหม่หรือส่วนของงานเดิม: `task_log.py brief --open` + `task_log.py find \"<คำ>\"` (`latest` เฉพาะงานที่จะทำ)",
             "2. lane (ส่วนนำหน้า taskId ก่อนตัวเลข เช่น PILOT-APP-12 → PILOT-APP) · parentTaskId/dependsOn/relatedTaskIds · acceptance (done คืออะไร)",
             "3. priority P0–P3 (P0 ด่วนสุด) แล้ว append ทันทีด้วย createdBy:\"owner\" ก่อนเริ่มงาน",
             "4. ขาดข้อมูลจำเป็น → ถามเจ้าของหนึ่งคำถาม บันทึก status pending + blockers [\"ถามเจ้าของ: …\"] แล้วทำงานอื่นต่อ",
             "5. หลายคำขอในข้อความเดียว = หนึ่ง task ต่อคำขอ; คำขอกลางงาน = task ใหม่หรืออัปเดต task เดิม (ระบุให้ชัด)",
         ],
-        "open": "งานค้าง {n} งาน (แสดง {shown}, P0/P1 ก่อน):",
+        "open": "งานค้าง {n} งาน (แสดง {shown}; id · priority · status · title · ผู้ทำล่าสุด · idle · blk:จำนวน blockers · ?owner = รอคำตอบเจ้าของ; รายละเอียดเต็มของงานที่จะทำ: `task_log.py latest --open`):",
         "none": "งานค้าง: ไม่มี",
         "audit": "audit: {total} รายการ ({detail}) → รัน `python3 scripts/task_log.py audit` แล้วแก้",
         "audit_ok": "audit: ไม่มี finding",
+        "codex": "Codex setup: {detail} — รัน `aw codex-setup` (Codex จะไม่ใช้ .codex/config.toml ของ workspace นี้จนกว่าจะ trust)",
         "remind": "[workflow] ถ้าข้อความนี้สั่งงาน: ผูกกับ task ใน task log ก่อนลงมือ (งานใหม่ → append พร้อม createdBy \"owner\" + priority; ส่วนของงานเดิม → taskId เดิม) ข้อมูลจำเป็นขาด → ถามเจ้าของหนึ่งคำถามและบันทึกเป็น pending",
         "remind_audit": "[workflow] {why}: รัน `python3 scripts/task_log.py audit` แล้วแก้ findings ก่อนทำต่อ",
         "why_count": "ครบ {n} prompt",
@@ -72,16 +75,17 @@ TEXT = {
         "recover": "After compaction/resume: do the context-recovery step in WORKFLOW.md (entrypoint, context/session-state.json, task log) before continuing.",
         "intake": [
             "Task intake (every owner message that asks for work, before starting) — WORKFLOW.md task intake:",
-            "1. New task or part of an existing one: `task_log.py latest --open` + `task_log.py find \"<words>\"`",
+            "1. New task or part of an existing one: `task_log.py brief --open` + `task_log.py find \"<words>\"` (`latest` only for the tasks you will work on)",
             "2. lane (the taskId prefix before the first number, PILOT-APP-12 → PILOT-APP) · parentTaskId/dependsOn/relatedTaskIds · acceptance (what done means)",
             "3. priority P0–P3 (P0 most urgent), then append at once with createdBy:\"owner\" before working",
             "4. A required field is unclear → ask the owner one question, record status pending + blockers [\"ask owner: …\"], carry on with other work",
             "5. Several asks in one message = one task each; a mid-task ask = a new task or an update of the current one (say which)",
         ],
-        "open": "Open tasks: {n} (showing {shown}, P0/P1 first):",
+        "open": "Open tasks: {n} (showing {shown}; id · priority · status · title · last actor · idle · blk:N blockers · ?owner = waiting on the owner; full rows of the tasks you will work on: `task_log.py latest --open`):",
         "none": "Open tasks: none",
         "audit": "audit: {total} finding(s) ({detail}) → run `python3 scripts/task_log.py audit` and fix them",
         "audit_ok": "audit: no findings",
+        "codex": "Codex setup: {detail} — run `aw codex-setup` (Codex ignores this workspace's .codex/config.toml until it is trusted)",
         "remind": "[workflow] If this message asks for work: attach it to a task in the task log before working (new → append with createdBy \"owner\" + priority; part of an existing task → its taskId). A required field is missing → ask the owner one question and record it as pending.",
         "remind_audit": "[workflow] {why}: run `python3 scripts/task_log.py audit` and fix the findings before continuing",
         "why_count": "{n} prompts since the last check",
@@ -130,16 +134,13 @@ def is_leaf(payload, environ):
 
 
 def read_state(root, stale_days):
-    """(open tasks sorted P0 first then most recent, audit report); an unreadable log → ([], report with error)."""
+    """(open-task brief entries — `task_log.py brief --open` order: P0 → P3, blocked first, most recent —, audit report);
+    an unreadable log → ([], report with error)."""
     try:
         rows = task_log.read_rows_at(root / "projects" / "task-log.jsonl")
     except (OSError, ValueError) as exc:
         return [], {"total": 0, "counts": {}, "findings": [], "error": str(exc)[:160]}
-    latest = task_log.merge_latest(rows)
-    activity = task_log.last_activity(rows)
-    open_tasks = [record for record in latest.values() if record.get("status") in task_log.OPEN_STATUSES]
-    open_tasks.sort(key=lambda r: (task_log.priority_rank(r), -(activity[r["taskId"]].timestamp() if r["taskId"] in activity else 0)))
-    return open_tasks, task_log.audit_report(task_log.audit_rows(rows, stale_days=stale_days))
+    return task_log.brief_entries(rows), task_log.audit_report(task_log.audit_rows(rows, stale_days=stale_days))
 
 
 def count_detail(report):
@@ -151,6 +152,9 @@ def session_start(payload, root, environ):
     text = TEXT[lang]
     settings = guard_settings(root)
     source = str(payload.get("source") or "startup")
+    session_id = payload.get("session_id") or environ.get("CODEX_THREAD_ID") or environ.get("CLAUDE_CODE_SESSION_ID")
+    # start marker for `task_log.py touched --since-session-start` (first start per session id wins: compaction keeps it)
+    task_log.record_session_start(root, session_id, "codex" if is_codex(payload) or environ.get("CODEX_THREAD_ID") else "claude", source)
     open_tasks, report = read_state(root, settings["staleDays"])
     lines = [text["head"].format(source=source, root=root), text["role"]]
     if source in ("compact", "resume", "clear", "fork"):
@@ -159,9 +163,7 @@ def session_start(payload, root, environ):
     shown = open_tasks[: settings["maxOpenTasks"]]
     if open_tasks:
         lines.append(text["open"].format(n=len(open_tasks), shown=len(shown)))
-        for record in shown:
-            title = task_log.task_title(record)[:80]
-            lines.append(f"- {record['taskId']} · {record.get('priority') or '—'} · {record.get('status')} · {title}")
+        lines.extend(task_log.brief_line(entry) for entry in shown)
     else:
         lines.append(text["none"])
     if report.get("error"):
@@ -170,6 +172,13 @@ def session_start(payload, root, environ):
         lines.append(text["audit"].format(total=report["total"], detail=count_detail(report)))
     else:
         lines.append(text["audit_ok"])
+    if not environ.get("CODEX_THREAD_ID"):  # a running Codex session already has its hooks → trusted and reviewed
+        try:
+            codex = task_log.codex_findings(root, environ)
+        except Exception:  # never let the setup hint break a session start
+            codex = []
+        if codex:
+            lines.append(text["codex"].format(detail=", ".join(f["kind"] for f in codex)))
     return "\n".join(lines)
 
 

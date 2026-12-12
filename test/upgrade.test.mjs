@@ -197,7 +197,7 @@ test('legacy workspace without a base (no .aw, no git): prefixed marker block ke
   try {
     fs.rmSync(w.file('.aw'), { recursive: true, force: true });
     fs.rmSync(w.file('.git'), { recursive: true, force: true });
-    // the form atlas-style workspaces already use: `---`, a blank line, a prefixed marker, a blank line
+    // the form prefixed-marker style workspaces already use: `---`, a blank line, a prefixed marker, a blank line
     const block = '\n---\n\n<!-- my-team local additions — restored by hand -->\n\nRULE-PREFIXED\n';
     const strip = (t) => t.slice(0, t.lastIndexOf('\n---\n\n<!-- local additions')) + '\n';
     fs.writeFileSync(w.file('interconnect/coordination.md'), strip(w.rd('interconnect/coordination.md')) + block);
@@ -616,7 +616,7 @@ test('the upgrade commit holds only what aw changed: staged and untracked user w
     const up = w.upgrade();
     assert.equal(up.status, 0, up.stderr);
     assert.notEqual(w.git('rev-parse', 'HEAD').stdout.trim(), head, 'committed');
-    const files = w.git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n');
+    const files = w.git('show', '--name-only', '--relative', '--format=', 'HEAD').stdout.trim().split('\n');
     assert.ok(files.includes('persona/qa-lead.md'));
     assert.ok(!files.includes('PROJECT.md') && !files.includes('notes-untracked.md'), files.join(','));
     const status = w.git('status', '--porcelain').stdout;
@@ -871,4 +871,64 @@ test('task-log backfill falls through a broken python3 to python', { skip: (!HAV
     assert.equal(dry.status, 0, dry.stderr);
     assert.match(dry.stdout, /task log: 1 legacy task\(s\) would be backfilled/);
   } finally { cleanup(w.parent); }
+});
+
+// 1.11.1: a path inside a submodule / gitlink never fails the scoped commit, and a skill folder that is its own repo
+// is never written into.
+const SUB = ['-c', 'protocol.file.allow=always'];
+function submoduleAdd(w, repo, rel) {
+  const r = spawnSync('git', [...SUB, 'submodule', 'add', '-q', repo, rel], { cwd: w.wf, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } });
+  assert.equal(r.status, 0, r.stderr);
+}
+test('upgrade commit: a changed package file inside a submodule is left out of the commit, the rest is committed (no pathspec error)', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const w = workspace('en');
+  const repos = skillRepos();
+  try {
+    // .claude/skills/session-start becomes a real submodule whose content is today's package file
+    const subRepo = path.join(repos.root, 'session-start-sub');
+    fs.mkdirSync(subRepo);
+    fs.writeFileSync(path.join(subRepo, 'SKILL.md'), w.rd('.claude/skills/session-start/SKILL.md'));
+    const g = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env: { ...process.env, ...GIT_ENV } });
+    g(subRepo, 'init', '-q'); g(subRepo, 'add', '-A'); g(subRepo, 'commit', '-qm', 'v1');
+    assert.equal(w.git('rm', '-rq', '.claude/skills/session-start').status, 0);
+    fs.rmSync(w.file('.claude/skills/session-start'), { recursive: true, force: true });
+    submoduleAdd(w, subRepo, '.claude/skills/session-start');
+    assert.equal(w.git('commit', '-qm', 'submodule').status, 0);
+    assert.match(w.git('ls-files', '-s', '.claude/skills/session-start').stdout, /^160000 /);
+    // the package changed both a file inside the submodule and a normal file
+    w.rewind('.claude/skills/session-start/SKILL.md', (t) => t.replace(/\n$/, '\nold line\n'));
+    w.rewind('persona/dev-lead.md', (t) => t.replace(/^.*\n/m, '').replace(/^# .*\n/m, '# Dev Lead\n'));
+    w.git('add', '-A'); w.git('commit', '-qm', 'previous package state');
+    const head = w.git('rev-parse', 'HEAD').stdout.trim();
+    const r = w.upgrade();
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.doesNotMatch(r.stdout, /Not committed/);
+    assert.match(r.stdout, /inside a submodule \/ separate repository \(\.claude\/skills\/session-start\)/);
+    assert.notEqual(w.git('rev-parse', 'HEAD').stdout.trim(), head, 'a commit was made');
+    const files = w.git('show', '--name-only', '--relative', '--format=', 'HEAD').stdout.split('\n');
+    assert.ok(files.includes('persona/dev-lead.md'), files.join(','));
+    assert.ok(!files.some((f) => f.startsWith('.claude/skills/session-start/')), files.join(','));
+  } finally { cleanup(w.parent); cleanup(repos.root); }
+});
+
+test('skills: a skill folder that is a submodule is never written into (message, record kept); the other skills refresh and commit', { skip: !HAVE_GIT && 'git missing' }, () => {
+  const repos = skillRepos();
+  const w = workspace('en');
+  try {
+    submoduleAdd(w, repos.uiux, '.agents/skills/ui-ux-pro-max');
+    assert.equal(w.git('commit', '-qm', 'skill submodule').status, 0);
+    repos.commit(repos.uiux, (d) => fs.writeFileSync(path.join(d, 'SKILL.md'), 'uiux v2\n'));
+    w.rewind('persona/dev-lead.md', (t) => t.replace(/^.*\n/m, '').replace(/^# .*\n/m, '# Dev Lead\n'));
+    w.git('add', '-A'); w.git('commit', '-qm', 'previous package state');
+    const r = aw(['upgrade', w.wf, '--lang', 'en', '--yes', '--tool', 'both', '--no-office', '--no-self-update'], w.parent, repos.env);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /submodule \/ separate repo — left untouched/);
+    assert.doesNotMatch(r.stdout, /Not committed/);
+    assert.equal(w.rd('.agents/skills/ui-ux-pro-max/SKILL.md'), 'uiux v1\n', 'the submodule checkout is untouched');
+    assert.equal(w.git('-C', '.agents/skills/ui-ux-pro-max', 'status', '--porcelain').stdout, '');
+    assert.equal(w.rd('.claude/skills/ui-ux-pro-max/SKILL.md'), 'uiux v2\n', 'the regular tree still refreshes');
+    assert.ok(w.git('ls-files', '.claude/skills/planning-and-task-breakdown').stdout.includes('SKILL.md'));
+    assert.ok(!JSON.parse(w.rd('.aw/skills.json')).dirs['.agents/skills/ui-ux-pro-max'], 'nothing recorded for the submodule');
+    assert.ok(w.git('show', '--name-only', '--relative', '--format=', 'HEAD').stdout.includes('persona/dev-lead.md'));
+  } finally { cleanup(w.parent); cleanup(repos.root); }
 });

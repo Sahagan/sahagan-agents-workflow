@@ -4,43 +4,44 @@
  *   node tools/world/shoot-taskmap.mjs <outDir> perf        # render timing at 600 tasks (map / list / timeline / scroll)
  *
  * Every shot opens ?mock=1&tab=taskmap&tmNow=2026-12-12T12:00 (a pinned clock → the same picture every time), sets up
- * the view with the page's own test hooks (tm* query params) and saves a PNG of the whole window. Page errors are
+ * the view with the page's own test hooks (tmFull=1 opens the full-screen view, sel=<id> selects a task, tm* params) and saves a PNG of the whole window. Page errors are
  * collected (Runtime.exceptionThrown) and printed — a shot with a console error is a failed shot. */
 import path from 'node:path';
 import fs from 'node:fs';
 import { openPage, saveDataUrl, sleep } from './cdp-page.mjs';
 
-const outDir = path.resolve(process.argv[2] || 'tools/sprites/world/v19/review11');
+const outDir = path.resolve(process.argv[2] || 'tools/sprites/world/v19/review12');
 const which = (process.argv[3] || 'all').split(',');
 fs.mkdirSync(outDir, { recursive: true });
 const NOW = 'tmNow=2026-12-12T12:00';
-const base = (lang, theme, extra) => `?mock=1&tab=taskmap&${NOW}&lang=${lang}&theme=${theme}${extra ? '&' + extra : ''}`;
+const base = (lang, theme, extra) => `?mock=1&scene=crowd&world=hm&tab=taskmap&${NOW}&lang=${lang}&theme=${theme}${extra ? '&' + extra : ''}`;
 
+const FW = 1840;
+const FH = 920;
 const SHOTS = {
-  'compact-map-th-dark': { q: base('th', 'dark', 'tmsel=CORE-21c'), w: 1440, h: 900 },
-  'compact-map-en-light': { q: base('en', 'light', 'tmsel=CORE-21c'), w: 1440, h: 900 },
-  'compact-detail-handover-th-dark': { q: base('th', 'dark', 'tmsel=CORE-21c&tmdetail=1'), w: 1440, h: 1500 },
-  'compact-detail-longrunning-en-dark': { q: base('en', 'dark', 'tmsel=CORE-05c&tmdetail=1'), w: 1440, h: 1500 },
-  'priority-filter-full-en-dark': { q: base('en', 'dark', 'tmfull=1&tmprio=P0,P1&tmsel=CORE-21'), w: 1840, h: 920 },
-  'compact-list-th-dark': { q: base('th', 'dark', 'tmview=list&tmsel=APP-10c'), w: 1440, h: 900 },
-  'compact-lanes-th-light': { q: base('th', 'light', 'tmlane=CORE,APP'), w: 1440, h: 900 },
-  'full-map-th-dark': { q: base('th', 'dark', 'tmfull=1&tmsel=CORE-15b'), w: 1840, h: 920 },
-  'full-map-en-light': { q: base('en', 'light', 'tmfull=1&tmsel=CORE-05c'), w: 1840, h: 920 },
-  'full-timeline-month-th-dark': { q: base('th', 'dark', 'tmfull=1&tmview=timeline&tmzoom=month&tmsel=CORE-15b&tmlane=CORE'), w: 1840, h: 920 },
-  'full-timeline-year-en-dark': { q: base('en', 'dark', 'tmfull=1&tmview=timeline&tmzoom=year&tmsel=CORE-05c'), w: 1840, h: 920 },
-  'full-timeline-year-th-light': { q: base('th', 'light', 'tmfull=1&tmview=timeline&tmzoom=year&tmsel=APP-10d'), w: 1840, h: 920 },
-  'compact-timeline-quarter-th-dark': { q: base('th', 'dark', 'tmview=timeline&tmzoom=quarter'), w: 1440, h: 900 },
-  'compact-timeline-week-en-dark': { q: base('en', 'dark', 'tmview=timeline&tmzoom=week&tmrange=2026-12-05..2026-12-12'), w: 1440, h: 900 },
-  'calendar-range-th-dark': { q: base('th', 'dark', 'tmrange=2026-09-01..2026-11-30&tmcal=1'), w: 1440, h: 900 },
-  'calendar-range-en-light': { q: base('en', 'light', 'tmrange=2026-09-01..2026-11-30&tmcal=1'), w: 1440, h: 900 },
-  'calendar-months-th-dark': { q: base('th', 'dark', 'tmcal=1'), w: 1440, h: 900, after: `document.querySelector('.cal-title').click()` },
-  'filtered-range-full-th-dark': { q: base('th', 'dark', 'tmfull=1&tmrange=2026-01-01..2026-03-31'), w: 1840, h: 920 },
-  'states-empty-th-dark': { q: base('th', 'dark', 'tmState=empty'), w: 1440, h: 700 },
-  'states-error-en-light': { q: base('en', 'light', 'tmState=error'), w: 1440, h: 700 },
-  'states-loading-th-dark': { q: base('th', 'dark', 'tmState=loading'), w: 1440, h: 700 },
-  'tablet-th-light': { q: base('th', 'light', 'tmsel=CORE-21c'), w: 768, h: 1100, after: `document.getElementById('panel-taskmap').scrollIntoView()` },
-  'phone-full-th-dark': { q: base('th', 'dark', 'tmfull=1&tmview=timeline&tmzoom=quarter'), w: 390, h: 844 },
-  'phone-th-dark': { q: base('th', 'dark', 'tmview=list'), w: 390, h: 900, after: `document.getElementById('panel-taskmap').scrollIntoView()` },
+  // the MINIMAL tab in the right panel (counts · top open · lanes · Expand)
+  'compact-minimal-th-dark': { q: base('th', 'dark'), w: 1440, h: 900 },
+  'compact-minimal-en-light': { q: base('en', 'light'), w: 1440, h: 900 },
+  'compact-minimal-states-en-dark': { q: base('en', 'dark', 'tmState=empty'), w: 1440, h: 700 },
+  'compact-minimal-loading-th-dark': { q: base('th', 'dark', 'tmState=loading'), w: 1440, h: 700 },
+  'compact-minimal-error-en-light': { q: base('en', 'light', 'tmState=error'), w: 1440, h: 700 },
+  // the ONE full-screen view (whole window)
+  'full-map-en-dark': { q: base('en', 'dark', 'tmFull=1&sel=CORE-15b'), w: FW, h: FH },
+  'full-map-en-light': { q: base('en', 'light', 'tmFull=1&sel=CORE-05c'), w: FW, h: FH },
+  'full-map-th-dark': { q: base('th', 'dark', 'tmFull=1&sel=CORE-15b'), w: FW, h: FH },
+  'full-map-zoom60-en-dark': { q: base('en', 'dark', 'tmFull=1&tmz=0.6'), w: FW, h: FH },
+  'full-timeline-year-en-dark': { q: base('en', 'dark', 'tmFull=1&tmview=timeline&tmzoom=year&sel=CORE-05c'), w: FW, h: FH },
+  'full-timeline-month-th-dark': { q: base('th', 'dark', 'tmFull=1&tmview=timeline&tmzoom=month&sel=CORE-15b&tmlane=CORE'), w: FW, h: FH },
+  'full-list-th-light': { q: base('th', 'light', 'tmFull=1&tmview=list&sel=APP-10c'), w: FW, h: FH },
+  'full-calendar-en-dark': { q: base('en', 'dark', 'tmFull=1&tmrange=2026-09-01..2026-11-30&tmcal=1'), w: FW, h: FH },
+  'full-calendar-th-light': { q: base('th', 'light', 'tmFull=1&tmcal=1'), w: FW, h: FH, after: `document.querySelector('.cal-title').click()` },
+  'full-detail-handover-th-dark': { q: base('th', 'dark', 'tmFull=1&sel=CORE-21c'), w: FW, h: FH },
+  'full-detail-longrunning-en-light': { q: base('en', 'light', 'tmFull=1&sel=CORE-05c'), w: FW, h: FH },
+  'full-priority-filter-en-dark': { q: base('en', 'dark', 'tmFull=1&tmprio=P0,P1&sel=CORE-21'), w: FW, h: FH },
+  'full-filtered-range-th-dark': { q: base('th', 'dark', 'tmFull=1&tmrange=2026-01-01..2026-03-31'), w: FW, h: FH },
+  'full-tablet-th-light': { q: base('th', 'light', 'tmFull=1&sel=CORE-21c'), w: 768, h: 1100 },
+  'full-phone-th-dark': { q: base('th', 'dark', 'tmFull=1&tmview=timeline&tmzoom=quarter'), w: 390, h: 844 },
+  'phone-minimal-th-dark': { q: base('th', 'dark'), w: 390, h: 900, after: `document.getElementById('panel-taskmap').scrollIntoView()` },
 };
 
 async function errorsOf(p) {

@@ -1,9 +1,12 @@
 /* Agent Office — the "แผนที่งาน / Task map" tab (v1.11 Task map). READ-ONLY: it only GETs /api/tasks (token header, same as
  * the other panels) and re-reads when the server's `tasks` SSE ping arrives (or every 30 s while the tab is open).
  *
- * One component, three modes: Compact (in the 420px panel), Full view (an overlay on the office stage with the detail
- * sheet docked on the right; the panel stays usable) and — inside either — three views: Map (a tidy tree per lane),
- * List (an indented outline: the screen-reader / phone friendly one) and Timeline (a Gantt, web/taskmap-tl.js).
+ * Two surfaces, one model. The tab in the right panel is MINIMAL: counts, the top open tasks, the lanes and one
+ * prominent "Expand" button — no filters, no map. "Expand" (or a click on a task / a count) opens the ONE full-screen
+ * view: a modal workspace over the whole browser window (role=dialog, aria-modal, focus trapped, Esc / close returns
+ * to the office with focus restored) with every filter, a detail side sheet and three views: Map (a tidy tree per
+ * lane; drag to pan, zoom buttons), List (an indented outline: the screen-reader / phone friendly one) and Timeline
+ * (a Gantt, web/taskmap-tl.js; drag to pan). The last view / filters / zoom are remembered in localStorage.
  *
  * Long-running work: every task shows its span + a human duration, open tasks show "open for …", an open task with no
  * event for > 14 days is marked "stale", and an OPEN task is never auto-collapsed however old. Many unrelated trees:
@@ -125,7 +128,7 @@
     showOld: new Set(),
     sel: null,
     focusKey: null,
-    detail: false,
+    mz: 1, // map zoom (full screen)
     expanded: false,
     nowFixed: qs.get('tmNow') ? Date.parse(qs.get('tmNow')) || null : null,
     evAll: false,
@@ -140,7 +143,10 @@
 
   function saveState() {
     try {
-      root.localStorage.setItem(STORE_KEY, JSON.stringify({ c: [...S.collapsed], lc: [...S.laneCollapsed], v: S.view, z: S.zoom }));
+      root.localStorage.setItem(STORE_KEY, JSON.stringify({
+        c: [...S.collapsed], lc: [...S.laneCollapsed], v: S.view, z: S.zoom, mz: S.mz,
+        f: { s: S.status, q: S.q, m: S.mine, st: S.stale, p: [...S.prio], r: S.range, l: [...S.lanes] },
+      }));
     } catch (e) { /* private mode */ }
   }
   function loadState() {
@@ -151,6 +157,17 @@
       if (Array.isArray(j.lc)) S.laneCollapsed = new Set(j.lc.filter((x) => typeof x === 'string'));
       if (!qs.get('tmview') && ['map', 'list', 'timeline'].includes(j.v)) S.view = j.v;
       if (!qs.get('tmzoom') && C.ZOOMS.includes(j.z)) S.zoom = j.z;
+      if (C.MZOOMS.includes(j.mz)) S.mz = j.mz;
+      const f = j.f;
+      if (f && typeof f === 'object') {
+        if (['all', 'open', 'done', 'blocked'].includes(f.s)) S.status = f.s;
+        if (typeof f.q === 'string') S.q = f.q.slice(0, 200);
+        S.mine = f.m === true;
+        S.stale = f.st === true;
+        if (Array.isArray(f.p)) S.prio = new Set(f.p.filter((x) => ['P0', 'P1', 'P2', 'P3', '-'].includes(x)));
+        if (f.r && typeof f.r === 'object' && (Number.isFinite(f.r.from) || Number.isFinite(f.r.to))) S.range = { from: Number.isFinite(f.r.from) ? f.r.from : null, to: Number.isFinite(f.r.to) ? f.r.to : null };
+        if (Array.isArray(f.l)) S.lanes = new Set(f.l.filter((x) => typeof x === 'string').slice(0, 200));
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -206,7 +223,7 @@
     const host = a && a !== document.body && a.closest ? a.closest('#tmPanel, #tmEx') : null;
     if (!host) return fn();
     const d = a.dataset || {};
-    const sel = d.key ? `[data-key="${CSS.escape(d.key)}"]` : d.slot ? `[data-slot="${CSS.escape(d.slot)}"]` : d.act ? `[data-act="${CSS.escape(d.act)}"]` : a.id ? '#' + CSS.escape(a.id) : null;
+    const sel = d.key ? `[data-key="${CSS.escape(d.key)}"]` : d.openTask ? `[data-open-task="${CSS.escape(d.openTask)}"]` : d.card ? `[data-card="${CSS.escape(d.card)}"]` : d.sumlane != null ? `[data-sumlane="${CSS.escape(d.sumlane)}"]` : d.slot ? `[data-slot="${CSS.escape(d.slot)}"]` : d.act ? `[data-act="${CSS.escape(d.act)}"]` : a.id ? '#' + CSS.escape(a.id) : null;
     const caret = typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
     const out = fn();
     if (!sel || (a.isConnected && document.activeElement === a)) return out;
@@ -245,7 +262,7 @@
     keepFocus(renderAll);
     if (S.data && !hooked) {
       hooked = true;
-      if ([...qs.keys()].some((k) => k.startsWith('tm') && k !== 'tmNow')) testHooks();
+      if ([...qs.keys()].some((k) => (k.startsWith('tm') && k !== 'tmNow') || k === 'sel')) testHooks();
     }
   }
   let hooked = false;
@@ -275,16 +292,14 @@
   const activeHosts = () => (S.expanded ? hosts.filter((h) => h.expanded) : hosts.filter((h) => !h.expanded));
 
   function skeleton(h) {
-    const ex = h.expanded;
-    const iconBtn = (act, name, label, extra) => `<button type="button" class="tm-btn" data-act="${act}" ${extra || ''}>${px(name, 2)}<span>${esc(label)}</span></button>`;
     const seg = (k, lab, dot) => `<button type="button" class="mon-f" data-f="${k}" aria-pressed="false">${dot ? `<span class="dot" data-s="${dot}" aria-hidden="true"></span>` : ''}<span>${esc(lab)}</span> <span class="count" data-cnt="${k}">0</span></button>`;
     const viewSeg = `<div class="mon-seg" role="group" aria-label="${esc(T('tm.viewAria'))}"><button type="button" class="mon-f" data-v="map" aria-pressed="false">${esc(T('tm.viewMap'))}</button><button type="button" class="mon-f" data-v="list" aria-pressed="false">${esc(T('tm.viewList'))}</button><button type="button" class="mon-f" data-v="timeline" aria-pressed="false">${esc(T('tm.viewTimeline'))}</button></div>`;
     const zoomSeg = `<div class="mon-seg tm-zoom" role="group" aria-label="${esc(T('tm.tl.zoomAria'))}" data-slot="zoom">${C.ZOOMS.map((z) => `<button type="button" class="mon-f" data-zoom="${z}" aria-pressed="false">${esc(T('tm.tl.' + z))}</button>`).join('')}</div><button type="button" class="tm-btn" data-act="today" data-slot="today" title="${esc(T('tm.tl.goToday'))}">${px('today', 2)}<span>${esc(T('tm.tl.today'))}</span></button>`;
+    const mzSeg = `<div class="mon-seg tm-mzoom" role="group" aria-label="${esc(T('tm.mz.aria'))}" data-slot="mzoom"><button type="button" class="mon-f" data-mz="out" aria-label="${esc(T('tm.mz.out'))}" title="${esc(T('tm.mz.out'))} (−)"><span aria-hidden="true">−</span></button><button type="button" class="mon-f tm-mz-val" data-mz="reset" data-slot="mzval" aria-label="${esc(T('tm.mz.reset'))}" title="${esc(T('tm.mz.reset'))} (0)">100%</button><button type="button" class="mon-f" data-mz="in" aria-label="${esc(T('tm.mz.in'))}" title="${esc(T('tm.mz.in'))} (+)"><span aria-hidden="true">+</span></button></div>`;
     h.el.innerHTML = `<div class="tm-main" data-slot="main">
       <div class="tm-bars">
         <div class="tm-bar tm-bar-top">
           <label class="tm-search"><span class="tm-search-ico" aria-hidden="true">${px('search', 2)}</span><input type="search" data-slot="q" value="${esc(S.q)}" placeholder="${esc(T('tm.search'))}" aria-label="${esc(T('tm.searchAria'))}" autocomplete="off"></label>
-          ${ex ? '' : iconBtn('expand', 'expand', T('tm.full'))}
         </div>
         <div class="tm-bar"><div class="mon-seg" role="group" aria-label="${esc(T('tm.fAria'))}">${seg('all', T('tm.fAll'))}${seg('open', T('tm.fOpen'), 'working')}${seg('done', T('tm.fDone'), 'done')}${seg('blocked', T('tm.fBlocked'), 'waiting')}</div>
         </div>
@@ -296,14 +311,13 @@
         </div>
         <div class="tm-lanes" data-slot="lanes" role="group" aria-label="${esc(T('tm.lane.filter'))}"></div>
         <div class="tm-bar tm-prios" data-slot="prios" role="group" aria-label="${esc(T('tm.prio.filter'))}">${['P0', 'P1', 'P2', 'P3', '-'].map((p) => `<button type="button" class="tm-lchip tm-pchip" data-prio="${p}" aria-pressed="false">${prioBadge(p === '-' ? null : p)}</button>`).join('')}</div>
-        <div class="tm-bar tm-bar-view">${viewSeg}<button type="button" class="tm-btn" data-act="collapseAll" data-slot="collapseAll"><span aria-hidden="true">−</span><span data-slot="collapseLabel">${esc(T('tm.collapseAll'))}</span></button>${zoomSeg}</div>
+        <div class="tm-bar tm-bar-view">${viewSeg}<button type="button" class="tm-btn" data-act="collapseAll" data-slot="collapseAll"><span aria-hidden="true">−</span><span data-slot="collapseLabel">${esc(T('tm.collapseAll'))}</span></button>${zoomSeg}${mzSeg}</div>
       </div>
       <p class="tm-sum" role="status" data-slot="sum"></p>
       <div class="tm-body" data-slot="body"></div>
       <ul class="tm-legend" data-slot="legend" aria-label="${esc(T('tm.legend.aria'))}"></ul>
       <p class="tm-hint" data-slot="hint"></p>
-    </div>
-    <div class="tm-detail" data-slot="detail" hidden></div>`;
+    </div>`;
     h.slot = {};
     h.el.querySelectorAll('[data-slot]').forEach((n) => { h.slot[n.dataset.slot] = n; });
     h.mounted = null;
@@ -347,6 +361,13 @@
     const tl = S.view === 'timeline';
     if (h.slot.zoom) h.slot.zoom.hidden = !tl;
     if (h.slot.today) h.slot.today.hidden = !tl;
+    if (h.slot.mzoom) {
+      h.slot.mzoom.hidden = S.view !== 'map';
+      h.slot.mzval.textContent = Math.round(S.mz * 100) + '%';
+      const mi = C.MZOOMS.indexOf(S.mz);
+      h.el.querySelector('[data-mz="out"]').disabled = mi <= 0;
+      h.el.querySelector('[data-mz="in"]').disabled = mi >= C.MZOOMS.length - 1;
+    }
     h.el.querySelectorAll('[data-zoom]').forEach((b) => b.setAttribute('aria-pressed', String(h.zoomNow === b.dataset.zoom)));
     const anyCol = S.collapsed.size > 0;
     h.slot.collapseAll.hidden = false;
@@ -471,25 +492,7 @@
       h.ro = new root.ResizeObserver(() => schedulePaint(h));
       h.ro.observe(h.canvas);
     }
-    // drag to pan (pointer events; a click on a node is not a drag)
-    let drag = null;
-    h.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('.tm-node,.tm-tog,.tm-lane,.tm-stubnode')) return;
-      drag = { x: e.clientX, y: e.clientY, sl: h.canvas.scrollLeft, st: h.canvas.scrollTop };
-      h.canvas.setPointerCapture && h.canvas.setPointerCapture(e.pointerId);
-      h.canvas.classList.add('panning');
-    });
-    h.canvas.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      h.canvas.scrollLeft = drag.sl - (e.clientX - drag.x);
-      h.canvas.scrollTop = drag.st - (e.clientY - drag.y);
-    });
-    const end = () => {
-      drag = null;
-      h.canvas.classList.remove('panning');
-    };
-    h.canvas.addEventListener('pointerup', end);
-    h.canvas.addEventListener('pointercancel', end);
+    attachPan(h.canvas, '.tm-tog,.tm-stubnode');
     h.mounted = 'map';
   }
   function schedulePaint(h) {
@@ -509,7 +512,9 @@
     h.svgG.parentNode.setAttribute('width', L.W);
     h.svgG.parentNode.setAttribute('height', L.H);
     const cv = h.canvas;
-    const vp = { x: cv.scrollLeft, y: cv.scrollTop, w: cv.clientWidth || 600, h: cv.clientHeight || 420 };
+    const z = S.mz || 1;
+    h.inner.style.zoom = z === 1 ? '' : String(z); // CSS zoom: the scroll box scales, the layout stays in unzoomed units
+    const vp = { x: cv.scrollLeft / z, y: cv.scrollTop / z, w: (cv.clientWidth || 600) / z, h: (cv.clientHeight || 420) / z };
     const keep = new Set([S.sel, S.focusKey && S.focusKey.startsWith('T:') ? S.focusKey.slice(2) : null].filter(Boolean));
     const win = C.windowNodes(L, vp, 0.6, keep);
     const want = new Map();
@@ -654,7 +659,7 @@
     const st = normS(t);
     return `<li><button type="button" data-goto="${esc(id)}" aria-label="${esc(`${label} ${id} ${t.title || ''}`)}">${px(st, 1.5)}<span class="k">${esc(label)}</span><span class="tm-mono">${esc(id)}</span></button></li>`;
   }
-  function detailHTML(t, withBack) {
+  function detailHTML(t) {
     const f = M.info.task.get(t.id);
     const st = f.status;
     const w = whoOf(t);
@@ -698,7 +703,6 @@
     const blockers = (t.blockers || []).length ? `<section aria-labelledby="tdB"><h4 class="td-sec-t" id="tdB">${esc(T('tm.sec.blockers'))}</h4>${t.blockers.map((b) => `<div class="td-block">${px('blocker', 2, 'tm-ico')}<div><div>${esc(b)}</div>${blockAt ? `<div class="muted tm-mono tm-small">${esc(fmtD(C.ts(blockAt)))}</div>` : ''}</div></div>`).join('')}</section>` : '';
     const lane = f.lane;
     return `<div class="td">
-      ${withBack ? `<button type="button" class="tm-btn td-back" data-act="back">← ${esc(T('tm.back'))}</button>` : ''}
       <section class="td-head" data-status="${st}" aria-labelledby="tdT">
         <div class="td-id"><span>${esc(t.id)}</span><span class="td-status">${px(st, 1.5, 'tm-ico')}${esc(T('tm.st.' + st))}</span><span class="td-qa" data-q="${q[0]}">${esc(T('tm.qa'))}: ${esc(q[1])}</span>${prioBadge(f.prio)}${lane ? `<span class="td-lane">${esc(f.lane || lane)}</span>` : ''}</div>
         <h3 class="td-title" id="tdT">${esc(t.title || t.id)}</h3>
@@ -753,18 +757,51 @@
     paintView(h);
   }
 
+  /* ================================================================ the MINIMAL tab (right panel) */
+  const TOP_N = 6;
+  /** one row of the top-open list: id · priority · title · agent portrait + engine chip · age */
+  function topRowHTML(id) {
+    const t = taskOf(id);
+    const f = M.info.task.get(id);
+    const w = whoOf(t);
+    const age = f.span ? C.fmtDuration(f.span.start, f.span.end, lang(), { short: true }) : '';
+    return `<li><button type="button" class="tm-trow" data-open-task="${esc(id)}" data-status="${f.status}" ${f.stale ? 'data-stale="true"' : ''} aria-haspopup="dialog" aria-label="${esc(nodeAria(t, f))}">
+      <span class="tm-trow-l1">${px(f.status, 2)}<span class="tm-id">${esc(t.id)}</span>${prioBadge(f.prio)}${f.status === 'blocked' ? `<span class="tm-trow-blk">${esc(T('tm.st.blocked'))}</span>` : ''}${age ? `<span class="tm-trow-age" title="${esc(T('tm.openFor', { t: durText(id) }))}">${px('clock', 1.2)}${esc(age)}</span>` : ''}</span>
+      <span class="tm-trow-t">${esc(t.title || t.id)}</span>
+      <span class="tm-who">${w ? `${portrait(w.role)}${chip(w.engine)}` : `<span class="tm-trow-wait">${esc(T('tm.waitingPick'))}</span>`}</span>
+    </button></li>`;
+  }
+  function summaryHTML() {
+    const sm = C.summarize(M.forest, M.info, now());
+    const top = C.topOpen(M.forest, M.info, TOP_N);
+    const card = (k, n, label, st) => `<button type="button" class="tm-card" data-card="${k}" data-status="${st}" data-zero="${n === 0}" aria-haspopup="dialog" aria-label="${esc(T('tm.card.aria', { n, l: label }))}">${px(st, 2)}<span class="tm-card-n">${n}</span><span class="tm-card-l">${esc(label)}</span></button>`;
+    const cards = `<div class="tm-cards" role="group" aria-label="${esc(T('tm.sumAria'))}">${card('open', sm.open, T('tm.card.open'), 'pending')}${card('prog', sm.inProgress, T('tm.card.prog'), 'in_progress')}${card('blocked', sm.blocked, T('tm.card.blocked'), 'blocked')}${card('done', sm.doneWeek, T('tm.card.done'), 'completed')}</div>`;
+    const big = `<button type="button" class="tm-expand-big" data-act="expand" aria-haspopup="dialog">${px('expand', 3)}<span>${esc(T('tm.expandBig'))}</span><kbd aria-hidden="true">↗</kbd></button>`;
+    const list = top.ids.length
+      ? `<ul class="tm-top" aria-label="${esc(T('tm.top.title'))}">${top.ids.map(topRowHTML).join('')}</ul>${top.total > top.ids.length ? `<button type="button" class="tm-btn tm-btn-sm tm-more-open" data-card="open">${esc(T('tm.top.more', { n: top.total - top.ids.length }))}</button>` : ''}`
+      : `<div class="tm-state ok">${portrait('angpao', 'lg')}<b>${esc(T('tm.top.none'))}</b></div>`;
+    const lanes = sm.lanes.length
+      ? `<div class="tm-sumlanes" role="group" aria-label="${esc(T('tm.lane.filter'))}">${sm.lanes.map((l) => `<button type="button" class="tm-lchip tm-lsum" data-sumlane="${esc(l.key)}" aria-haspopup="dialog" aria-label="${esc(`${laneLabel(l.key)}: ${T('tm.lane.counts', { o: l.open, d: l.total - l.open - l.blocked, b: l.blocked })}`)}"><span class="tm-lchip-k">${esc(laneLabel(l.key))}</span><span class="count">${l.open + l.blocked}</span>${l.blocked ? '<span class="tm-lsum-blk" aria-hidden="true"></span>' : ''}</button>`).join('')}</div>`
+      : '';
+    const last = sm.last ? `<p class="tm-lastact">${px('clock', 1.4, 'tm-ico')}<span>${esc(T('tm.lastAct', { t: O.fmtAgo(new Date(sm.last.at).toISOString(), now()) }))} <span class="tm-mono">${esc(sm.last.id)}</span></span>${sm.stale ? `<span class="tm-sum-stale">${px('zz', 1.4)}${esc(T('tm.sumStale', { n: sm.stale }))}</span>` : ''}</p>` : '';
+    const warn = S.err && S.data ? `<p class="tm-hint"><span class="tm-warn" role="status">${px('blocker', 1.4, 'tm-ico')}${esc(T('tm.errStale'))} <button type="button" class="tm-btn tm-btn-sm" data-act="retry">${esc(T('tm.retry'))}</button></span></p>` : '';
+    return `<div class="tms">${cards}${big}<h3 class="tm-h">${esc(T('tm.top.title'))}</h3>${list}${lanes ? `<h3 class="tm-h">${esc(T('tm.lanes.title'))}</h3>${lanes}` : ''}${last}${warn}</div>`;
+  }
+  function renderSummary(h) {
+    const st = !S.data ? (S.err ? 'error' : 'loading') : !S.data.tasks.length ? 'empty' : null;
+    const html = st ? `<div class="tms">${stateHTML(st)}</div>` : summaryHTML();
+    const sig = lang() + '|' + html;
+    if (h.sumSig === sig) return;
+    h.sumSig = sig;
+    keepFocus(() => { h.el.innerHTML = html; });
+  }
+
   /* ---------------- render everything ---------------- */
   function renderHost(h) {
+    if (!h.expanded) return renderSummary(h);
     if (!h.slot) skeleton(h);
     if (h.langSig !== lang()) skeleton(h);
     const stale = S.err && S.data;
-    const hasDetail = !h.expanded && S.detail && S.sel && taskOf(S.sel);
-    h.slot.main.hidden = !!hasDetail;
-    h.slot.detail.hidden = !hasDetail;
-    if (hasDetail) {
-      h.slot.detail.innerHTML = detailHTML(taskOf(S.sel), true);
-      return;
-    }
     syncBar(h);
     syncSummary(h);
     syncLegend(h);
@@ -776,27 +813,19 @@
     const side = document.getElementById('tmExSide');
     if (!side) return;
     const t = S.sel && taskOf(S.sel);
-    side.innerHTML = t ? detailHTML(t, false) : `<div class="tm-state empty">${px('search', 3, 'tm-ico')}<span>${esc(T('tm.openDetail'))}</span></div>`;
-  }
-  function renderStub() {
-    const el = document.getElementById('tmPanelStub');
-    if (!el) return;
-    el.innerHTML = `<div class="tm-stub empty"><b>${esc(T('tm.exStub'))}</b><br><span class="muted">${esc(T('tm.exHint'))}</span><br><br><button type="button" class="tm-btn" data-act="collapse">${esc(T('tm.collapseEx'))}</button></div>`;
+    side.dataset.empty = String(!t);
+    side.innerHTML = t ? detailHTML(t) : `<div class="tm-state empty">${px('search', 3, 'tm-ico')}<span>${esc(T('tm.openDetail'))}</span></div>`;
   }
   function renderAll() {
     const ex = document.getElementById('tmEx');
     if (ex) ex.hidden = !S.expanded;
-    const stub = document.getElementById('tmPanelStub');
     const pm = hosts[0];
-    if (stub) stub.hidden = !S.expanded;
-    if (pm) pm.el.hidden = S.expanded;
+    if (pm) renderSummary(pm); // cheap + signature-guarded: stays fresh behind the full-screen view
     if (S.expanded) {
-      renderStub();
       const eh = hosts[1];
       if (eh) renderHost(eh);
       renderSide();
-    } else if (pm) renderHost(pm);
-    document.body.classList.toggle('tm-expanded', S.expanded);
+    }
     const cnt = document.getElementById('tmCountSr');
     if (cnt && M.info) {
       const c = counts();
@@ -818,32 +847,26 @@
   let portraitTries = 0;
   /** repaint cached nodes (selection / focus changes) without rebuilding the toolbar */
   function repaintAll() {
-    for (const h of hosts) {
-      h.nodeEls.forEach((v) => v.el.remove());
-      h.nodeEls = new Map();
-    }
-    renderAll();
+    keepFocus(() => {
+      for (const h of hosts) {
+        h.nodeEls.forEach((v) => v.el.remove());
+        h.nodeEls = new Map();
+        h.sumSig = '';
+      }
+      renderAll();
+    });
   }
 
   /* ================================================================ actions */
   function setSel(id, opts) {
     const o = opts || {};
-    const wasDetail = S.detail;
+    if (id && !S.expanded) return openFull({ sel: id });
     S.sel = id;
     if (id) S.focusKey = rowKeyOfTask(id);
-    if (!S.expanded && o.open !== false && id) S.detail = true;
     renderAll();
-    if (S.detail && !S.expanded) {
-      // the map is hidden behind the detail: keep keyboard focus inside the panel (on "Back", or the heading when it is a jump between tasks)
-      const h = hosts[0];
-      const t = h && h.slot.detail.querySelector(wasDetail ? '.td-title' : '.td-back');
-      if (t) {
-        if (wasDetail) t.setAttribute('tabindex', '-1');
-        t.focus({ preventScroll: false });
-      }
-    } else if (o.focus) focusKey(S.focusKey, true);
-    else if (S.expanded && id) {
-      // a click in the full view: the selected node stays fully visible next to the docked detail
+    if (o.focus) focusKey(S.focusKey, true);
+    else if (id) {
+      // a click in the full view: the selected node stays fully visible next to the side sheet
       const h = hosts[1];
       if (h && h.mounted) {
         revealRow(h, S.focusKey);
@@ -879,6 +902,7 @@
   }
   function setRange(r) {
     S.range = r && (r.from != null || r.to != null) ? r : null;
+    saveState();
     refilter();
     for (const h of hosts) h.tlDom = null;
     renderAll();
@@ -892,6 +916,7 @@
     S.prio = new Set();
     S.range = null;
     S.lanes = new Set();
+    saveState();
     refilter();
     for (const h of hosts) { h.tlDom = null; if (h.slot && h.slot.q) h.slot.q.value = ''; }
     renderAll();
@@ -920,25 +945,136 @@
       },
     });
   }
-  /** the Full view covers the whole left side (below the top bar, left of the panel) on wide screens */
-  function placeEx() {
-    const tb = document.querySelector('.topbar');
-    if (tb) document.documentElement.style.setProperty('--tm-top', Math.round(tb.getBoundingClientRect().bottom) + 'px');
+  /* ---------------- the full-screen view: ONE modal workspace over the whole window ---------------- */
+  let opener = null; // the control that opened it (focus goes back there)
+  let openerSel = null;
+  let inerted = [];
+  const selectorOf = (n) => {
+    const d = n && n.dataset;
+    if (!d) return null;
+    if (d.openTask) return `#tmPanel [data-open-task="${CSS.escape(d.openTask)}"]`;
+    if (d.card) return `#tmPanel [data-card="${CSS.escape(d.card)}"]`;
+    if (d.sumlane != null) return `#tmPanel [data-sumlane="${CSS.escape(d.sumlane)}"]`;
+    if (d.act) return `#tmPanel [data-act="${CSS.escape(d.act)}"]`;
+    return n.id ? '#' + CSS.escape(n.id) : null;
+  };
+  /** everything behind the dialog is inert (no focus, no clicks, hidden from screen readers) while it is open */
+  function lockPage(on) {
+    if (on) {
+      inerted = [...document.body.children].filter((n) => n.id !== 'tmEx' && !n.inert && !n.matches('script, style, link, .toasts, .cal-pop'));
+      inerted.forEach((n) => { n.inert = true; });
+    } else {
+      inerted.forEach((n) => { n.inert = false; });
+      inerted = [];
+    }
+    document.body.classList.toggle('tm-expanded', on);
+  }
+  const focusablesIn = (box) => [...box.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')].filter((n) => !n.disabled && n.tabIndex >= 0 && !n.closest('[hidden]') && n.getClientRects().length);
+  /** Tab / Shift+Tab wrap inside the dialog (the calendar popover has its own trap and is skipped while it holds focus) */
+  function trapTab(e) {
+    const ex = document.getElementById('tmEx');
+    const a = document.activeElement;
+    if (!ex || (a && a.closest && a.closest('.cal-pop'))) return;
+    const f = focusablesIn(ex);
+    if (!f.length) { e.preventDefault(); ex.focus(); return; }
+    if (!ex.contains(a) || a === ex) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); return; }
+    if (e.shiftKey && a === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && a === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  }
+  function onFocusIn(e) {
+    if (!S.expanded) return;
+    const ex = document.getElementById('tmEx');
+    if (!ex || ex.contains(e.target) || (e.target.closest && e.target.closest('.cal-pop'))) return;
+    const f = focusablesIn(ex);
+    (f[0] || ex).focus({ preventScroll: true });
+  }
+  /** make `id` a visible row: unfold its ancestors, then drop any filter that would still hide it */
+  function showTask(id) {
+    let p = M.forest.parentOf.get(id);
+    let guard = 0;
+    while (p && guard++ < 1000) { S.collapsed.delete(p); p = M.forest.parentOf.get(p); }
+    refilter();
+    if (!M.rowIndex.has('T:' + id)) {
+      const f = M.info.task.get(id);
+      if (f) S.laneCollapsed.delete(f.lane);
+      refilter();
+    }
+    if (!M.rowIndex.has('T:' + id)) clearFilters();
+    if (!M.rowIndex.has('T:' + id)) {
+      const f = M.info.task.get(id);
+      if (f) { S.showOld.add(f.lane); refilter(); } // a finished task inside an old, folded-away tree
+    }
+  }
+  /** open the full-screen view. o: { sel, status, lane, range, from } — `sel` focuses that task with its detail open,
+   *  `status` / `lane` / `range` start from a clean filter set (a count or a lane chip was pressed), `from` = the opener */
+  function openFull(o) {
+    const opts = o || {};
+    if (!S.expanded) {
+      const a = document.activeElement;
+      opener = opts.from || (a && a !== document.body ? a : null);
+      openerSel = selectorOf(opener);
+    }
+    if (opts.status || opts.lane != null || opts.range) {
+      S.status = opts.status || 'all';
+      S.q = '';
+      S.mine = false;
+      S.stale = false;
+      S.prio = new Set();
+      S.range = opts.range || null;
+      S.lanes = opts.lane != null ? new Set([opts.lane]) : new Set();
+      saveState();
+      refilter();
+      for (const h of hosts) { h.tlDom = null; if (h.slot && h.slot.q) h.slot.q.value = ''; }
+    }
+    if (opts.sel && taskOf(opts.sel)) {
+      S.sel = opts.sel;
+      S.focusKey = rowKeyOfTask(opts.sel);
+      showTask(opts.sel);
+    }
+    setExpanded(true);
   }
   function setExpanded(on) {
     if (S.expanded === on) return;
     S.expanded = on;
-    if (on) placeEx();
-    for (const h of hosts) { h.mounted = null; h.nodeEls = new Map(); h.layout = null; }
+    for (const h of hosts) if (h.expanded) { h.mounted = null; h.nodeEls = new Map(); h.layout = null; }
+    lockPage(on);
     renderAll();
-    const t = on ? document.querySelector('#tmEx [data-slot="q"]') : null;
+    const ex = document.getElementById('tmEx');
     if (on) {
-      const target = S.focusKey ? document.querySelector(`#tmEx [data-key="${CSS.escape(S.focusKey)}"]`) : null;
-      (target || t || document.getElementById('tmEx')).focus({ preventScroll: true });
+      const h = hosts[1];
+      if (h && S.sel && taskOf(S.sel) && h.mounted) {
+        revealRow(h, 'T:' + S.sel);
+        paintView(h);
+      }
+      const target = S.sel && taskOf(S.sel) ? ex.querySelector(`[data-key="${CSS.escape('T:' + S.sel)}"]`) : null;
+      if (target) target.setAttribute('tabindex', '0');
+      (target || ex).focus({ preventScroll: true });
     } else {
-      const b = document.querySelector('#tmPanel [data-act="expand"]');
-      b && b.focus();
+      if (O.TaskCal && O.TaskCal.isOpen()) O.TaskCal.close();
+      let el = opener && opener.isConnected && !opener.closest('[hidden]') ? opener : null;
+      if (!el && openerSel) el = document.querySelector(openerSel);
+      if (!el || el.closest('[hidden]')) el = document.querySelector('#tmPanel [data-act="expand"]');
+      opener = null;
+      openerSel = null;
+      if (el && !el.closest('[hidden]')) el.focus();
     }
+  }
+  function setMapZoom(next) {
+    if (!C.MZOOMS.includes(next) || next === S.mz) return;
+    const h = hosts[1];
+    const cv = h && h.mounted === 'map' ? h.canvas : null;
+    const z0 = S.mz;
+    const cx = cv ? (cv.scrollLeft + cv.clientWidth / 2) / z0 : 0; // keep the centre of the view where it is
+    const cy = cv ? (cv.scrollTop + cv.clientHeight / 2) / z0 : 0;
+    S.mz = next;
+    saveState();
+    if (cv) {
+      h.inner.style.zoom = next === 1 ? '' : String(next);
+      cv.scrollLeft = cx * next - cv.clientWidth / 2;
+      cv.scrollTop = cy * next - cv.clientHeight / 2;
+      paintView(h);
+    }
+    if (h) syncBar(h);
   }
 
   /* ================================================================ focus + keyboard */
@@ -966,21 +1102,23 @@
       else if (key.startsWith('L:')) rec = L.lanes.find((l) => l.key === key.slice(2));
       else rec = L.stubs.find((s) => s.key === key.slice(2));
       if (!rec) return;
-      const w = rec.w || 40;
-      const hh = rec.h || 30;
-      const x = rec.x || 0;
+      const z = S.mz || 1; // scroll offsets are in zoomed pixels
+      const w = (rec.w || 40) * z;
+      const hh = (rec.h || 30) * z;
+      const x = (rec.x || 0) * z;
+      const y = rec.y * z;
       const pad = 16;
-      const outside = rec.y + hh < cv.scrollTop || rec.y > cv.scrollTop + cv.clientHeight || x + w < cv.scrollLeft || x > cv.scrollLeft + cv.clientWidth;
+      const outside = y + hh < cv.scrollTop || y > cv.scrollTop + cv.clientHeight || x + w < cv.scrollLeft || x > cv.scrollLeft + cv.clientWidth;
       const fit = (want, pos, size, view) => C.fitScroll(want, pos, size, view, pad);
       if (outside) {
         // far away (a jump from a relation chip / a hook): centre it vertically, near the left edge — always whole
-        cv.scrollTop = fit(rec.y + hh / 2 - cv.clientHeight / 2, rec.y, hh, cv.clientHeight);
+        cv.scrollTop = fit(y + hh / 2 - cv.clientHeight / 2, y, hh, cv.clientHeight);
         cv.scrollLeft = fit(x - Math.min(80, cv.clientWidth * 0.18), x, w, cv.clientWidth);
         return;
       }
       // a step to a neighbour (or a click on a half-hidden node): only the minimum scroll that shows it whole
       cv.scrollLeft = fit(cv.scrollLeft, x, w, cv.clientWidth);
-      cv.scrollTop = fit(cv.scrollTop, rec.y, hh, cv.clientHeight);
+      cv.scrollTop = fit(cv.scrollTop, y, hh, cv.clientHeight);
     } else if (h.mounted === 'list') {
       const i = M.rowIndex.get(key);
       if (i == null) return;
@@ -1057,15 +1195,39 @@
   }
 
   /* ================================================================ events */
+  /** a filter changed: remember it, recompute the rows, repaint */
+  function filtersChanged() {
+    saveState();
+    refilter();
+    for (const x of hosts) x.tlDom = null;
+    renderAll();
+  }
+  const CARD = { open: { status: 'open' }, prog: { status: 'open' }, blocked: { status: 'blocked' }, done: { status: 'done', range: 'd7' } };
   function onClick(e) {
     const h = hostOf(e.target) || (document.getElementById('tmEx') && document.getElementById('tmEx').contains(e.target) ? hosts[1] : null);
+    // the minimal tab: every control hands over to the full-screen view
+    const ot = e.target.closest('[data-open-task]');
+    if (ot) return openFull({ sel: ot.dataset.openTask, from: ot });
+    const cd = e.target.closest('[data-card]');
+    if (cd) {
+      const c = CARD[cd.dataset.card] || CARD.open;
+      return openFull({ status: c.status, range: c.range ? C.presetRange(c.range, now()) : null, from: cd });
+    }
+    const sl = e.target.closest('[data-sumlane]');
+    if (sl) return openFull({ lane: sl.dataset.sumlane, status: 'all', from: sl });
+    const mz = e.target.closest('[data-mz]');
+    if (mz) {
+      const i = C.MZOOMS.indexOf(S.mz);
+      const k = mz.dataset.mz;
+      return setMapZoom(k === 'reset' ? 1 : C.MZOOMS[Math.min(C.MZOOMS.length - 1, Math.max(0, i + (k === 'in' ? 1 : -1)))]);
+    }
     const tog = e.target.closest('[data-tog]');
     if (tog) {
       e.stopPropagation();
       return toggleTask(tog.dataset.tog);
     }
     const f = e.target.closest('[data-f]');
-    if (f) { S.status = f.dataset.f; refilter(); for (const x of hosts) x.tlDom = null; return renderAll(); }
+    if (f) { S.status = f.dataset.f; return filtersChanged(); }
     const v = e.target.closest('[data-v]');
     if (v) return setView(v.dataset.v);
     const z = e.target.closest('[data-zoom]');
@@ -1075,28 +1237,24 @@
       const k = pc.dataset.prio;
       if (S.prio.has(k)) S.prio.delete(k);
       else S.prio.add(k);
-      refilter();
-      for (const x of hosts) x.tlDom = null;
-      return renderAll();
+      return filtersChanged();
     }
     const lane = e.target.closest('.tm-lchip:not([data-prio])');
     if (lane) {
       const k = lane.dataset.lane;
       if (S.lanes.has(k)) S.lanes.delete(k);
       else S.lanes.add(k);
-      refilter();
-      for (const x of hosts) x.tlDom = null;
-      return renderAll();
+      return filtersChanged();
     }
     const g = e.target.closest('[data-goto]');
     if (g) return setSel(g.dataset.goto, { focus: true });
     const act = e.target.closest('[data-act]');
     if (act) {
       const a = act.dataset.act;
-      if (a === 'expand') return setExpanded(true);
+      if (a === 'expand') return openFull({ from: act });
       if (a === 'collapse') return setExpanded(false);
-      if (a === 'mine') { S.mine = !S.mine; refilter(); for (const x of hosts) x.tlDom = null; return renderAll(); }
-      if (a === 'stale') { S.stale = !S.stale; refilter(); for (const x of hosts) x.tlDom = null; return renderAll(); }
+      if (a === 'mine') { S.mine = !S.mine; return filtersChanged(); }
+      if (a === 'stale') { S.stale = !S.stale; return filtersChanged(); }
       if (a === 'date') return h && openCalendar(h, act);
       if (a === 'dateClear') return setRange(null);
       if (a === 'collapseAll') {
@@ -1107,7 +1265,6 @@
       }
       if (a === 'expandAll') { S.collapsed.clear(); S.laneCollapsed.clear(); saveState(); refilter(); return renderAll(); }
       if (a === 'clear') return clearFilters();
-      if (a === 'back') { S.detail = false; renderAll(); return focusKey(S.focusKey, true); }
       if (a === 'retry') return load(true);
       if (a === 'today') return O.TaskMapTL && O.TaskMapTL.scrollToToday(h);
       if (a === 'moreEv') { S.evAll = true; return renderAll(); }
@@ -1128,35 +1285,108 @@
     qTimer = setTimeout(() => {
       S.q = v;
       for (const h of hosts) if (h.slot && h.slot.q && h.slot.q !== e.target) h.slot.q.value = v;
-      refilter();
-      for (const h of hosts) h.tlDom = null;
-      renderAll();
+      filtersChanged();
     }, 120);
   }
+  const PAN_KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   function onKeydown(e) {
+    if (!S.expanded) return;
+    if (e.key === 'Tab') return trapTab(e);
     if (e.key === 'Escape') {
       if (O.TaskCal && O.TaskCal.isOpen()) return;
-      const inTm = (e.target.closest && e.target.closest('#panel-taskmap, #tmEx')) || (e.target === document.body && tabVisible());
-      if (!inTm) return;
-      if (!S.expanded && S.detail) {
-        e.preventDefault();
-        S.detail = false;
-        renderAll();
-        return focusKey(S.focusKey, true);
-      }
-      if (S.expanded) {
-        e.preventDefault();
-        return setExpanded(false);
-      }
+      e.preventDefault();
+      return setExpanded(false);
+    }
+    const ex = document.getElementById('tmEx');
+    if (!ex || !ex.contains(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const typing = e.target.matches && e.target.matches('input, textarea, select');
+    const h = hosts[1];
+    // keyboard pan: Shift + arrows move the map / timeline; + / − / 0 zoom the map (plain arrows keep walking the rows)
+    if (!typing && e.shiftKey && PAN_KEYS[e.key] && h && h.canvas) {
+      e.preventDefault();
+      const [dx, dy] = PAN_KEYS[e.key];
+      h.canvas.scrollLeft += dx * 140;
+      h.canvas.scrollTop += dy * 140;
       return;
     }
-    if (e.target.closest && e.target.closest('[data-key]') && !e.target.matches('input')) onTreeKey(e);
+    if (!typing && S.view === 'map' && ['+', '=', '-', '_', '0'].includes(e.key)) {
+      e.preventDefault();
+      const i = C.MZOOMS.indexOf(S.mz);
+      return setMapZoom(e.key === '0' ? 1 : C.MZOOMS[Math.min(C.MZOOMS.length - 1, Math.max(0, i + (e.key === '+' || e.key === '=' ? 1 : -1)))]);
+    }
+    if (e.target.closest && e.target.closest('[data-key]') && !typing) onTreeKey(e);
+  }
+
+  /* ================================================================ drag to pan (shared by the Map and the Timeline) */
+  const reduceMotion = () => !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  /** Pointer-events drag-to-pan for a scroll box: a mouse / pen press moves the scroll position after a 5px threshold
+   *  (so a plain click on a node still selects it and the click that ends a drag is swallowed), with a short inertia
+   *  glide unless the user prefers reduced motion. A finger uses the browser's own overflow scrolling (it already pans
+   *  both axes), so touch is left to it. `skip` = selector of children that must keep their own press. */
+  function attachPan(el, skip) {
+    let d = null;
+    let raf = 0;
+    let swallow = false;
+    const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+    el.addEventListener('pointerdown', (e) => {
+      stop();
+      if (e.button !== 0 || e.pointerType === 'touch') return;
+      if (e.target.closest('input, a, button') || (skip && e.target.closest(skip))) return;
+      d = { id: e.pointerId, x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop, on: false, vx: 0, vy: 0, lx: e.clientX, ly: e.clientY, t: e.timeStamp };
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      const dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      if (!d.on) {
+        if (Math.abs(dx) + Math.abs(dy) < 5) return;
+        d.on = true;
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
+        el.classList.add('panning');
+      }
+      el.scrollLeft = d.sl - dx;
+      el.scrollTop = d.st - dy;
+      const dt = Math.max(1, e.timeStamp - d.t);
+      d.vx = 0.6 * ((d.lx - e.clientX) / dt) + 0.4 * d.vx; // px per ms, in scroll direction
+      d.vy = 0.6 * ((d.ly - e.clientY) / dt) + 0.4 * d.vy;
+      d.lx = e.clientX;
+      d.ly = e.clientY;
+      d.t = e.timeStamp;
+    });
+    const end = (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      const g = d;
+      d = null;
+      el.classList.remove('panning');
+      if (!g.on) return;
+      swallow = true;
+      setTimeout(() => { swallow = false; }, 60);
+      if (e.type === 'pointercancel' || reduceMotion() || e.timeStamp - g.t > 90 || Math.hypot(g.vx, g.vy) < 0.15) return;
+      let { vx, vy } = g;
+      let last = performance.now();
+      const step = (t) => {
+        const dt = Math.min(34, t - last);
+        last = t;
+        el.scrollLeft += vx * dt;
+        el.scrollTop += vy * dt;
+        const k = Math.pow(0.92, dt / 16);
+        vx *= k;
+        vy *= k;
+        raf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+      };
+      raf = requestAnimationFrame(step);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('click', (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    el.addEventListener('wheel', stop, { passive: true });
+    el.addEventListener('keydown', stop);
   }
 
   /* ================================================================ shared helpers for the timeline file */
   const UI = {
     S, M, C, px, esc, T, lang, now, fmtD, portrait, chip, byTag, roleName, laneLabel, whoOf, nodeAria, durText, sinceText,
-    schedulePaint, setSel, toggleLane, fk, prioBadge, revealStub, onTreeKey, focusKey, saveState, build,
+    schedulePaint, setSel, toggleLane, fk, prioBadge, revealStub, onTreeKey, focusKey, saveState, build, attachPan,
   };
   O.TaskMapUI = UI;
 
@@ -1178,10 +1408,8 @@
       ex.addEventListener('input', onInput);
       document.getElementById('tmExClose').addEventListener('click', () => setExpanded(false));
     }
-    const stub = document.getElementById('tmPanelStub');
-    if (stub) stub.addEventListener('click', onClick);
-    panel.addEventListener('input', onInput);
     document.addEventListener('keydown', onKeydown);
+    document.addEventListener('focusin', onFocusIn);
     const side = document.getElementById('tmExSide');
     if (side) side.addEventListener('click', onClick);
     // first look when the tab opens (and after: the SSE ping + a slow poll)
@@ -1197,14 +1425,13 @@
       new MutationObserver(onShow).observe(tab, { attributes: true, attributeFilter: ['aria-selected'] });
       tab.addEventListener('click', () => setTimeout(onShow, 0));
     }
-    root.addEventListener('resize', () => S.expanded && placeEx());
     startPolling();
     renderAll();
     if (qs.get('tab') === 'taskmap' || (tab && tab.getAttribute('aria-selected') === 'true')) onShow();
   }
   function testHooks() {
-    // screenshot / QA hooks: ?tmsel=<id>&tmfull=1&tmq=<text>&tmstatus=open&tmrange=2026-01-01..2026-03-31&tmcal=1&tmdetail=1
-    const sel = qs.get('tmsel');
+    // screenshot / QA hooks: ?sel=<id> (or tmsel) &tmFull=1 (or tmfull) &tmq=<text>&tmstatus=open&tmrange=2026-01-01..2026-03-31&tmcal=1
+    const sel = qs.get('sel') || qs.get('tmsel');
     const q = qs.get('tmq');
     if (qs.get('tmstatus')) S.status = qs.get('tmstatus');
     if (q) S.q = q;
@@ -1224,13 +1451,11 @@
     if (sel && taskOf(sel)) {
       S.sel = sel;
       S.focusKey = 'T:' + sel;
-      S.detail = qs.get('tmdetail') === '1';
     }
-    if (qs.get('tmfull') === '1') {
-      S.expanded = true;
-      placeEx();
-    }
+    if (qs.get('tmv')) S.view = ['map', 'list', 'timeline'].includes(qs.get('tmv')) ? qs.get('tmv') : S.view;
+    if (qs.get('tmz') && C.MZOOMS.includes(Number(qs.get('tmz')))) S.mz = Number(qs.get('tmz'));
     renderAll();
+    if (qs.get('tmfull') === '1' || qs.get('tmFull') === '1' || qs.get('tmdetail') === '1') setExpanded(true);
     if (sel) {
       for (const h of activeHosts()) if (h.slot && h.canvas && h.mounted) { revealRow(h, 'T:' + sel); paintView(h); }
     }
@@ -1256,13 +1481,13 @@
     /** language switched: rebuild the toolbars (strings) and repaint */
     relocalize() {
       if (!inited) return;
-      for (const h of hosts) { if (h.slot) skeleton(h); h.mounted = null; h.chipSig = null; h.legendKey = null; }
+      for (const h of hosts) { if (h.slot) skeleton(h); h.mounted = null; h.chipSig = null; h.legendKey = null; h.sumSig = ''; }
       if (M.forest) recompute();
       renderAll();
     },
     refresh: () => load(true),
     hooks: testHooks,
     /** QA: the state + the model (read-only copies) */
-    debug: { S, M, hosts, load, renderAll, refilter, recompute, setRange, setView, now, paint: (h) => paintView(h), cold: () => { for (const h of hosts) { if (h.slot) skeleton(h); h.mounted = null; h.chipSig = null; h.legendKey = null; h.layout = null; } renderAll(); } },
+    debug: { S, M, hosts, load, renderAll, refilter, recompute, setRange, setView, now, paint: (h) => paintView(h), cold: () => { for (const h of hosts) { if (h.slot) skeleton(h); h.mounted = null; h.chipSig = null; h.legendKey = null; h.layout = null; h.sumSig = ''; } renderAll(); }, openFull, setExpanded, setMapZoom },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

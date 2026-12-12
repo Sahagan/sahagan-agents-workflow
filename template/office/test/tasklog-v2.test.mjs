@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { OFFICE_DIR, TEMPLATE_DIR, tmpWorkspace, viewerWorkspace, rm, readJsonl } from './helpers.mjs';
+import { OFFICE_DIR, TEMPLATE_DIR, tmpWorkspace, bridgeWorkspace, viewerWorkspace, rm, readJsonl } from './helpers.mjs';
 import { appendTaskEvent, taskIdOfAgentCall, taskIdPrefix, stripTaskPrefix, detectEngine, tryTaskEvent } from '../lib/tasklog.mjs';
 import { deriveTasks, engineOf } from '../lib/tasks.mjs';
 import { buildSnapshot } from '../mcp/tasklog.mjs';
@@ -343,3 +343,64 @@ for (const [mode, make] of [['viewer', viewerWorkspace], ['console', tmpWorkspac
     }
   });
 }
+
+// ---- 1.11.1: legacy inherited fields are normalised, "unknown" creator ------------------------------------------
+test('buildSnapshot: a row on a legacy task with v1 shapes just works (only the new row is validated)', () => {
+  const legacy = { taskId: 'L-1', owner: 'phayu', goal: 'legacy goal', status: 'in_progress', startedAt: '2026-12-03', blockers: [{ type: 'dependency', description: 'waits for the API' }, 'plain'], priority: 'high' };
+  const row = buildSnapshot(legacy, { taskId: 'L-1', status: 'pending', priority: 'P2' }, { env: {} });
+  assert.equal(row.agent, 'phayu');
+  assert.equal(row.task, 'legacy goal');
+  assert.equal(row.startedAt, '2026-12-03T00:00:00Z');
+  assert.deepEqual(row.blockers, ['dependency: waits for the API', 'plain']);
+  assert.equal(row.priority, 'P2');
+  const bare = buildSnapshot({ taskId: 'L-3', status: 'blocked', lastAction: 'only text', createdAt: '2026-11-01' }, { taskId: 'L-3', status: 'pending' }, { env: {} });
+  assert.equal(bare.task, 'only text');
+  assert.ok(bare.agent);
+  assert.equal(bare.createdAt, '2026-11-01T00:00:00Z');
+  // the NEW row is still validated; a new task still needs its fields
+  assert.throws(() => buildSnapshot(legacy, { taskId: 'L-1', status: 'pending', priority: 'urgent' }, { env: {} }), /priority must be one of/);
+  assert.throws(() => buildSnapshot(legacy, { taskId: 'L-1', status: 'pending', blockers: [{ type: 'x' }] }, { env: {} }), /array of strings/);
+  assert.throws(() => buildSnapshot({}, { taskId: 'N-1', status: 'pending', priority: 'P2' }, { env: {} }), /agent must be/);
+});
+
+test('createdBy "unknown": only on an existing task, never overwrites a real creator, audit-neutral', () => {
+  assert.throws(() => buildSnapshot({}, { taskId: 'N-1', agent: 'a', task: 't', status: 'pending', priority: 'P2', createdBy: 'unknown' }, { env: {} }), /createdBy must be one of owner, angpao/);
+  const prev = { taskId: 'L-1', agent: 'a', task: 't', status: 'pending' };
+  const a = buildSnapshot(prev, { taskId: 'L-1', status: 'pending', createdBy: 'unknown' }, { env: {} });
+  assert.equal(a.createdBy, 'unknown');
+  assert.equal(buildSnapshot(a, { taskId: 'L-1', status: 'in_progress' }, { env: {} }).createdBy, 'unknown');
+  assert.equal(buildSnapshot(a, { taskId: 'L-1', status: 'in_progress', createdBy: 'owner' }, { env: {} }).createdBy, 'owner');
+  const owned = buildSnapshot({ ...prev, createdBy: 'owner' }, { taskId: 'L-1', status: 'pending', createdBy: 'unknown' }, { env: {} });
+  assert.equal(owned.createdBy, 'owner');
+});
+
+test('task map shows a createdBy:"unknown" row as unknown', () => {
+  const rows = [{ taskId: 'L-1', agent: 'a', task: 't', status: 'pending', updatedAt: '2026-12-01T00:00:00Z' }, { taskId: 'L-1', event: 'migrate', auto: true, createdBy: 'unknown', at: '2026-12-02T00:00:00Z' }];
+  const root = tmpWorkspace();
+  try {
+    write(root, rows);
+    const t = deriveTasks(root).tasks.find((x) => x.id === 'L-1');
+    assert.equal(t.createdBy, 'unknown');
+  } finally {
+    rm(root);
+  }
+});
+
+test('legacy task without agent: the default actor role is "legacy" and non-string files become compact JSON (same as Python)', () => {
+  const legacy = { taskId: 'L-2', task: 'legacy', status: 'in_progress', files: ['a/b.py', 5, true, { k: 'é', n: 1 }, null], updatedAt: '2020-01-01T00:00:00Z' };
+  const snap = buildSnapshot(legacy, { taskId: 'L-2', status: 'completed', completedBy: { role: 'phayu', engine: 'claude' } }, { env: {} });
+  assert.equal(snap.agent, 'legacy');
+  assert.deepEqual(snap.files, ['a/b.py', '5', 'true', '{"k":"é","n":1}', 'null']);
+  const root = bridgeWorkspace();
+  try {
+    write(root, [legacy]);
+    const lines = appendTaskEvent(logOf(root), { taskId: 'L-2', event: 'assign', summary: 'x' }, { env: {} });
+    assert.equal(JSON.parse(lines[lines.length - 1]).actor.role, 'legacy');
+    // the workspace's own copy of task_log.py (tmpWorkspace copies it) writes the same actor
+    const py = spawnSync('python3', [path.join(root, 'scripts', 'task_log.py'), 'event', JSON.stringify({ taskId: 'L-2', event: 'assign', summary: 'y' })], { encoding: 'utf8', env: cleanEnv(), cwd: root });
+    assert.equal(py.status, 0, py.stderr);
+    assert.equal(JSON.parse(py.stdout.trim().split('\n').pop()).actor.role, 'legacy');
+  } finally {
+    rm(root);
+  }
+});

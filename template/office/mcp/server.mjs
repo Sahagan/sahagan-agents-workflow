@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
-const VERSION = '1.11.0'
+const VERSION = '1.11.1'
 const IDENTITY_REMINDER = '---\nคุณคืออั่งเปา แมวผู้ประสานงานของทีม — ถ้าบริบทหาย เรียก start_session'
 
 // ─── workspace ────────────────────────────────────────────────────────────────
@@ -401,7 +401,7 @@ const TOOLS = [
         task: { type: 'string', description: 'Task description' },
         status: { type: 'string', enum: ['pending', 'in_progress', 'blocked', 'completed', 'failed'] },
         event: { type: 'string', enum: ['start', 'dispatch_result', 'qa_verdict', 'blocker', 'completion', 'session_end', 'handover'] },
-        createdBy: { type: 'string', enum: ['owner', 'angpao'], description: 'ต้องมีเมื่อสร้าง task ใหม่: owner = ผู้ใช้สั่ง, angpao = อั่งเปาแตกงานเอง / required for a new task' },
+        createdBy: { type: 'string', enum: ['owner', 'angpao', 'unknown'], description: 'ต้องมีเมื่อสร้าง task ใหม่: owner = ผู้ใช้สั่ง, angpao = อั่งเปาแตกงานเอง (unknown ใช้ได้เฉพาะ task เดิมที่ไม่รู้ผู้สร้าง) / required for a new task (unknown only for an existing legacy task)' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: 'ต้องมีเมื่อสร้าง task ใหม่ (P0 ด่วนสุด) ไม่ชัดให้ถามเจ้าของ / required for a new task' },
         lane: { type: 'string', description: 'lane/project (ค่าเริ่มต้น = prefix ของ taskId) / defaults to the taskId prefix' },
         acceptance: { type: 'string', description: 'done หมายถึงอะไร / what done means' },

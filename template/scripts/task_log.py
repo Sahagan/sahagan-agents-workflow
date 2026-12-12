@@ -7,11 +7,13 @@ status. Task-level fields are inherited from the previous snapshot; event-level 
 """
 
 import argparse
+import hashlib
 from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 
 
@@ -22,6 +24,11 @@ EVENTS = ("start", "dispatch_result", "qa_verdict", "blocker", "completion", "se
 AUTO_EVENTS = ("assign", "handover", "agent_result")
 ENGINES = ("claude", "codex")
 CREATORS = ("owner", "angpao")
+# "unknown": the owner's decision for a LEGACY task whose creator cannot be known. Valid only when updating an existing
+# task (a new task still needs owner | angpao); audit does not report it as missing.
+UNKNOWN_CREATOR = "unknown"
+# A legacy row with no agent / owner: its inherited agent (and so the default actor role of an automatic event).
+LEGACY_AGENT = "legacy"
 # Intake: P0 = drop everything (prod down, deadline today) … P3 = whenever. Required on the first row of a NEW task.
 PRIORITIES = ("P0", "P1", "P2", "P3")
 TASK_TEXT_FIELDS = ("title", "parentTaskId", "lane", "acceptance")
@@ -171,12 +178,13 @@ def check_id_list(record, key):
         raise ValueError(f"{key} must be an array of taskIds")
 
 
-def validate_task_fields(record):
+def validate_task_fields(record, existing_task=False):
     for key in TASK_TEXT_FIELDS:
         if key in record and record[key] is not None:
             require_text(record, key)
-    if "createdBy" in record and record["createdBy"] not in CREATORS:
-        raise ValueError(f"createdBy must be one of {', '.join(CREATORS)} (owner = the user asked for it)")
+    allowed = CREATORS + ((UNKNOWN_CREATOR,) if existing_task else ())
+    if "createdBy" in record and record["createdBy"] not in allowed:
+        raise ValueError(f"createdBy must be one of {', '.join(allowed)} (owner = the user asked for it)")
     if "priority" in record and record["priority"] is not None and record["priority"] not in PRIORITIES:
         raise ValueError(f"priority must be one of {', '.join(PRIORITIES)} (P0 = most urgent)")
     if record.get("parentTaskId") == record.get("taskId"):
@@ -241,22 +249,95 @@ def last_worker(rows, task_id):
     return None
 
 
-def build_snapshot(previous, changes, environ=None, worker=None):
-    # Event-level fields describe one row only: drop them from what the new snapshot inherits.
-    record = {**{key: value for key, value in previous.items() if key not in EVENT_FIELDS}, **changes}
-    for key in ("agent", "task"):
-        require_text(record, key)
+def _blocker_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        kind, description = value.get("type"), value.get("description")
+        parts = [str(part).strip() for part in (kind, description) if isinstance(part, (str, int, float)) and str(part).strip()]
+        return ": ".join(parts) if parts else json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
+def _file_text(value):
+    """A legacy `files` entry that is not a string: its compact JSON (same as the Node JSON.stringify)."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _legacy_time(value):
+    """A date-only legacy value becomes midnight UTC; anything else that is not a valid timestamp is dropped."""
+    if isinstance(value, str) and DATE_ONLY_RE.match(value.strip()):
+        value = value.strip() + "T00:00:00Z"
+    try:
+        return utc_timestamp(value, "time")
+    except ValueError:
+        return None
+
+
+def normalize_inherited(previous):
+    """Legacy values inherited from an old row, made v2-valid instead of rejected (only the NEW row is validated).
+
+    owner → agent, goal / title / lastAction → task, blockers [{type, description}] → "type: description" strings,
+    date-only times → ISO midnight UTC (an unparseable inherited time is dropped); other malformed legacy fields are dropped."""
+    inherited = {key: value for key, value in previous.items() if key not in EVENT_FIELDS}
+    if not isinstance(inherited.get("agent"), str) or not inherited["agent"].strip():
+        owner = inherited.get("owner")
+        inherited["agent"] = owner.strip() if isinstance(owner, str) and owner.strip() else LEGACY_AGENT
+    if not isinstance(inherited.get("task"), str) or not inherited["task"].strip():
+        inherited["task"] = task_title(inherited) or str(previous.get("taskId", ""))
     for key in ("files", "blockers"):
-        if key in record and (
-            not isinstance(record[key], list) or any(not isinstance(value, str) for value in record[key])
+        if key in inherited:
+            if isinstance(inherited[key], list):
+                convert = _blocker_text if key == "blockers" else _file_text
+                inherited[key] = [convert(value) for value in inherited[key]]
+            else:
+                del inherited[key]
+    for key in ("startedAt", "completedAt", "createdAt", "updatedAt"):
+        if inherited.get(key) is not None:
+            inherited[key] = _legacy_time(inherited[key])
+    for key in ("lastAction", "verificationGate"):
+        if key in inherited and (not isinstance(inherited[key], str) or not inherited[key].strip()):
+            del inherited[key]
+    if "qaApproved" in inherited and not isinstance(inherited["qaApproved"], bool):
+        del inherited["qaApproved"]
+    if inherited.get("priority") not in PRIORITIES:
+        inherited.pop("priority", None)
+    if inherited.get("createdBy") not in CREATORS + (UNKNOWN_CREATOR,):
+        inherited.pop("createdBy", None)
+    for key in TASK_TEXT_FIELDS:
+        if key in inherited and (not isinstance(inherited[key], str) or not inherited[key].strip()):
+            del inherited[key]
+    for key in ("dependsOn", "relatedTaskIds"):
+        if key in inherited and (not isinstance(inherited[key], list) or any(not isinstance(v, str) or not v.strip() for v in inherited[key])):
+            del inherited[key]
+    if inherited.get("parentTaskId") is not None and inherited.get("parentTaskId") == inherited.get("taskId"):
+        del inherited["parentTaskId"]
+    if inherited.get("completedBy") is not None:
+        try:
+            check_agent_ref(inherited["completedBy"], "completedBy")
+        except ValueError:
+            inherited["completedBy"] = None
+    return inherited
+
+
+def build_snapshot(previous, changes, environ=None, worker=None):
+    # Event-level fields describe one row only: drop them from what the new snapshot inherits. Inherited legacy
+    # values are normalised; only the fields of the NEW row are validated.
+    record = {**(normalize_inherited(previous) if previous else {}), **changes}
+    for key in ("agent", "task"):
+        if key in changes or not previous:
+            require_text(record, key)
+    for key in ("files", "blockers"):
+        if key in changes and (
+            not isinstance(changes[key], list) or any(not isinstance(value, str) for value in changes[key])
         ):
             raise ValueError(f"{key} must be an array of strings")
     for key in ("lastAction", "verificationGate"):
-        if key in record:
-            require_text(record, key)
-    if "qaApproved" in record and not isinstance(record["qaApproved"], bool):
+        if key in changes:
+            require_text(changes, key)
+    if "qaApproved" in changes and not isinstance(changes["qaApproved"], bool):
         raise ValueError("qaApproved must be a boolean")
-    validate_task_fields(record)
+    validate_task_fields(changes, existing_task=bool(previous))
     validate_event_fields(changes)
     if "files" in record:
         record["files"] = [file.replace("\\", "/") for file in record["files"]]
@@ -275,7 +356,12 @@ def build_snapshot(previous, changes, environ=None, worker=None):
         # Who created a task and when never changes; a legacy task without them may get them once.
         for key in ("createdAt", "createdBy"):
             if previous.get(key) is not None:
-                record[key] = previous[key]
+                record[key] = _legacy_time(previous[key]) if key == "createdAt" else previous[key]
+                if key == "createdAt" and record[key] is None:
+                    del record[key]
+        # "unknown" is a placeholder: the owner may still name the real creator later
+        if previous.get("createdBy") == UNKNOWN_CREATOR and changes.get("createdBy") in CREATORS:
+            record["createdBy"] = changes["createdBy"]
     if "actor" not in changes:
         actor = default_actor(record.get("agent"), environ)
         if actor:
@@ -386,7 +472,7 @@ def append_event(raw, path=None, environ=None, detect_handover=True, at=None, on
         now = utc_timestamp(at, "at") if at else now_utc()
         actor = dict(changes.get("actor") or {})
         if not actor.get("role") or "engine" not in actor:
-            actor = {**default_actor(task.get("agent"), environ), **actor}
+            actor = {**default_actor(task.get("agent") if isinstance(task.get("agent"), str) and task["agent"].strip() else LEGACY_AGENT, environ), **actor}
         row = {"taskId": changes["taskId"], **changes, "actor": actor, "at": now, "auto": True}
         validate_event_fields(row)
         lines = []
@@ -461,6 +547,230 @@ def summary_of(record, activity=None):
     return out
 
 
+# ---- Compact views for session start / end (brief, touched) and the session start marker ------------------------
+BRIEF_TITLE_MAX = 60
+SESSION_KEEP_DAYS = 14
+SESSION_KEEP_MAX = 50
+SESSIONS_REL = Path(".aw") / "state" / "sessions.json"  # gitignored: per-machine session start times, never committed
+
+
+def clip_text(value, limit):
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def short_age(seconds):
+    """3d / 5h / 12m / <1m — the unit that keeps the line short."""
+    if seconds is None:
+        return "?"
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "<1m"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def actor_label(rows, record):
+    """role/engine of the newest row that names an actor, else the task's `agent` (legacy), else —."""
+    for row in reversed(rows):
+        actor = row.get("actor")
+        if isinstance(actor, dict) and isinstance(actor.get("role"), str) and actor["role"].strip():
+            role = actor["role"].strip()[:24]
+            return f"{role}/{actor['engine']}" if actor.get("engine") in ENGINES else role
+    agent = record.get("agent")
+    return agent.strip()[:24] if isinstance(agent, str) and agent.strip() else "—"
+
+
+def has_owner_question(record):
+    return any(OWNER_QUESTION_RE.match(_blocker_text(b)) for b in (record.get("blockers") or []) if b is not None)
+
+
+def brief_entries(rows, *, include_closed=False, now=None):
+    """One compact dict per task, sorted: open before closed, P0 → P3 (no priority last), blocked first, most recent first."""
+    now = parse_time(now) if isinstance(now, str) else (now or datetime.now(timezone.utc))
+    latest = merge_latest(rows)
+    activity = last_activity(rows)
+    by_task = {}
+    for row in rows:
+        by_task.setdefault(row["taskId"], []).append(row)
+    entries = []
+    for task_id, record in latest.items():
+        is_open = record.get("status") in OPEN_STATUSES
+        if not is_open and not include_closed:
+            continue
+        when = activity.get(task_id)
+        blockers = record.get("blockers") if isinstance(record.get("blockers"), list) else []
+        entries.append({
+            "taskId": task_id, "priority": record.get("priority") if record.get("priority") in PRIORITIES else None,
+            "status": record.get("status"), "title": clip_text(task_title(record), BRIEF_TITLE_MAX),
+            "lastActor": actor_label(by_task[task_id], record),
+            "lastActivity": when.isoformat().replace("+00:00", "Z") if when else None,
+            "idleSeconds": max(0, int((now - when).total_seconds())) if when else None,
+            "blockers": len(blockers), "ownerQuestion": has_owner_question(record), "open": is_open,
+            "_ts": when.timestamp() if when else 0,
+        })
+    entries.sort(key=lambda e: (not e["open"], PRIORITIES.index(e["priority"]) if e["priority"] else len(PRIORITIES),
+                                e["status"] != "blocked", -e["_ts"], e["taskId"]))
+    for entry in entries:
+        del entry["_ts"]
+    return entries
+
+
+def brief_line(entry):
+    age = short_age(entry["idleSeconds"])
+    parts = [entry["taskId"], entry["priority"] or "—", entry["status"] or "—", entry["title"], entry["lastActor"],
+             f"{age} idle" if entry["open"] else f"{age} ago"]
+    if entry["blockers"]:
+        parts.append(f"blk:{entry['blockers']}")
+    if entry["ownerQuestion"]:
+        parts.append("?owner")
+    return " · ".join(parts)
+
+
+def brief_lines(entries, *, limit=None, total_tasks=None):
+    """Printable lines: a count header, one line per task, and a `+N more` footer when --limit cut the list."""
+    shown = entries if not limit else entries[:limit]
+    open_count = sum(1 for e in entries if e["open"])
+    head = f"{open_count} open" + (f" · {total_tasks} tasks in log" if total_tasks is not None else "")
+    lines = [head] + [brief_line(e) for e in shown]
+    if len(shown) < len(entries):
+        lines.append(f"… +{len(entries) - len(shown)} more (raise --limit)")
+    return lines
+
+
+def row_time(row):
+    for key in ("at", "updatedAt"):
+        when = parse_time(row.get(key))
+        if when:
+            return when
+    return None
+
+
+def touched_tasks(rows, since):
+    """Tasks that have at least one row (snapshot or automatic event) at or after `since`, newest first: what changed."""
+    since = parse_time(since) if isinstance(since, str) else since
+    after, before = {}, {}
+    for row in rows:
+        when = row_time(row)
+        (after if when and when >= since else before).setdefault(row["taskId"], []).append((when, row))
+    latest = merge_latest(rows)
+    out = []
+    for task_id, items in after.items():
+        task_rows = [row for _, row in items]
+        prior = merge_latest([row for _, row in before.get(task_id, [])]).get(task_id)
+        status_before = prior.get("status") if prior else None
+        transitions, last = [], status_before
+        for row in task_rows:
+            status = row.get("status")
+            if isinstance(status, str) and status != last:
+                transitions.append(status)
+                last = status
+        events = {}
+        for row in task_rows:
+            name = row.get("event") or "snapshot"
+            events[name] = events.get(name, 0) + 1
+        record = latest[task_id]
+        note = next((row.get(key) for row in reversed(task_rows) for key in ("lastAction", "summary") if isinstance(row.get(key), str) and row[key].strip()), None)
+        out.append({
+            "taskId": task_id, "priority": record.get("priority") if record.get("priority") in PRIORITIES else None,
+            "title": clip_text(task_title(record), 40), "new": prior is None,
+            "statusBefore": status_before, "statusAfter": record.get("status"), "transitions": transitions,
+            "rows": len(task_rows), "autoRows": sum(1 for row in task_rows if row.get("auto") or row.get("event") in AUTO_EVENTS),
+            "events": events, "lastAction": clip_text(note, 80) if note else None,
+            "lastAt": max(w for w, _ in items if w).isoformat().replace("+00:00", "Z") if any(w for w, _ in items) else None,
+        })
+    out.sort(key=lambda e: e["lastAt"] or "", reverse=True)
+    return out
+
+
+def touched_line(entry):
+    status = "→".join([entry["statusBefore"] or "new", *entry["transitions"]]) if entry["transitions"] else (entry["statusAfter"] or "—")
+    rows = f"{entry['rows']} row{'s' if entry['rows'] != 1 else ''}" + (f" ({entry['autoRows']} auto)" if entry["autoRows"] else "")
+    parts = [entry["taskId"], entry["priority"] or "—", status, rows, entry["title"]]
+    if entry["lastAction"]:
+        parts.append(f"last: {entry['lastAction']}")
+    return " · ".join(parts)
+
+
+def sessions_path(root):
+    return Path(root) / SESSIONS_REL
+
+
+def load_sessions(root):
+    try:
+        data = json.loads(sessions_path(root).read_text(encoding="utf-8"))
+        sessions = data.get("sessions") if isinstance(data, dict) else None
+        return {k: v for k, v in sessions.items() if isinstance(v, dict)} if isinstance(sessions, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def record_session_start(root, session_id, engine=None, source=None, now=None):
+    """Remember when a session began (keyed by session id; the first start wins, so compaction / resume keep the original).
+    One small gitignored file inside the workspace, pruned (14 days, at most 50), replaced atomically. Best effort: False on failure."""
+    session_id = str(session_id or "").strip()[:128]
+    if not session_id:
+        return False
+    now = now or now_utc()
+    sessions = load_sessions(root)
+    sessions.setdefault(session_id, {"startedAt": now, "engine": engine if engine in ENGINES else None, "source": str(source or "")[:16] or None})
+    horizon = (parse_time(now) or datetime.now(timezone.utc)) - timedelta(days=SESSION_KEEP_DAYS)
+    fresh = {k: v for k, v in sessions.items() if (parse_time(v.get("startedAt")) or horizon) >= horizon}
+    fresh = dict(sorted(fresh.items(), key=lambda kv: kv[1].get("startedAt") or "")[-SESSION_KEEP_MAX:])
+    path = sessions_path(root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"sessions": fresh}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def resolve_since(root, *, since=None, session=None, since_session_start=False, environ=None):
+    """(datetime, label): an ISO time, a session id from the start marker, or the current runtime's latest session start
+    (falling back to `started` in context/session-state.json when no marker was recorded)."""
+    env = os.environ if environ is None else environ
+    sessions = load_sessions(root)
+
+    def lookup(session_id):
+        entry = sessions.get(session_id)
+        when = parse_time(entry.get("startedAt")) if entry else None
+        if not when:
+            raise ValueError(f"no start recorded for session {session_id} — pass --since <ISO-8601 time>")
+        return when, f"session {session_id[:12]} started"
+
+    if since is not None:
+        if DATE_ONLY_RE.match(since.strip()):
+            return parse_time(since.strip() + "T00:00:00Z"), "since"
+        if "T" in since and parse_time(since):
+            return parse_time(since), "since"
+        return lookup(since)
+    if session is not None:
+        return lookup(session)
+    engine = detect_engine(env)
+    own = str((env.get("CODEX_THREAD_ID") if engine == "codex" else env.get("CLAUDE_CODE_SESSION_ID")) or "").strip() if engine else ""
+    if own and own in sessions:
+        return lookup(own)
+    ranked = sorted(((parse_time(v.get("startedAt")), k, v) for k, v in sessions.items() if parse_time(v.get("startedAt"))), key=lambda t: t[0], reverse=True)
+    for when, key, entry in ranked:
+        if not engine or entry.get("engine") in (engine, None):
+            return when, f"latest {engine or 'any'} session {key[:12]} started"
+    try:
+        state = json.loads((Path(root) / "context" / "session-state.json").read_text(encoding="utf-8"))
+        started = _legacy_time(state.get("started")) if isinstance(state, dict) else None
+    except (OSError, ValueError):
+        started = None
+    if started:
+        return parse_time(started), "context/session-state.json started (no session marker recorded)"
+    raise ValueError("no session start recorded (the SessionStart hook writes .aw/state/sessions.json) — pass --since <ISO-8601 time>")
+
+
+
 def find_tasks(rows, text, *, include_all=False, recent_days=30, limit=20, now=None):
     """Open tasks plus tasks closed in the last `recent_days` (or all with include_all) that match `text`.
 
@@ -489,7 +799,169 @@ def find_tasks(rows, text, *, include_all=False, recent_days=30, limit=20, now=N
     return [{**summary_of(record, when), "score": score} for score, _, record, when in found[:limit]]
 
 
-AUDIT_KINDS = ("stale", "missing_priority", "missing_created_by", "no_agent_activity", "missing_completed_by", "owner_question")
+AUDIT_KINDS = ("stale", "missing_priority", "missing_created_by", "no_agent_activity", "missing_completed_by", "owner_question",
+               "codex_untrusted", "codex_hooks_unreviewed", "codex_hooks_changed")
+
+
+# ---- Codex setup state (read-only: this script never writes ~/.codex) --------------------------------------------
+# codex-cli ignores a project's .codex/config.toml (developer_instructions, model, hooks, agents) until the folder is
+# trusted: `[projects."<abs path>"] trust_level = "trusted"` in $CODEX_HOME/config.toml (written by `codex --trust`).
+# Project hooks additionally need a one-time review ("Trust all and continue" / /hooks), which Codex stores as
+# `[hooks.state."<hook key>"] trusted_hash = "…"` in the same file. The hook key format is Codex's own, so the review is
+# detected exactly: one state entry per event the workspace registers (see codex_status).
+_TOML_STR = r'(?:"((?:[^"\\]|\\.)*)"|\'([^\']*)\')'
+_PROJECT_RE = re.compile(r"^\s*\[\s*projects\s*\.\s*" + _TOML_STR + r"\s*\]\s*(?:#.*)?$")
+_HOOK_STATE_RE = re.compile(r"^\s*\[\s*hooks\s*\.\s*state\s*\.\s*" + _TOML_STR + r"\s*\]\s*(?:#.*)?$")
+_HOOK_DOTTED_RE = re.compile(r"^\s*hooks\s*\.\s*state\s*\.\s*" + _TOML_STR + r"\s*\.\s*trusted_hash\s*=")
+_PROJECT_DOTTED_RE = re.compile(r"^\s*projects\s*\.\s*" + _TOML_STR + r"\s*\.\s*trust_level\s*=\s*[\"']([^\"']*)[\"']")
+_TRUST_RE = re.compile(r"^\s*trust_level\s*=\s*[\"']([^\"']*)[\"']")
+_HASH_RE = re.compile(r"^\s*trusted_hash\s*=\s*[\"'][^\"']+[\"']")
+
+
+def codex_home(environ=None):
+    env = os.environ if environ is None else environ
+    return Path(env.get("CODEX_HOME") or (Path(env.get("HOME") or env.get("USERPROFILE") or Path.home()) / ".codex"))
+
+
+def _norm_path(value):
+    value = str(value).replace("\\\\", "/").replace("\\", "/").rstrip("/")
+    return value.lower() if sys.platform in ("win32", "darwin") else value
+
+
+def _root_candidates(root):
+    """The workflow root (as given and resolved) and the enclosing git repository root: Codex keys a project by either."""
+    paths = {Path(root)}
+    try:
+        paths.add(Path(root).resolve())
+    except OSError:
+        pass
+    for base in list(paths):
+        for parent in [base, *base.parents]:
+            if (parent / ".git").exists():
+                paths.add(parent)
+                break
+    return {_norm_path(p) for p in paths}
+
+
+_HOOK_EVENT_RE = re.compile(r"^\s*hooks\s*\.\s*([A-Za-z]+)\s*=")
+_HOOK_LINE_RE = re.compile(r"^\s*hooks\s*\.|^\s*\[\s*hooks[\s.\]]")
+
+
+def _snake(event):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()
+
+
+def codex_hooks_hash(root):
+    """sha256 of the `hooks.*` lines of the workspace .codex/config.toml (the hook block aw ships); None without hooks.
+    Same value as the Node codexHooksHash; stored as `codexHooks` in .aw/manifest.json when the review screen was shown."""
+    try:
+        lines = (Path(root) / ".codex" / "config.toml").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    block = [line for line in lines if _HOOK_LINE_RE.match(line)]
+    return hashlib.sha256("\n".join(block).encode("utf-8")).hexdigest() if block else None
+
+
+def codex_hook_events(root):
+    """Snake-case names of the hook events the workspace config registers (hooks.SessionStart = … → session_start)."""
+    try:
+        lines = (Path(root) / ".codex" / "config.toml").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return []
+    events = []
+    for line in lines:
+        match = _HOOK_EVENT_RE.match(line)
+        if match and match.group(1) != "state" and _snake(match.group(1)) not in events:
+            events.append(_snake(match.group(1)))
+    return events
+
+
+def codex_status(root, environ=None):
+    """{enabled, trusted, hooksReviewed, hooksChanged, state} for a workflow root.
+
+    enabled: the workspace carries the Codex tool (.codex/config.toml + AGENTS.md) and Codex looks installed or used
+    (a Codex home folder exists or `codex` is on PATH) — so people who never use Codex are never nagged.
+    AW_CODEX_CHECK=off disables the check. Unreadable / missing config → untrusted, hooks not reviewed.
+    hooksReviewed (codex-cli 0.172): Codex keeps one `[hooks.state."<root>/.codex/config.toml:<event>:<group>:<hook>"]`
+    with a trusted_hash per reviewed hook (event in snake_case, indexes 0:0 for the package's one group / one hook).
+    Reviewed = every event the workspace registers has its exact key, and the hook block is the one whose review was
+    recorded (a different hash in .aw/manifest.json = aw changed the hooks since: review again)."""
+    env = os.environ if environ is None else environ
+    root = Path(root)
+    status = {"enabled": False, "trusted": False, "hooksReviewed": False, "hooksChanged": False, "state": "disabled"}
+    if str(env.get("AW_CODEX_CHECK", "")).strip().lower() == "off":
+        return status
+    if not ((root / ".codex" / "config.toml").is_file() and (root / "AGENTS.md").is_file()):
+        return status
+    home = codex_home(env)
+    if not (home.is_dir() or shutil.which("codex")):
+        return status
+    status["enabled"] = True
+    status["state"] = "untrusted"
+    try:
+        lines = (home / "config.toml").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return status
+    candidates = _root_candidates(root)
+    section = None
+    reviewed_keys = set()
+    for line in lines:
+        project = _PROJECT_RE.match(line)
+        if project:
+            name = project.group(1) if project.group(1) is not None else project.group(2)
+            section = ("project", _norm_path(name.replace('\\"', '"')))
+            continue
+        hook = _HOOK_STATE_RE.match(line)
+        if hook:
+            name = hook.group(1) if hook.group(1) is not None else hook.group(2)
+            section = ("hook", _norm_path(name))
+            continue
+        if line.lstrip().startswith("["):
+            section = None
+            continue
+        dotted = _HOOK_DOTTED_RE.match(line)
+        if dotted:
+            reviewed_keys.add(_norm_path(dotted.group(1) if dotted.group(1) is not None else dotted.group(2)))
+            continue
+        dotted_project = _PROJECT_DOTTED_RE.match(line)  # projects."<path>".trust_level = "trusted" (dotted form)
+        if dotted_project:
+            name = dotted_project.group(1) if dotted_project.group(1) is not None else dotted_project.group(2)
+            if dotted_project.group(3) == "trusted" and _norm_path(name.replace('\\"', '"')) in candidates:
+                status["trusted"] = True
+            continue
+        if section and section[0] == "project" and section[1] in candidates:
+            trust = _TRUST_RE.match(line)
+            if trust and trust.group(1) == "trusted":
+                status["trusted"] = True
+        elif section and section[0] == "hook" and _HASH_RE.match(line):
+            reviewed_keys.add(section[1])
+    events = codex_hook_events(root)
+    status["hooksReviewed"] = all(any(f"{c}/.codex/config.toml:{event}:0:0" in reviewed_keys for c in candidates) for event in events)
+    if status["hooksReviewed"] and events:
+        try:
+            recorded = json.loads((root / ".aw" / "manifest.json").read_text(encoding="utf-8")).get("codexHooks")
+        except (OSError, ValueError, AttributeError):
+            recorded = None
+        if recorded and recorded != codex_hooks_hash(root):
+            status["hooksReviewed"] = False
+            status["hooksChanged"] = True  # every key exists, but aw changed the hook block since the recorded review
+    status["state"] = ("untrusted" if not status["trusted"] else "ok" if status["hooksReviewed"]
+                       else "hooks_changed" if status["hooksChanged"] else "hooks_unreviewed")
+    return status
+
+
+def codex_findings(root, environ=None):
+    """Audit findings for the Codex setup: codex_untrusted (project config ignored) / codex_hooks_unreviewed / codex_hooks_changed."""
+    status = codex_status(root, environ)
+    if not status["enabled"]:
+        return []
+    if not status["trusted"]:
+        return [{"kind": "codex_untrusted", "taskId": "-", "detail": "Codex ignores this workspace's .codex/config.toml (developer_instructions, model table, hooks, agents) until the folder is trusted — run `aw codex-setup` (or `codex --trust` here)"}]
+    if status["hooksChanged"]:
+        return [{"kind": "codex_hooks_changed", "taskId": "-", "detail": "aw changed the Codex hooks since you last reviewed them — run `aw codex-setup` (opens `codex`; choose \"Trust all and continue\" or /hooks) so the new hooks run"}]
+    if not status["hooksReviewed"]:
+        return [{"kind": "codex_hooks_unreviewed", "taskId": "-", "detail": "Codex hooks are not reviewed yet (not detected) — run `aw codex-setup` (or start `codex` in this folder once and choose \"Trust all and continue\" / /hooks)"}]
+    return []
 
 
 def audit_rows(rows, *, stale_days=STALE_DAYS, now=None):
@@ -517,7 +989,7 @@ def audit_rows(rows, *, stale_days=STALE_DAYS, now=None):
                 findings.append({"kind": "stale", "taskId": task_id, "detail": f"{status}, no update for {(now - when).days} days: {title}"[:200]})
             if record.get("priority") not in PRIORITIES:
                 findings.append({"kind": "missing_priority", "taskId": task_id, "detail": f"{status}: {title}"[:200]})
-            if record.get("createdBy") not in CREATORS:
+            if record.get("createdBy") not in CREATORS + (UNKNOWN_CREATOR,):
                 findings.append({"kind": "missing_created_by", "taskId": task_id, "detail": f"{status}: {title}"[:200]})
             if (status == "in_progress" and record.get("createdBy") in CREATORS and record.get("agent") != "angpao"
                     and task_id not in dispatched):
@@ -566,7 +1038,7 @@ def migration_rows(rows, now=None):
         by_task.setdefault(row["taskId"], []).append(row)
     out = []
     for task_id, task_rows in by_task.items():
-        if any(r.get("createdAt") or r.get("createdBy") or r.get("event") == "migrate" for r in task_rows):
+        if any(r.get("createdAt") or r.get("createdBy") in CREATORS or (r.get("event") == "migrate" and r.get("migratedFrom")) for r in task_rows):
             continue
         merged = merge_latest(task_rows)[task_id]
         row = {"taskId": task_id, "event": "migrate", "auto": True, "migratedFrom": "v1"}
@@ -600,6 +1072,30 @@ def migration_rows(rows, now=None):
         row["at"] = now
         out.append(row)
     return out
+
+
+def unknown_creator_rows(rows, now=None):
+    """One row per OPEN task that still has no createdBy: {createdBy: "unknown"} (the owner's decision for legacy
+    tasks). It carries no status and no other task field, so nothing else about the task changes. Idempotent."""
+    now = now or now_utc()
+    out = []
+    for task_id, record in merge_latest(rows).items():
+        if record.get("status") in OPEN_STATUSES and record.get("createdBy") is None:
+            out.append({"taskId": task_id, "event": "migrate", "auto": True, "createdBy": UNKNOWN_CREATOR,
+                        "summary": "createdBy set to unknown (legacy task, creator not recorded)", "at": now})
+    return out
+
+
+def set_unknown_creators(path=None, dry_run=False):
+    path = path or LOG_PATH
+    if not path.exists():
+        return []
+    with open_log("rb" if dry_run else "a+b", path) as log:
+        lock_log(log, exclusive=not dry_run)
+        added = unknown_creator_rows(read_rows(log))
+        if added and not dry_run:
+            write_lines(log, [json_line(row) for row in added])
+    return added
 
 
 def is_backfill_line(raw):
@@ -678,6 +1174,8 @@ def main():
     migrator.add_argument("--rows", action="store_true", help="with --dry-run: print the backfill rows as JSONL (aw upgrade appends them itself)")
     migrator.add_argument("--log", help="another task log (aw upgrade passes the workspace log)")
     migrator.add_argument("--undo-since", type=int, metavar="OFFSET", help="remove the backfill rows after this byte offset (aw upgrade rollback); keeps every other row")
+    unknown = commands.add_parser("set-unknown-creators", help='append createdBy:"unknown" to every open task that has no createdBy; append-only, idempotent')
+    unknown.add_argument("--dry-run", action="store_true", help="list the tasks without writing")
     ingest = commands.add_parser("ingest-codex", help="replay recent Codex rollouts: spawn_agent with Task: [taskId] → assign / agent_result events")
     ingest.add_argument("--rollout", help="one rollout file (a child rollout replays its parent)")
     ingest.add_argument("--days", type=float, default=2, help="rollouts changed in the last N days (2)")
@@ -687,6 +1185,18 @@ def main():
     finder.add_argument("--all", action="store_true", help="also search tasks closed more than --recent-days ago")
     finder.add_argument("--recent-days", type=int, default=30, help="closed tasks updated within this many days count as recent (30)")
     finder.add_argument("--limit", type=int, default=20)
+    briefer = commands.add_parser("brief", help="one compact line per task (id · priority · status · title · last actor · idle · blockers · owner question); P0→P3, blocked first, then recent")
+    scope = briefer.add_mutually_exclusive_group()
+    scope.add_argument("--open", action="store_true", help="pending, in_progress and blocked tasks only (default)")
+    scope.add_argument("--all", action="store_true", help="also closed tasks, after the open ones")
+    briefer.add_argument("--limit", type=int, help="show at most N tasks (a `+N more` line says how many were cut)")
+    briefer.add_argument("--json", action="store_true", help="print a JSON array instead of lines")
+    toucher = commands.add_parser("touched", help="tasks with any row (snapshot or automatic event) since a time or session start, and what changed")
+    since = toucher.add_mutually_exclusive_group(required=True)
+    since.add_argument("--since", help="an ISO-8601 time (or a date), or a session id recorded at session start")
+    since.add_argument("--session", help="a session id recorded by the SessionStart hook")
+    since.add_argument("--since-session-start", action="store_true", help="the latest session of this runtime (falls back to context/session-state.json)")
+    toucher.add_argument("--json", action="store_true", help="print a JSON object {since, label, tasks[]}")
     auditor = commands.add_parser("audit", help="report log drift: stale / missing priority, createdBy, completedBy / open owner questions; exits 0")
     auditor.add_argument("--json", action="store_true", help="print one JSON object {total, counts, findings}")
     auditor.add_argument("--stale-days", type=int, default=STALE_DAYS, help=f"open tasks with no row for this many days are stale ({STALE_DAYS})")
@@ -698,6 +1208,8 @@ def main():
             findings = audit_rows(read_rows_at(), stale_days=max(1, args.stale_days))
         except (OSError, ValueError) as exc:
             findings = [{"kind": "log_error", "taskId": "-", "detail": str(exc)[:200]}]
+        if not (findings and findings[0]["kind"] == "log_error"):
+            findings = findings + codex_findings(LOG_PATH.parents[1])
         report = audit_report([f for f in findings if f["kind"] in AUDIT_KINDS])
         if findings and findings[0]["kind"] == "log_error":
             report["error"] = findings[0]["detail"]
@@ -742,6 +1254,10 @@ def main():
             else:
                 verb = "would append" if args.dry_run else "appended"
                 print(f"migrate: {verb} {len(backfill)} backfill row(s)" + (f" for {', '.join(r['taskId'] for r in backfill[:20])}{' …' if len(backfill) > 20 else ''}" if backfill else " — log already v2"))
+        elif args.command == "set-unknown-creators":
+            added = set_unknown_creators(dry_run=args.dry_run)
+            verb = "would set" if args.dry_run else "set"
+            print(f"set-unknown-creators: {verb} createdBy=unknown on {len(added)} open task(s)" + (f": {', '.join(r['taskId'] for r in added[:20])}{' …' if len(added) > 20 else ''}" if added else ""))
         elif args.command == "ingest-codex":
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import codex_tasklog
@@ -751,6 +1267,25 @@ def main():
             else:
                 lines = codex_tasklog.ingest_recent(LOG_PATH.parents[1], log_path=LOG_PATH, days=max(0.01, args.days), any_cwd=args.any_cwd)
             print(f"ingest-codex: {len(lines)} event row(s) written")
+        elif args.command == "brief":
+            rows = read_rows_at()
+            entries = brief_entries(rows, include_closed=args.all)
+            limit = max(1, args.limit) if args.limit else None
+            if args.json:
+                sys.stdout.buffer.write(json.dumps(entries[:limit] if limit else entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+            else:
+                for line in brief_lines(entries, limit=limit, total_tasks=len({r["taskId"] for r in rows})):
+                    sys.stdout.buffer.write(line.encode("utf-8") + b"\n")
+        elif args.command == "touched":
+            since_time, label = resolve_since(LOG_PATH.parents[1], since=args.since, session=args.session, since_session_start=args.since_session_start)
+            items = touched_tasks(read_rows_at(), since_time)
+            stamp = since_time.isoformat().replace("+00:00", "Z")
+            if args.json:
+                sys.stdout.buffer.write(json.dumps({"since": stamp, "label": label, "tasks": items}, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+            else:
+                sys.stdout.buffer.write(f"touched since {stamp} ({label}): {len(items)} task(s)\n".encode("utf-8"))
+                for item in items:
+                    sys.stdout.buffer.write(touched_line(item).encode("utf-8") + b"\n")
         elif args.command == "find":
             for item in find_tasks(read_rows_at(), args.text, include_all=args.all, recent_days=max(0, args.recent_days), limit=max(1, args.limit)):
                 sys.stdout.buffer.write(json_line(item).encode("utf-8") + b"\n")

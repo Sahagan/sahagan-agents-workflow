@@ -111,16 +111,6 @@
               <button type="button" class="map-chip-btn" id="mapFollowChat"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M0 1h8v5H3L1 8V6H0z"/></svg><span id="mapFollowChatText">คุย</span></button>
               <button type="button" class="map-chip-btn map-chip-x" id="mapFollowStop" aria-label="เลิกติดตาม" title="เลิกติดตาม (Esc)" data-i18n-attr="aria-label:map.unfollow;title:map.unfollowTitle"><svg viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges"><path d="M1 1h2v1h2V1h2v2H6v2h1v2H5V6H3v1H1V5h1V3H1z"/></svg></button>
             </div>
-          <!-- v1.11 Task map: Task map "Full view" — sits exactly over the office canvas; the right-hand panel stays usable -->
-          <div class="tm-ex" id="tmEx" hidden role="region" aria-labelledby="tmExT" tabindex="-1">
-            <div class="tm-ex-head">
-              <h2 id="tmExT"><span data-i18n="tm.title">แผนที่งาน</span></h2>
-              <span class="tm-ex-hint" data-i18n="tm.exHint">แสดงเต็มพื้นที่ออฟฟิศ — แผงด้านขวายังใช้งานได้</span>
-              <button type="button" class="tm-btn tm-ex-close" id="tmExClose"><span aria-hidden="true">⇲</span> <span data-i18n="tm.collapseEx">ย่อกลับ</span> <kbd>Esc</kbd></button>
-            </div>
-            <div class="tm-ex-map tm" id="tmExMain"></div>
-            <aside class="tm-ex-side" id="tmExSide" aria-live="polite"></aside>
-          </div>
           </div>
           <section class="stage-card" id="emptyCard" aria-labelledby="emptyTitle" hidden>
             <span class="stage-card-art" id="emptyArt" aria-hidden="true"></span>
@@ -216,7 +206,6 @@
         <!-- v1.11 Task map: task map (web/taskmap*.js) — read-only view of projects/task-log.jsonl via GET /api/tasks -->
         <div class="tabpanel" role="tabpanel" id="panel-taskmap" aria-labelledby="tab-taskmap" tabindex="0" hidden>
           <div class="tm" id="tmPanel"></div>
-          <div class="tm-panel-stub" id="tmPanelStub" hidden></div>
         </div>
       </aside>
     </main>
@@ -461,6 +450,17 @@
   </dialog>
 
   <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- v1.11.1 Task map: the ONE full-screen view — a modal workspace over the whole window (focus trapped; Esc / close returns to the office) -->
+  <div class="tm-ex" id="tmEx" hidden role="dialog" aria-modal="true" aria-labelledby="tmExT" tabindex="-1">
+    <div class="tm-ex-head">
+      <h2 id="tmExT"><span data-i18n="tm.title">แผนที่งาน</span></h2>
+      <span class="tm-ex-hint" data-i18n="tm.exHint">ลากเพื่อเลื่อนแผนที่ · Shift+ลูกศร เลื่อน · + / − ซูม</span>
+      <button type="button" class="tm-btn tm-ex-close" id="tmExClose"><span aria-hidden="true">✕</span> <span data-i18n="tm.collapseEx">กลับสู่ออฟฟิศ</span> <kbd>Esc</kbd></button>
+    </div>
+    <div class="tm-ex-map tm" id="tmExMain"></div>
+    <aside class="tm-ex-side" id="tmExSide" aria-live="polite" data-i18n-attr="aria-label:tm.sheetAria" aria-label="รายละเอียดงาน"></aside>
+  </div>
 
   <script src="i18n.js"></script>
   <script src="util.js"></script>

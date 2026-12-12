@@ -477,10 +477,50 @@
     return rows;
   }
 
+  /* ------------------------------------------------------------------ the compact tab: summary + top open tasks */
+  /** the numbers behind the minimal tab. Never filtered (it is the whole log):
+   *  open = pending + in_progress (the "Open" filter), inProgress is part of open, blocked = blocked + failed,
+   *  doneWeek = completed within the last 7 days (completedAt, else the last event), stale = open and quiet > 14 days,
+   *  lanes = per lane { key, open, blocked, total } (newest activity first), last = { at, id } of the newest event */
+  function summarize(forest, info, now) {
+    const s = { total: 0, open: 0, inProgress: 0, blocked: 0, doneWeek: 0, done: 0, stale: 0, lanes: [], last: null };
+    const cut = now - 7 * DAY;
+    for (const f of info.task.values()) {
+      s.total++;
+      if (f.status === 'completed') {
+        s.done++;
+        const t = forest.byId.get(f.id);
+        const c = t ? ts(t.completedAt) : null;
+        const at = c != null ? c : f.last;
+        if (at != null && at >= cut && at <= now + DAY) s.doneWeek++;
+      } else if (f.status === 'blocked' || f.status === 'failed') s.blocked++;
+      else {
+        s.open++;
+        if (f.status === 'in_progress') s.inProgress++;
+      }
+      if (f.stale) s.stale++;
+      if (f.last != null && (!s.last || f.last > s.last.at)) s.last = { at: f.last, id: f.id };
+    }
+    s.lanes = info.lanes.map((l) => ({ key: l.key, open: l.open, blocked: l.blocked, total: l.total }));
+    return s;
+  }
+  /** the open tasks (pending / in_progress / blocked) in the order the compact list shows them: priority first
+   *  (P0 → P3 → none), then blocked before running before queued, then the newest activity, then id.
+   *  → { ids: first `limit` ids, total: how many are open } */
+  function topOpen(forest, info, limit) {
+    const rows = [];
+    for (const f of info.task.values()) if (f.status === 'pending' || f.status === 'in_progress' || f.status === 'blocked') rows.push(f);
+    rows.sort((a, b) => prioRank(a.prio) - prioRank(b.prio) || rank(a.status) - rank(b.status) || (b.last ?? 0) - (a.last ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const n = limit == null ? rows.length : Math.max(0, limit);
+    return { ids: rows.slice(0, n).map((f) => f.id), total: rows.length };
+  }
+
   /* ------------------------------------------------------------------ deterministic map layout */
+  /** map zoom steps (full-screen Map only) */
+  const MZOOMS = [0.6, 0.8, 1, 1.25, 1.5];
   const GEOM = {
     compact: { NW: 216, NH: 86, GX: 28, GY: 12, PAD: 10, LH: 30, LGAP: 10 },
-    expanded: { NW: 300, NH: 82, GX: 44, GY: 14, PAD: 24, LH: 34, LGAP: 14 },
+    expanded: { NW: 336, NH: 82, GX: 44, GY: 14, PAD: 24, LH: 34, LGAP: 14 },
   };
   /** tidy tree per lane, lanes stacked: { nodes:[{id,x,y,w,h,depth,lane}], lanes:[{key,y,h}], stubs:[{key,x,y,w,h}], pos:Map, W, H } */
   function layoutMap(visible, geom) {
@@ -679,7 +719,7 @@
     ts, dayStart, dayEnd, addDays, addMonths, daysInMonth, startOfMonth, monthName, yearLabel, diffParts, fmtDuration, fmtDate,
     normStatus, isOpenStatus, taskStart, lastActivity, taskSpan, staleInfo, hasHandover,
     rangeOverlaps, presetRange, rangeLabel, monthGrid, weekdayNames, moveDay, pickDay, yearPageStart,
-    PRIOS, prioOf, prioRank, laneKey, fitScroll, buildForest, analyze, applyFilters, statusMatch, buildVisible, flatten, oldDoneTree, layoutMap, edgeRoute, windowNodes,
+    PRIOS, prioOf, prioRank, laneKey, fitScroll, summarize, topOpen, MZOOMS, buildForest, analyze, applyFilters, statusMatch, buildVisible, flatten, oldDoneTree, layoutMap, edgeRoute, windowNodes,
     zoomFor, tlDomain, tlX, tlWidth, tlAxis, tlBar,
   };
 });

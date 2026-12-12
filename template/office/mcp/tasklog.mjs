@@ -2,7 +2,7 @@
 // Zero npm dependencies. Parity-tested against the Python implementation.
 import fs from 'node:fs'
 import path from 'node:path'
-import { OPEN_STATUSES, STATUSES, EVENT_FIELDS, validateTaskFields, validateEventFields, defaultActor, detectEngine, refOf, lastWorker, parseRows } from '../lib/tasklog.mjs'
+import { OPEN_STATUSES, STATUSES, EVENT_FIELDS, CREATORS, UNKNOWN_CREATOR, PRIORITIES, ENGINES, validateTaskFields, validateEventFields, defaultActor, detectEngine, refOf, lastWorker, parseRows } from '../lib/tasklog.mjs'
 
 export { OPEN_STATUSES, STATUSES }
 
@@ -93,20 +93,74 @@ export function readLatest(content) {
   return { latest, count }
 }
 
-// Build a merged snapshot with auto-computed timestamps (same semantics as Python build_snapshot, task log v2).
-export function buildSnapshot(previous, changes, { env = process.env, worker = null } = {}) {
-  const inherited = Object.fromEntries(Object.entries(previous).filter(([k]) => !EVENT_FIELDS.includes(k)))
-  const record = { ...inherited, ...changes }
-  for (const key of ['agent', 'task']) requireText(record, key)
+const LEGACY_AGENT = 'legacy'
+const isText = v => typeof v === 'string' && v.trim() !== ''
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+function blockerText(v) {
+  if (typeof v === 'string') return v
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const parts = [v.type, v.description].filter(x => (typeof x === 'string' || typeof x === 'number') && String(x).trim()).map(x => String(x).trim())
+    if (parts.length) return parts.join(': ')
+    return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))))
+  }
+  return String(v)
+}
+
+function legacyTime(v) {
+  if (typeof v === 'string' && DATE_ONLY.test(v.trim())) v = v.trim() + 'T00:00:00Z'
+  try { return utcTimestamp(v, 'time') } catch { return null }
+}
+
+// Same as task_log.normalize_inherited: legacy values inherited from an old row are made v2-valid, never rejected.
+export function normalizeInherited(previous) {
+  const out = Object.fromEntries(Object.entries(previous).filter(([k]) => !EVENT_FIELDS.includes(k)))
+  if (!isText(out.agent)) out.agent = isText(out.owner) ? out.owner.trim() : LEGACY_AGENT
+  if (!isText(out.task)) {
+    const t = ['title', 'task', 'goal', 'lastAction'].map(k => out[k]).find(isText)
+    out.task = t ? t.split(/\s+/).filter(Boolean).join(' ') : String(previous.taskId ?? '')
+  }
   for (const key of ['files', 'blockers']) {
-    if (key in record && (!Array.isArray(record[key]) || record[key].some(v => typeof v !== 'string')))
+    if (key in out) {
+      if (Array.isArray(out[key])) out[key] = out[key].map(v => (key === 'blockers' ? blockerText(v) : typeof v === 'string' ? v : JSON.stringify(v)))
+      else delete out[key]
+    }
+  }
+  for (const key of ['startedAt', 'completedAt', 'createdAt', 'updatedAt']) {
+    if (out[key] != null) out[key] = legacyTime(out[key])
+  }
+  for (const key of ['lastAction', 'verificationGate']) if (key in out && !isText(out[key])) delete out[key]
+  if ('qaApproved' in out && typeof out.qaApproved !== 'boolean') delete out.qaApproved
+  if (!PRIORITIES.includes(out.priority)) delete out.priority
+  if (![...CREATORS, UNKNOWN_CREATOR].includes(out.createdBy)) delete out.createdBy
+  for (const key of ['title', 'parentTaskId', 'lane', 'acceptance']) if (key in out && !isText(out[key])) delete out[key]
+  for (const key of ['dependsOn', 'relatedTaskIds']) {
+    if (key in out && (!Array.isArray(out[key]) || out[key].some(v => !isText(v)))) delete out[key]
+  }
+  if (out.parentTaskId != null && out.parentTaskId === out.taskId) delete out.parentTaskId
+  if (out.completedBy != null) {
+    const c = out.completedBy
+    const ok = c && typeof c === 'object' && !Array.isArray(c) && isText(c.role) && (!('engine' in c) || ENGINES.includes(c.engine))
+    if (!ok) out.completedBy = null
+  }
+  return out
+}
+
+// Build a merged snapshot with auto-computed timestamps (same semantics as Python build_snapshot, task log v2).
+// Inherited legacy values are normalised; only the fields of the NEW row are validated.
+export function buildSnapshot(previous, changes, { env = process.env, worker = null } = {}) {
+  const isNew = Object.keys(previous).length === 0
+  const record = { ...(isNew ? {} : normalizeInherited(previous)), ...changes }
+  for (const key of ['agent', 'task']) if (key in changes || isNew) requireText(record, key)
+  for (const key of ['files', 'blockers']) {
+    if (key in changes && (!Array.isArray(changes[key]) || changes[key].some(v => typeof v !== 'string')))
       throw new Error(`${key} must be an array of strings`)
   }
   for (const key of ['lastAction', 'verificationGate']) {
-    if (key in record) requireText(record, key)
+    if (key in changes) requireText(changes, key)
   }
-  if ('qaApproved' in record && typeof record.qaApproved !== 'boolean') throw new Error('qaApproved must be a boolean')
-  validateTaskFields(record)
+  if ('qaApproved' in changes && typeof changes.qaApproved !== 'boolean') throw new Error('qaApproved must be a boolean')
+  validateTaskFields(changes, { existingTask: !isNew })
   validateEventFields(changes)
   if ('files' in record) record.files = record.files.map(f => f.replace(/\\/g, '/'))
 
@@ -114,13 +168,17 @@ export function buildSnapshot(previous, changes, { env = process.env, worker = n
   const now = nowUtc()
   record.updatedAt = now
   record.at = now
-  const isNew = Object.keys(previous).length === 0
   if (isNew) {
     if (!('createdBy' in changes)) throw new Error('createdBy is required for a new task: owner (the user asked for it) or angpao')
     if (changes.priority == null) throw new Error('priority is required for a new task: P0, P1, P2 or P3 (ask the owner when it is unclear)')
     record.createdAt = changes.createdAt || now
   } else {
-    for (const key of ['createdAt', 'createdBy']) if (previous[key] != null) record[key] = previous[key]
+    for (const key of ['createdAt', 'createdBy']) {
+      if (previous[key] != null) record[key] = key === 'createdAt' ? legacyTime(previous[key]) : previous[key]
+      if (record[key] === null) delete record[key]
+    }
+    // "unknown" is a placeholder: the owner may still name the real creator later
+    if (previous.createdBy === UNKNOWN_CREATOR && CREATORS.includes(changes.createdBy)) record.createdBy = changes.createdBy
   }
   if (!('actor' in changes)) {
     const actor = defaultActor(record.agent, env)

@@ -20,6 +20,8 @@ export const EVENTS = ['start', 'dispatch_result', 'qa_verdict', 'blocker', 'com
 export const AUTO_EVENTS = ['assign', 'handover', 'agent_result'];
 export const ENGINES = ['claude', 'codex'];
 export const CREATORS = ['owner', 'angpao'];
+// "unknown": the owner's decision for a LEGACY task whose creator is not known. Valid only when updating an existing task.
+export const UNKNOWN_CREATOR = 'unknown';
 // Intake priority: required on the first row of a NEW task (legacy tasks exempt), P0 = most urgent.
 export const PRIORITIES = ['P0', 'P1', 'P2', 'P3'];
 export const EVENT_FIELDS = ['event', 'actor', 'summary', 'at', 'from', 'to', 'result', 'category', 'auto', 'migratedFrom'];
@@ -99,9 +101,10 @@ const checkIdList = (record, key) => {
   if (key in record && (!Array.isArray(record[key]) || record[key].some((v) => !text(v)))) throw new Error(`${key} must be an array of taskIds`);
 };
 
-export const validateTaskFields = (record) => {
+export const validateTaskFields = (record, { existingTask = false } = {}) => {
   for (const key of ['title', 'parentTaskId', 'lane', 'acceptance']) if (key in record && record[key] != null && !text(record[key])) throw new Error(`${key} must be a non-empty string`);
-  if ('createdBy' in record && !CREATORS.includes(record.createdBy)) throw new Error(`createdBy must be one of ${CREATORS.join(', ')} (owner = the user asked for it)`);
+  const allowed = existingTask ? [...CREATORS, UNKNOWN_CREATOR] : CREATORS;
+  if ('createdBy' in record && !allowed.includes(record.createdBy)) throw new Error(`createdBy must be one of ${allowed.join(', ')} (owner = the user asked for it)`);
   if (record.priority != null && !PRIORITIES.includes(record.priority)) throw new Error(`priority must be one of ${PRIORITIES.join(', ')} (P0 = most urgent)`);
   if (record.parentTaskId != null && record.parentTaskId === record.taskId) throw new Error('parentTaskId must name another task');
   for (const key of ['dependsOn', 'relatedTaskIds']) checkIdList(record, key);
@@ -213,7 +216,7 @@ export const appendTaskEvent = (logPath, event, { env = process.env, detectHando
   if (oncePerRun && runId && rows.some((r) => r.taskId === changes.taskId && r.event === changes.event && r.actor && r.actor.runId === runId)) return [];
   const now = at && !Number.isNaN(Date.parse(at)) && /T/.test(at) ? new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z') : nowUtc();
   let actor = { ...(changes.actor || {}) };
-  if (!text(actor.role) || !('engine' in actor)) actor = { ...defaultActor(task.agent, env), ...actor };
+  if (!text(actor.role) || !('engine' in actor)) actor = { ...defaultActor(text(task.agent) ? task.agent : 'legacy', env), ...actor };
   for (const [k, v] of Object.entries(actor)) if (v == null) delete actor[k];
   const row = { taskId: changes.taskId, ...changes, actor, at: now, auto: true };
   validateEventFields(row);

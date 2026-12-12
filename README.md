@@ -16,16 +16,16 @@ Created and maintained by **[Sahagan Nuytoom](https://github.com/Sahagan)** · [
 
 ## What's new in 1.11
 
-![Task map in full view: lanes of tasks with priority, status, creator and the agent working on each (Claude or Codex), and the task detail with its timeline (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap.png)
+![The high-rise Virtual Office with the Task map tab beside it: counts, the top open tasks by priority with the agent on each (Claude or Codex), and an Expand to full screen button (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.1/.github/assets/office-taskmap.png)
 
-- **Task map in the Virtual Office.** A new tab draws every task in the task log as a pixel-art mind map: lanes per project, parent → subtask, "waits for" and related links, status icons, priority badges, who created it (owner or Angpao), which agent is on it (Claude or Codex) and when it finished. Click a task for its timeline: who did what and when, and who picked up unfinished work (for example Codex → Claude). Map, List and Timeline views; the Timeline zooms from weeks to years for long-running work; a calendar picks the date range. Screenshots use mock data.
+- **Task map in the Virtual Office.** The tab shows a short summary first (counts, the top open tasks, lanes); **Expand to full screen** opens the whole map, which you can drag, zoom and filter. It draws every task in the task log as a pixel-art mind map: lanes per project, parent → subtask, "waits for" and related links, status icons, priority badges, who created it (owner or Angpao), which agent is on it (Claude or Codex) and when it finished. Click a task for its timeline: who did what and when, and who picked up unfinished work (for example Codex → Claude). Map, List and Timeline views; the Timeline zooms from weeks to years for long-running work; a calendar picks the date range. Screenshots use mock data.
 - **The workflow always follows the task log, in Claude Code and Codex.** Every owner request is prioritised (P0–P3), related to existing work and recorded before work starts; when a required detail is missing, Angpao asks one question and records the task as pending. Hooks re-inject the role, the intake rules and the open tasks after compaction or resume, and remind on every request, in both Claude Code and Codex (`scripts/workflow_hook.py`).
-- **Task log v2, recorded automatically.** Tasks carry createdAt / createdBy, priority, lane, acceptance, relations and completedBy (agent + engine). `aw spawn`, the bridge, the Claude Agent tool and Codex `spawn_agent` write assign / handover / result events on their own. `task_log.py find` and `audit` keep the log complete.
+- **Task log v2, recorded automatically.** Tasks carry createdAt / createdBy, priority, lane, acceptance, relations and completedBy (agent + engine). `aw spawn`, the bridge, the Claude Agent tool and Codex `spawn_agent` write assign / handover / result events on their own. `task_log.py brief` / `touched` give session start and end a 2 KB view of the log; `find` and `audit` keep it complete.
 - **Old tasks show up too.** `aw upgrade` backfills tasks from older versions (append-only; nothing is invented) so they appear on the map with dates and lanes.
 
-| Timeline view (months to years) | Date range from a calendar |
+| Full-screen map (drag to pan, filters) | Timeline, weeks to years |
 |---|---|
-| ![Timeline view at year zoom: one bar per task from creation to completion, with handover markers and a today line (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap-timeline.png) | ![Calendar popover with a date range selected and presets for 7 days, 30 days, this quarter and this year (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.0/.github/assets/office-taskmap-calendar.png) |
+| ![Full-screen Task map: lanes, parent and dependency links, priority and status, creator, agent and engine, with the task detail and its timeline (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.1/.github/assets/office-taskmap-full.png) | ![Full-screen timeline at year zoom: one bar per task from creation to completion, handover markers and a today line (mock data)](https://raw.githubusercontent.com/Sahagan/sahagan-agents-workflow/v1.11.1/.github/assets/office-taskmap-timeline.png) |
 
 ---
 
@@ -222,9 +222,9 @@ In practice: a stale lock is released only when its owner PID is really gone (`-
 
 ## Session lifecycle
 
-**`/session-start`.** Angpao reads `WORKFLOW.md` and the coordination rules, scans `persona/` for roles, and loads `PROJECT.md` and the memory index. It reads the whole task log to find the latest status per task ID, reconciles that with `context/session-state.json`, and reports what is really pending, keeping stale entries apart from confirmed ones.
+**`/session-start`.** Angpao reads `WORKFLOW.md` and the coordination rules, scans `persona/` for roles, and loads `PROJECT.md` and the memory index. It reads the open tasks as one compact line each (`task_log.py brief --open`, about 2 KB for a log with a dozen open tasks) plus the `audit` summary — full rows (`latest`) only for the tasks it will work on — reconciles that with `context/session-state.json`, and reports what is really pending, keeping stale entries apart from confirmed ones.
 
-**`/session-end`.** Completed work goes into the task log with evidence. Unfinished work records its last action and blockers. Decisions worth keeping become memory files. Rules change only where the session produced evidence, and only in the shared rule files. Nothing is committed or pushed automatically.
+**`/session-end`.** `task_log.py touched --since-session-start` lists only the tasks that had rows during this session (the SessionStart hook records each session's start in the gitignored `.aw/state/sessions.json`), so `session_end` rows go to those tasks, not to the whole log. Completed work goes into the task log with evidence. Unfinished work records its last action and blockers. Decisions worth keeping become memory files. Rules change only where the session produced evidence, and only in the shared rule files. Nothing is committed or pushed automatically.
 
 Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/`, so Claude Code and Codex run the same protocol.
 
@@ -242,6 +242,7 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 | Command | What it does |
 |---|---|
 | `aw init <name> [parent-dir] [--office\|--no-office] [--yes] [--lang th\|en] [--tool claude\|codex\|both] [--no-skills]` | Creates `workspace-<name>/` with `agents-workflow/` and a VS Code `.code-workspace`, from the bundled template (no network needed). Optionally installs the office, initialises a local git repository, and installs the agent skills from GitHub. |
+| `aw codex-setup [--workspace <dir>] [--yes]` | Trusts the workflow root for Codex by running `codex exec --trust` there (asks first), then tells you the one-time hook review. Never edits `~/.codex/config.toml` itself. |
 | `aw upgrade [path] [--dry-run] [--strict] [--rollback [<backup>]]` | Applies the template bundled with the installed package with a 3-way merge that keeps your edits and the team section of every file (see [Upgrading & customising](#upgrading--customising)). Changed files are backed up to `.upgrade-backup-*` (gitignored); a failure rolls back. `.claude/settings.json` is merged, not overwritten. If a newer package exists, it installs that and asks you to rerun. **Never overwritten:** `memories/`, `projects/`, `tasks/`, `research/`, `PROJECT.md`, `context/session-state.json`, the bridge's runtime state, `model-budget-policy.local.json`, `.office/` and `office/config.json`. |
 | `aw office [--workspace <p>] [--port <n>] [--no-open] [--install] [--uninstall-hooks] [--font <file>\|none] [--rotate-token]` | Starts the office for the workspace you are in. `--clean-uploads [--older-than 7d]` removes Console uploads without starting the office. |
 | `aw spawn --role <r> --engine claude\|codex [--category <c>] --task "…" -- <cmd>` | Runs a persona CLI so it shows up in the office as a teammate of the calling session, with the model and effort of its [model table](#model-table) row. |
@@ -249,6 +250,7 @@ Both skills are mirrored byte-for-byte in `.claude/skills/` and `.agents/skills/
 | `aw models [--json] [--sync]` | Prints the model table this workspace uses; `--sync` makes `.claude/agents`, `.codex/agents` and `.codex/config.toml` follow it. |
 | `aw handoff [--print]` · `aw handoff continue --to codex\|claude [--role r]` | Writes the living handoff, or continues the same role on the other CLI. |
 | `aw persona add\|list\|show\|remove` · `aw workspace add\|list\|remove` | Manages teammates and workspace folders. |
+| `python3 scripts/task_log.py brief [--open\|--all] [--limit N] [--json]` · `touched --since <ISO\|session-id> \| --session <id> \| --since-session-start [--json]` | Not an `aw` command — the workspace's own helper. `brief`: one line per task (id · priority · status · title · last actor · idle · blockers · owner question), P0 → P3, blocked first. `touched`: the tasks with any row since a time or this session's start, and what changed. Also `latest`, `find`, `audit`, `append`, `event`. |
 | `aw doctor` · `aw help` | Checks Node, Python, subscription logins, API-key variables and office wiring. `aw help` prints the full help. |
 
 ---
@@ -273,6 +275,10 @@ Commit `.aw/` with the workspace (aw init and aw upgrade do), so a fresh clone s
 ---
 
 <!-- local additions: write your team's rules, lessons and tweaks below this line — aw upgrade always keeps this part -->
+
+**Codex needs two one-time steps per machine.** Codex (codex-cli 0.172+) silently ignores a project's `.codex/config.toml` (developer instructions, model table, hooks, agent roles) until the folder is trusted, and runs project hooks only after you review them. `aw init` and `aw upgrade` on a terminal ask once ("Set up Codex for this workspace now? [Y/n]"): yes runs `codex exec --trust` and then opens `codex` so its "Hooks need review" screen appears (choose "Trust all and continue", then type /quit). With `--yes`, CI, no terminal or "no" nothing is launched and the two steps are printed; nothing is asked when the setup is already detected as done. `aw doctor` shows both steps too. `aw codex-setup` (asks first; `--yes` skips the question) runs `codex exec --trust` in the workflow root so Codex itself saves the trust in `~/.codex/config.toml`; aw only reads that file and never edits it. Then open `codex` in the folder once and choose "Trust all and continue" (or `/hooks`). `task_log.py audit` reports `codex_untrusted` / `codex_hooks_unreviewed` until both are done (hook review is detected from the exact state keys); `AW_CODEX_CHECK=off` silences the check. The intake rules still reach Codex before that through `AGENTS.md`.
+
+**Submodules.** A skill folder that is a git submodule (or its own repository) is never written into by the skill refresh, and changed paths inside a submodule are left out of the upgrade commit with a note — update and commit them in their own repository.
 ## Our team rules
 - ...
 ```
