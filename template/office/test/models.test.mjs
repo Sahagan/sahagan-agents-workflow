@@ -33,6 +33,12 @@ const runSpawn = (root, bin, args) => {
   return { ...r, argv: fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null };
 };
 const ledger = (root) => readJsonl(path.join(root, 'context', 'agent-bridge-ledger.jsonl'));
+// 2.0.2: spawn.mjs adds `-o <log dir>/<agentId>.last.txt` to a `codex exec` child; the table assertions look past that pair
+const withoutOutput = (argv) => {
+  const i = argv.indexOf('-o');
+  assert.ok(i > 0 && /\.last\.txt$/.test(argv[i + 1]), `expected -o <file>.last.txt in ${JSON.stringify(argv)}`);
+  return [...argv.slice(0, i), ...argv.slice(i + 2)];
+};
 
 test('models: role defaults, explicit category wins, unknown category / engine errors', () => {
   const policy = shipped();
@@ -145,7 +151,7 @@ test('spawn: --category beats the role; codex flags go after exec; local overrid
   try {
     const r = runSpawn(root, bin, ['--role', 'phayu', '--engine', 'codex', '--category', 'prose', '--task', 'docs', '--', 'codex', 'exec', '--json', 'go']);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(r.argv, ['exec', '-m', 'gpt-local-prose', '-c', 'model_reasoning_effort="medium"', '--json', 'go']);
+    assert.deepEqual(withoutOutput(r.argv), ['exec', '-m', 'gpt-local-prose', '-c', 'model_reasoning_effort="medium"', '--json', 'go']);
   } finally {
     rm(root);
     rm(bin);
@@ -266,7 +272,7 @@ test('spawn: every flag form that would beat the injected model is refused (QA B
     // a matching compact form is accepted and not duplicated
     const ok = runSpawn(root, bin, ['--role', 'phayu', '--engine', 'codex', '--task', 'x', '--', 'codex', 'exec', '-mgpt-6.2-sol', 'go']);
     assert.equal(ok.status, 0, ok.stderr);
-    assert.deepEqual(ok.argv, ['exec', '-c', 'model_reasoning_effort="medium"', '-mgpt-6.2-sol', 'go']);
+    assert.deepEqual(withoutOutput(ok.argv), ['exec', '-c', 'model_reasoning_effort="medium"', '-mgpt-6.2-sol', 'go']);
     // env / .cmd-style launchers of the real CLI are checked and injected, not warn-only
     const viaEnv = runSpawn(root, bin, ['--role', 'taifoon', '--engine', 'claude', '--task', 'x', '--', 'env', 'FOO=1', 'claude', '-p', 'hi']);
     assert.equal(viaEnv.status, 0, viaEnv.stderr);

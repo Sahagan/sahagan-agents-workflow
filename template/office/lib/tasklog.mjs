@@ -24,7 +24,7 @@ export const CREATORS = ['owner', 'angpao'];
 export const UNKNOWN_CREATOR = 'unknown';
 // Intake priority: required on the first row of a NEW task (legacy tasks exempt), P0 = most urgent.
 export const PRIORITIES = ['P0', 'P1', 'P2', 'P3'];
-export const EVENT_FIELDS = ['event', 'actor', 'summary', 'at', 'from', 'to', 'result', 'category', 'auto', 'migratedFrom'];
+export const EVENT_FIELDS = ['event', 'actor', 'summary', 'at', 'from', 'to', 'result', 'category', 'auto', 'migratedFrom', 'batch'];
 // Lane rule shared with task_log.derived_lane and web/taskmap-core.js laneKey (vectors: tests/fixtures/lane-vectors.json):
 // the leading letter segments up to (not including) the first segment that starts with a digit, else a leading
 // all-caps segment, else '' (Other); upper-cased. CORE-3QA → CORE · PILOT-APP-12 → PILOT-APP · APP-deck → APP · T-103 → T

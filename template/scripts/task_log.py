@@ -42,7 +42,7 @@ LANE_CAPS_RE = re.compile(r"^([A-Z]{2,})[-_.]")
 DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STALE_DAYS = 14
 # Event-level fields: they describe one row, so a new snapshot never inherits them from the previous one.
-EVENT_FIELDS = ("event", "actor", "summary", "at", "from", "to", "result", "category", "auto", "migratedFrom")
+EVENT_FIELDS = ("event", "actor", "summary", "at", "from", "to", "result", "category", "auto", "migratedFrom", "batch")
 
 
 def lock_log(log, *, exclusive):
@@ -1206,6 +1206,13 @@ def main():
     auditor = commands.add_parser("audit", help="report log drift: stale / missing priority, createdBy, completedBy / open owner questions; exits 0")
     auditor.add_argument("--json", action="store_true", help="print one JSON object {total, counts, findings}")
     auditor.add_argument("--stale-days", type=int, default=STALE_DAYS, help=f"open tasks with no row for this many days are stale ({STALE_DAYS})")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import task_batch  # a partial copy of the scripts (a test fixture) just has no `batch` command
+    except ImportError:
+        task_batch = None
+    if task_batch:
+        task_batch.add_parsers(commands)
     args = parser.parse_args()
 
     if args.command == "audit":
@@ -1244,6 +1251,8 @@ def main():
                 lines = append_event(raw, detect_handover=not args.no_handover)
             for line in lines:
                 sys.stdout.buffer.write(line.encode("utf-8") + b"\n")
+        elif args.command == "batch":
+            sys.stdout.buffer.write(task_batch.run(LOG_PATH.parents[1], args).encode("utf-8") + b"\n")
         elif args.command == "migrate":
             log_path = Path(args.log).resolve() if args.log else LOG_PATH
             if args.undo_since is not None:

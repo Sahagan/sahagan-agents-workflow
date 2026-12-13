@@ -87,6 +87,27 @@ test('settings merge: the workflow hook entry is upgraded in place, never duplic
   assert.equal(removed.hooks.SessionStart.filter((e) => JSON.stringify(e).includes('workflow_hook.py')).length, 1);
 });
 
+test('settings merge: the Claude Stop hook (batch guard) is added once, next to the office Stop hook, and upgraded in place', () => {
+  const template = JSON.parse(fs.readFileSync(path.join(TEMPLATE_DIR, '.claude', 'settings.json'), 'utf8'));
+  const office = JSON.parse(fs.readFileSync(path.join(TEMPLATE_DIR, 'office', 'claude-settings.office.json'), 'utf8'));
+  assert.ok(JSON.stringify(template.hooks.Stop).includes('workflow_hook.py'));
+  // a workspace from before 2.0.2: office Stop hook only
+  const before = mergeClaudeSettings({}, office).settings;
+  const officeStop = before.hooks.Stop.length;
+  assert.ok(officeStop >= 1);
+  const merged = mergeClaudeSettings(before, template).settings;
+  assert.equal(merged.hooks.Stop.length, officeStop + 1);
+  assert.equal(merged.hooks.Stop.filter((e) => JSON.stringify(e).includes('workflow_hook.py')).length, 1);
+  assert.equal(merged.hooks.Stop.filter((e) => JSON.stringify(e).includes('claude-hook.mjs')).length, officeStop);
+  assert.equal(mergeClaudeSettings(merged, template).changed, false);           // idempotent
+  assert.equal(mergeClaudeSettings(merged, office).changed, false);             // re-wiring the office adds nothing
+  const stale = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'python3 scripts/workflow_hook.py', timeout: 5 }] }] } };
+  const upgraded = mergeClaudeSettings(stale, template).settings.hooks.Stop;
+  assert.equal(upgraded.length, 1);
+  assert.deepEqual(upgraded[0], template.hooks.Stop[0]);
+  assert.equal(removeOfficeHooks(merged).hooks.Stop.filter((e) => JSON.stringify(e).includes('workflow_hook.py')).length, 1);
+});
+
 test('mcp log_task: priority / lane / acceptance in the schema and passed through', () => {
   const server = fs.readFileSync(path.join(TEMPLATE_DIR, 'office', 'mcp', 'server.mjs'), 'utf8');
   for (const key of ['priority', 'lane', 'acceptance']) assert.match(server, new RegExp(`${key}: \\{ type: 'string'`));

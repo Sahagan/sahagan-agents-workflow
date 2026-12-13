@@ -75,7 +75,7 @@ export const continueCommands = (role) => ({
 const list = (items, empty = '-') => (items.length ? items.map((x) => `- ${x}`) : [`- ${empty}`]);
 const s = (v, n = 140) => summarize(typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v), n);
 
-export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], notes = '', sessionState = {}, budget = { tasks: [] }, role, engine, now = new Date(), root = '', baseline = '' }) => {
+export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], notes = '', sessionState = {}, budget = { tasks: [] }, role, engine, now = new Date(), root = '', baseline = '', batches = [] }) => {
   const st = state || reduce(events, { now: now.getTime() });
   const ss = sessionState && typeof sessionState === 'object' ? sessionState : {};
   const continueRole = role || pickContinueRole(st.agents);
@@ -169,6 +169,7 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     '## คำสั่งถัดไป',
     '',
     `- ${ss.nextAction ? s(ss.nextAction) : 'อ่าน notes.md และ git status แล้วทำต่อจาก "สิ่งที่ยังไม่ได้ทำ" — อย่าเริ่มใหม่จากศูนย์'}`,
+    ...batches.map((b) => `- batch ที่ยังเปิดอยู่: ${b} — runtime ใหม่รัน \`python3 scripts/task_log.py batch status\` แล้ว \`batch adopt --batch <id>\` (ตรวจ wave ที่จองแต่ยังไม่บันทึก ห้ามส่ง child ซ้ำ) แล้ววน \`batch next\` → \`batch record\``),
     `- ส่งต่ออีก engine **เฉพาะเมื่อผู้ใช้สั่ง** (ห้ามรันเองและห้ามรันตอนปิด session): Codex \`${cmds.codex}\` · Claude \`${cmds.claude}\` (หรือผู้ใช้กดปุ่มใน office)`,
     '- ขอให้ role อื่นช่วย: Agent tool (Claude) / spawn_agent (Codex) หรือ `aw spawn --role <role> --engine <e> --task-id <id> -- <command>` (นับงบเดียวกัน)',
     '',
@@ -177,6 +178,23 @@ export const buildHandoff = ({ events = [], state, gitFiles = [], tasks = [], no
     notes.trim() || '_(ยังไม่มี notes — บันทึก decisions / next steps ที่ milestone)_',
     '',
   ].join('\n');
+};
+
+// Open batches (task_log.py batch) of this workspace, one short line each (id, owner runtime, status, size) — never task text.
+export const openBatches = (root) => {
+  const dir = path.join(root, '.aw', 'state', 'batches');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch { return []; }
+  const out = [];
+  for (const name of names.slice(0, 20)) {
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+      if (b && (b.status === 'active' || b.paused) && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(String(b.id))) {
+        out.push(`${b.id} (${b.status}${b.paused ? `/${b.paused}` : ''}, ${Array.isArray(b.items) ? b.items.length : '?'} item(s), owner ${b.runtime === 'codex' ? 'codex' : b.runtime === 'claude' ? 'claude' : '?'})`);
+      }
+    } catch { /* skip an unreadable file */ }
+  }
+  return out;
 };
 
 // Read everything from disk and write .office/context/handoff.md. Returns { markdown, updatedAt, role }.
@@ -202,6 +220,7 @@ export const writeHandoff = (root, { role, engine, events, registry } = {}) => {
     now,
     root,
     baseline: sha ? `git ${sha}` : '',
+    batches: openBatches(root),
   });
   ensureDir(p.context);
   const tmp = `${p.handoff}.${process.pid}.tmp`;

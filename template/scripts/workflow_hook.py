@@ -22,6 +22,14 @@ Context skipped (prints nothing): a leaf worker (OFFICE_ROLE other than angpao, 
   a non-Angpao agent_type, a prompt that is a task packet), a print run (`claude -p`: Claude Code 2.1.170 sets
   CLAUDE_CODE_ENTRYPOINT=sdk-cli for non-interactive runs and the hook inherits it), a slash command, AW_WORKFLOW_HOOK=off
   (set it in any launcher script that starts a worker; spawn.mjs sets it for its children).
+  Stop (both runtimes, orchestrator only): scripts/task_batch.py `stop_guard` blocks the end of the turn while THIS session's
+  active batch (`task_log.py batch`) has actionable items, pauses it after 3 blocks without a newly recorded item;
+  A bulk owner order (is_bulk_order) with no open batch is flagged at UserPromptSubmit (also in print runs) and answered with ONE
+  Stop block asking to `batch start`. AW_BATCH_GUARD=off / workflowGuard.batchGuard=0 turns it off. SessionStart / UserPromptSubmit add one line for the batch.
+  Stop (Codex, runs first): scripts/codex_stopguard.py blocks the end of the turn with {"decision":"block",
+  "reason":…} while a child of this thread (native spawn_agent or `aw spawn`) is running or finished but unread, so the
+  parent keeps going (wait_agent / poll the terminal / read the result). Capped, fail-open; AW_CODEX_STOP_GUARD=off or
+  workflowGuard.codexStopGuard=0 turns it off. SubagentStop only records.
   The per-prompt reminder is throttled: skipped for a prompt under workflowGuard.minPromptChars (8: "ok", "ต่อ") and within
   workflowGuard.followUpSeconds (60) of the previous reminder in the same session (a follow-up); the audit line is not. Fail-safe: any error → no output, exit 0.
 """
@@ -41,8 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import task_log  # noqa: E402
 import codex_tasklog  # noqa: E402
 
-DEFAULTS = {"auditEveryPrompts": 20, "staleDays": task_log.STALE_DAYS, "maxOpenTasks": 15, "followUpSeconds": 60, "minPromptChars": 8}
-ZERO_OK = ("followUpSeconds", "minPromptChars")
+DEFAULTS = {"auditEveryPrompts": 20, "staleDays": task_log.STALE_DAYS, "maxOpenTasks": 15, "followUpSeconds": 60, "minPromptChars": 8,
+            "codexStopGuard": 1, "stopGuardMaxRepeats": 3, "stopGuardMaxChildHours": 6, "batchGuard": 1, "batchGuardMaxStalls": 3}
+ZERO_OK = ("followUpSeconds", "minPromptChars", "codexStopGuard", "batchGuard")
 PACKET_RE = re.compile(r"task packet|worker[- ]contract", re.IGNORECASE)
 NAG_KINDS = ("stale", "missing_priority", "missing_created_by")
 
@@ -118,11 +127,11 @@ def guard_settings(root=ROOT):
     return out
 
 
-def is_leaf(payload, environ):
+def is_leaf(payload, environ, print_run_is_leaf=True):
     role = str(environ.get("OFFICE_ROLE", "")).strip().lower()
     if role and role != "angpao":
         return True
-    if str(environ.get("CLAUDE_CODE_ENTRYPOINT", "")).strip() == "sdk-cli":  # `claude -p` (verified in 2.1.170)
+    if print_run_is_leaf and str(environ.get("CLAUDE_CODE_ENTRYPOINT", "")).strip() == "sdk-cli":  # `claude -p` (verified in 2.1.170)
         return True
     # Codex sends agent_id / agent_type for a subagent's own events; Claude sends agent_type for `claude --agent <name>`
     if payload.get("agent_id"):
@@ -145,6 +154,27 @@ def count_detail(report):
     return ", ".join(f"{kind} {count}" for kind, count in report["counts"].items() if count)
 
 
+def hook_runtime(payload, environ):
+    return "codex" if is_codex(payload) or (environ.get("CODEX_THREAD_ID") and not environ.get("CLAUDE_CODE_SESSION_ID")) else "claude"
+
+
+def batch_lines(payload, root, environ, lang, source=None):
+    """This session's open / paused batch (re-anchor after compaction), and — at startup / resume, when this session owns none —
+    the batches of other sessions that could be adopted after a runtime switch. Silent when AW_BATCH_GUARD is off."""
+    try:
+        if str(environ.get("AW_BATCH_GUARD", "")).strip().lower() in ("0", "off", "false", "no") or not (root / ".aw" / "state" / "batches").is_dir():
+            return []
+        import task_batch  # lazy: a partial upgrade without the module just loses the lines
+
+        runtime = hook_runtime(payload, environ)
+        mine = task_batch.reminder_lines(root, payload, environ, lang, runtime)
+        if mine or source not in ("startup", "resume", "clear"):
+            return mine
+        return task_batch.foreign_lines(root, payload, environ, lang, runtime)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def session_start(payload, root, environ):
     lang = workspace_lang(root)
     text = TEXT[lang]
@@ -164,6 +194,7 @@ def session_start(payload, root, environ):
         lines.extend(task_log.brief_line(entry) for entry in shown)
     else:
         lines.append(text["none"])
+    lines.extend(batch_lines(payload, root, environ, lang, source))
     if report.get("error"):
         lines.append(f"task log: {report['error']}")
     elif report["total"]:
@@ -218,6 +249,16 @@ def save_counter(handle, reminded, now=None):
         pass
 
 
+def bulk_order_hint(payload, root, environ, settings, lang, inject=True):
+    """The one-line "open a batch first" hint for a bulk owner order (and the Stop-nudge flag); None otherwise."""
+    try:
+        import task_batch
+
+        return task_batch.note_prompt(root, payload, environ, settings, lang, hook_runtime(payload, environ), inject)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def user_prompt(payload, root, environ):
     prompt = str(payload.get("prompt") or "")
     if prompt.lstrip().startswith("/") or PACKET_RE.search(prompt[:4000]):
@@ -225,6 +266,11 @@ def user_prompt(payload, root, environ):
     lang = workspace_lang(root)
     text = TEXT[lang]
     settings = guard_settings(root)
+    # a bulk order is flagged even in a print run (`claude -p`: no context injection there, but the Stop hook still nudges once)
+    print_run = str(environ.get("CLAUDE_CODE_ENTRYPOINT", "")).strip() == "sdk-cli"
+    bulk_hint = bulk_order_hint(payload, root, environ, settings, lang, inject=not print_run)
+    if print_run:
+        return None
     count, since, handle = bump_counter(root, str(payload.get("session_id") or "no-session"))
     # throttle: a very short prompt ("ok", "ต่อ") or a follow-up within 60 s of the last reminder gets no reminder line
     remind = len(prompt.strip()) >= settings["minPromptChars"] and (since is None or since >= settings["followUpSeconds"])
@@ -235,6 +281,9 @@ def user_prompt(payload, root, environ):
         lines.append(text["remind_audit"].format(why=text["why_find"].format(detail=", ".join(f"{k} {v}" for k, v in nag.items()))))
     elif count % settings["auditEveryPrompts"] == 0:
         lines.append(text["remind_audit"].format(why=text["why_count"].format(n=settings["auditEveryPrompts"])))
+    lines.extend(batch_lines(payload, root, environ, lang))
+    if bulk_hint:
+        lines.append(bulk_hint)
     save_counter(handle, remind)
     return "\n".join(lines) or None
 
@@ -296,6 +345,30 @@ def record_delegation(payload, root, environ):
         return
 
 
+def codex_stop(payload, root, environ):
+    """Codex only: do not let the orchestrator end its turn while a child's result is unread (scripts/codex_stopguard.py)."""
+    if not is_codex(payload):
+        return None
+    try:
+        import codex_stopguard  # lazy: a workspace that lacks the file (partial upgrade) just loses the guard
+
+        return codex_stopguard.stop_guard(payload, root, environ, guard_settings(root), workspace_lang(root))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def batch_stop(payload, root, environ):
+    """Both runtimes: the orchestrator may not end its turn while this session's batch has actionable items (scripts/task_batch.py)."""
+    try:
+        import task_batch
+
+        settings, lang, runtime = guard_settings(root), workspace_lang(root), hook_runtime(payload, environ)
+        return (task_batch.stop_guard(payload, root, environ, settings, lang, runtime)
+                or task_batch.bulk_stop_guard(payload, root, environ, settings, lang, runtime))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def handle(payload, root=ROOT, environ=None):
     """The hook output object for one payload, or None for no output."""
     environ = os.environ if environ is None else environ
@@ -304,9 +377,12 @@ def handle(payload, root=ROOT, environ=None):
     if not isinstance(payload, dict):
         return None
     record_delegation(payload, root, environ)
-    if is_leaf(payload, environ):
-        return None
     event = payload.get("hook_event_name")
+    # a print run (`claude -p`) is a leaf for the context hooks, but Stop / UserPromptSubmit still serve the batch bound to that session
+    if is_leaf(payload, environ, print_run_is_leaf=event not in ("Stop", "UserPromptSubmit")):
+        return None
+    if event == "Stop":  # SubagentStop stays record-only: a block there would make the CHILD continue
+        return codex_stop(payload, root, environ) or batch_stop(payload, root, environ)
     if event == "SessionStart":
         context = session_start(payload, root, environ)
     elif event == "UserPromptSubmit":

@@ -81,3 +81,41 @@ test('spawn: --over-budget continues past the cap; writes an over_budget ledger 
     rm(root);
   }
 });
+
+test('spawn: --task "[ID] …" without --task-id takes ID as the task id, so the cap applies (exit 5) and a free run is ledgered', () => {
+  const root = viewerWorkspace();
+  const bin = fakeBin({ codex: 'process.exit(0);' });
+  try {
+    fs.mkdirSync(path.join(root, 'interconnect'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'interconnect', 'model-budget-policy.local.json'), JSON.stringify({ limits: { maxExecutionsPerTask: 1 } }));
+    fs.appendFileSync(ledgerFile(root), JSON.stringify({ event: 'started', taskId: 'TASK-PFX-1', runId: 'run_000', role: 'phayu', engine: 'codex', via: 'spawn', at: 1 }) + '\n');
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const capped = run(['--role', 'phayu', '--engine', 'codex', '--task', '[TASK-PFX-1] do the thing', '--skip-login-check', '--', 'codex', 'exec', '--json', 'go'], root, env);
+    assert.equal(capped.status, 5, capped.stderr);
+    assert.match(capped.stderr, /no --task-id given; using \[TASK-PFX-1\]/);
+    assert.equal(ledgerEntries(root).filter((e) => e.event === 'started' && e.taskId === 'TASK-PFX-1').length, 1);
+    const free = run(['--role', 'phayu', '--engine', 'codex', '--task', '[TASK-PFX-2] another', '--skip-login-check', '--', process.execPath, '-e', '0'], root, env);
+    assert.equal(free.status, 0, free.stderr);
+    assert.ok(ledgerEntries(root).some((e) => e.event === 'started' && e.taskId === 'TASK-PFX-2'));
+    const plain = run(['--role', 'phayu', '--engine', 'codex', '--task', 'no prefix here', '--skip-login-check', '--', process.execPath, '-e', '0'], root, env);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /no --task-id given/);
+  } finally {
+    rm(root);
+    rm(bin);
+  }
+});
+
+test('spawn: a tag like [draft] / [WIP] / [1] at the start of --task is NOT taken as a task id', () => {
+  const root = viewerWorkspace();
+  try {
+    for (const tag of ['[draft] rewrite intro', '[WIP] spike', '[1] first']) {
+      const r = run(['--role', 'phayu', '--engine', 'codex', '--task', tag, '--skip-login-check', '--', process.execPath, '-e', '0'], root);
+      assert.equal(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stderr, /no --task-id given/);
+    }
+    assert.equal(ledgerEntries(root).filter((e) => e.event === 'started').length, 0, 'nothing ledgered without a task id');
+  } finally {
+    rm(root);
+  }
+});

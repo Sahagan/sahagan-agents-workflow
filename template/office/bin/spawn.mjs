@@ -42,6 +42,11 @@
 // unfinished task), else lib/tasklog.mjs. Best-effort: never stops the spawn. Never changes the task's status (Angpao's
 // decision); a taskId that is not in the log yet is only warned about (the ledger still has the run).
 //
+// 2.0.2 — a foreground Codex parent can read the result without guessing: the run ends with one summary line
+//   `office: done <agentId> exit=<code> log=<path>[ last=<path>]` (stdout, or stderr with --tee) and a `codex exec` child
+//   gets `-o .office/logs/<agentId>.last.txt` (its final message) unless the command already has -o/--output-last-message.
+//   The ledger `started` entry and .office/agents.json record the calling session (`parentSession`) and the --task-id, which
+//   scripts/codex_stopguard.py (the Codex Stop hook) uses to tell a running / unread child from one that was read.
 // - sets OFFICE_ROLE / OFFICE_AGENT_ID / OFFICE_ENGINE / OFFICE_PARENT_AGENT_ID / OFFICE_DEPTH / OFFICE_SESSION_ID
 //   for the child. OFFICE_SESSION_ID (the อั่งเปา session that summoned this agent) is inherited by everything
 //   the child starts: nested spawns, Claude hooks.
@@ -76,7 +81,16 @@ const root = workspaceRoot(args.workspace);
 const p = officePaths(root);
 
 // ---- budget ledger (context/agent-bridge-ledger.jsonl — the 1.x file name, kept so counts survive the 2.0 upgrade) --------------------------------
-const taskId = typeof args['task-id'] === 'string' ? args['task-id'].trim() : null;
+let taskId = typeof args['task-id'] === 'string' ? args['task-id'].trim() : null;
+// 2.0.2: `--task "[ID] …"` without --task-id counts against ID (same [taskId] prefix the hooks use), so the dispatch cap cannot be skipped by forgetting the flag
+if (!taskId && typeof args.task === 'string') {
+  // only a task-id-shaped token (letters, then a numeric segment: CORE-12, PILOT-APP-3a) — never a tag like [draft] / [WIP] / [1]
+  const named = /^\s*\[([A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)*[-_.]\d+[A-Za-z]?)\]/.exec(args.task);
+  if (named) {
+    taskId = named[1];
+    console.error(`office: no --task-id given; using [${taskId}] from --task so the dispatch cap and ledger apply`);
+  }
+}
 const overBudget = typeof args['over-budget'] === 'string' ? args['over-budget'].trim() : null;
 
 // Deep merge (1.10.0: was shallow). Fails CLOSED: a shared policy that exists but cannot be read, or a
@@ -142,6 +156,13 @@ const callerSession = () => {
   return null;
 };
 const parentAgentId = args.parent || callerSession();
+// the calling session as a bare id (a Codex thread id carries no `codex-` prefix here) — for the ledger and the Stop-hook guard
+const parentSession = (() => {
+  const ps = args['parent-session'];
+  if (typeof ps === 'string' && ID_OK.test(ps)) return ps.replace(/^codex-/, '');
+  for (const v of [process.env.CODEX_THREAD_ID, process.env.CLAUDE_CODE_SESSION_ID]) if (ID_OK.test(v || '')) return v;
+  return null;
+})();
 const depth = Number(args.depth ?? process.env.OFFICE_DEPTH ?? 0) || 0;
 const task = args.task || '';
 // v1.8.2: the child's topic (cat label · Monitor · drawer header) — cleaned + redacted, never a path
@@ -183,6 +204,15 @@ if (removed.length) {
   console.error(`⚠️  office: removed ${removed.join(', ')} from child env (subscription CLI only)`);
 }
 const bin = path.basename(cmd[0]);
+// Inside the Codex sandbox (Codex sets CODEX_SANDBOX for every sandboxed shell command) a child CLI can reach neither
+// its login (keychain / auth store) nor the network, so the login probe would wrongly say "not logged in". Say what
+// is really wrong and how to fix it instead.
+if ((bin === 'claude' || bin === 'codex') && process.env.CODEX_SANDBOX) {
+  const message = `spawn: running inside the Codex sandbox (CODEX_SANDBOX=${process.env.CODEX_SANDBOX}) — a ${bin} child cannot reach its login or the network here. Re-run this exact command outside the sandbox: Codex exec_command with sandbox_permissions "require_escalated" and a justification (the owner approves it). Do not re-spawn in the sandbox.`;
+  appendEvent({ ...base, kind: 'error', summary: message }, root);
+  console.error(`❌ ${message}`);
+  process.exit(3);
+}
 if ((bin === 'claude' || bin === 'codex') && !args['skip-login-check']) {
   const login = checkSubscriptionLogin(bin, root, cleanEnv);
   if (!login.ok) {
@@ -237,6 +267,22 @@ if (hasTable(policy)) {
   }
 }
 
+// ---- codex exec: keep the child's final message in a file the parent can read (2.0.2) ---------------------------------
+// `-o <file>` (--output-last-message) unless the command already has one; skipped for exec subcommands (resume/fork/review).
+let lastMessageFile = null;
+{
+  const codexCli = findCli(cmd);
+  if (codexCli && codexCli.bin === 'codex') {
+    const execAt = cmd.findIndex((a, i) => i > codexCli.index && (a === 'exec' || a === 'e'));
+    const next = execAt > 0 ? String(cmd[execAt + 1] ?? '') : '';
+    const hasOutput = cmd.some((a, i) => i > codexCli.index && /^(-o.*|--output-last-message(=.*)?)$/.test(String(a)));
+    if (execAt > 0 && !hasOutput && !['resume', 'fork', 'review', 'help'].includes(next)) {
+      lastMessageFile = path.join(p.logs, `${agentId}.last.txt`);
+      cmd.splice(execAt + 1, 0, '-o', lastMessageFile);
+    }
+  }
+}
+
 // ---- budget cap check (the ledger above) --------------------------------
 if (taskId) {
   const max = parseInt(policy?.limits?.maxExecutionsPerTask, 10);
@@ -248,7 +294,7 @@ if (taskId) {
         console.error(`⚠️  spawn: task ${taskId} at cap (${count}/${max}) — continuing with --over-budget: ${overBudget}`);
       } else {
         appendEvent({ ...base, kind: 'error', summary: `task ${taskId} reached dispatch cap (${count}/${max})` }, root);
-        console.error(`❌ spawn: task ${taskId} has reached the dispatch cap (${count}/${max}). Pass --over-budget "<reason>" to continue anyway.`);
+        console.error(`❌ spawn: task ${taskId} has reached the dispatch cap (${count}/${max}). Stop here: record the item as blocked with a question for the owner (batch record --outcome blocked --question "…"). Going over the cap is the owner's decision — use --over-budget "<reason>" only when the owner has said so.`);
         process.exit(5);
       }
     }
@@ -262,7 +308,7 @@ if (taskId) {
         console.error(`⚠️  spawn: task ${taskId} at its premium cap (${used}/${maxPremium}) — continuing with --over-budget: ${overBudget}`);
       } else {
         appendEvent({ ...base, kind: 'error', summary: `task ${taskId} reached the premium cap (${used}/${maxPremium})` }, root);
-        console.error(`❌ spawn: task ${taskId} has reached the premium cap (${used}/${maxPremium}). Pass --over-budget "<reason>" to continue anyway.`);
+        console.error(`❌ spawn: task ${taskId} has reached the premium cap (${used}/${maxPremium}). Stop here: record the item as blocked with a question for the owner (batch record --outcome blocked --question "…"). Going over the cap is the owner's decision — use --over-budget "<reason>" only when the owner has said so.`);
         process.exit(5);
       }
     }
@@ -422,10 +468,10 @@ const taskLogEvent = (event) => {
 const startMs = Date.now();
 
 const startedAt = new Date().toISOString();
-updateRegistry({ agentId, role, engine, ...modelRecord, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile) });
+updateRegistry({ agentId, role, engine, ...modelRecord, pid: child.pid, task: task.slice(0, 140), topic, parentAgentId, sessionId: officeSessionId, depth, reqId: args.req || null, startedAt, status: 'running', log: path.relative(root, logFile), ...(taskId ? { taskId } : {}), ...(parentSession ? { parentSession } : {}), ...(lastMessageFile ? { lastMessage: path.relative(root, lastMessageFile) } : {}) });
 appendEvent({ ...base, kind: 'subagent_spawn', summary: task || `${role} (${engine})`, detail: { parentAgentId, pid: child.pid, reqId: args.req, depth, via: 'spawn', ...(selection ? { category: selection.category, model: selection.model, reasoningEffort: selection.reasoningEffort, modelSource: selection.modelSource } : {}), brief: task ? task.slice(0, 400) : undefined, topic: topic || undefined, topicSource: topic ? 'task' : undefined } }, root);
 // write ledger started entry
-if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: selection?.budgetProfile || 'economy', ...modelRecord, via: 'spawn', pid: child.pid, at: Math.floor(Date.now() / 1000) });
+if (taskId) appendLedger({ event: 'started', taskId, runId: agentId, role, engine, profile: selection?.budgetProfile || 'economy', ...modelRecord, via: 'spawn', pid: child.pid, ...(parentSession ? { parentSession } : {}), at: Math.floor(Date.now() / 1000) });
 taskLogEvent({
   event: 'assign',
   actor: { role, engine, runId: agentId, ...(selection ? { model: selection.model, effort: selection.reasoningEffort } : {}) },
@@ -480,7 +526,18 @@ const finish = (code, signal, errMsg) => {
     summary: errMsg ? 'spawn_error' : exitCode === 0 ? 'exit 0' : `exit ${exitCode}${signal ? ` (${signal})` : ''}`,
     result: { exitCode, durationMs: Math.max(0, Date.now() - startMs), status: errMsg ? 'spawn_error' : exitCode === 0 ? 'succeeded' : 'failed' },
   });
-  process.exit(exitCode);
+  // 2.0.2: one line a foreground parent reads without opening the log first
+  const rel = (f) => path.relative(process.cwd(), f);
+  const lastNote = lastMessageFile && fs.existsSync(lastMessageFile) ? ` last=${rel(lastMessageFile)}` : '';
+  const stream = args.tee ? process.stderr : process.stdout;
+  stream.on('error', () => {});
+  const leave = () => process.exit(exitCode);
+  setTimeout(leave, 2000); // a stuck pipe must not hold the exit
+  try {
+    stream.write(`office: done ${agentId} exit=${exitCode} log=${rel(logFile)}${lastNote}\n`, leave); // flushed before the exit
+  } catch {
+    leave();
+  }
 };
 child.on('error', (err) => finish(127, null, `เริ่ม ${bin} ไม่ได้: ${err.code || 'error'}`));
 child.on('close', (code, signal) => finish(code, signal));

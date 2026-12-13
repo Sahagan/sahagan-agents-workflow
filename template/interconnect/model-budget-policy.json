@@ -67,7 +67,7 @@
     "maxPremiumExecutionsPerTask": 1
   },
   "workflowGuard": {
-    "_readme": "Re-anchor hook (scripts/workflow_hook.py, Claude + Codex): auditEveryPrompts = add the `task_log.py audit` reminder every N owner prompts; staleDays = an open task with no row for this long is stale; maxOpenTasks = open tasks listed after compaction/resume; the per-prompt intake reminder is skipped for prompts shorter than minPromptChars and within followUpSeconds of the previous one. Override in model-budget-policy.local.json.",
+    "_readme": "Re-anchor hook (scripts/workflow_hook.py, Claude + Codex): auditEveryPrompts = add the `task_log.py audit` reminder every N owner prompts; staleDays = an open task with no row for this long is stale; maxOpenTasks = open tasks listed after compaction/resume; the per-prompt intake reminder is skipped for prompts shorter than minPromptChars and within followUpSeconds of the previous one. Stop guards (also settable here): batchGuard 0 turns the batch-queue Stop hook off, batchGuardMaxStalls = blocks in a row without a newly recorded item before the batch pauses (3); codexStopGuard 0 turns the Codex child guard off. Override in model-budget-policy.local.json.",
     "auditEveryPrompts": 20,
     "staleDays": 14,
     "maxOpenTasks": 15,

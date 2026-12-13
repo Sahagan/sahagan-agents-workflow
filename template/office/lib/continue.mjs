@@ -13,6 +13,7 @@ export const CONTINUE_INSTRUCTION = (from, to, { previous = null } = {}) => {
     ended
       ? '- Because that session ENDED: do NOT resume its tasks, do NOT dispatch teammates and do NOT start new work on your own. Summarise where things stand (done / not done / next step) in a few lines, then stop and wait for the user to tell you what to do.'
       : '- Continue from "สิ่งที่ยังไม่ได้ทำ" / "Ownership" — do not restart from zero. Check `git status` before editing.',
+    '- If the handoff lists an open batch (task_log.py batch): run `python3 scripts/task_log.py batch status`, then `batch adopt --batch <id>` (the owner asked for this handoff), re-check the claimed-but-unrecorded wave (never re-dispatch a child that is still running), and keep looping `batch next` → `batch record` until nothing actionable is left.',
     '- Update .office/context/notes.md at milestones (summaries only, no personal data).',
     '- If another role must help (only for work the user asked for), use the Agent tool / spawn_agent, or `aw spawn --task-id <id> …` (counted against the same budget).',
     '- Never run `aw handoff continue` / `aw handoff --to` yourself — only the user starts another engine.',
